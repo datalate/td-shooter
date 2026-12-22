@@ -62,7 +62,7 @@ EntityId World::addPlayer() {
     return {};
 }
 
-EntityId World::spawnEnemy(EnemyType type, Vec2 pos) {
+EntityId World::spawnEnemy(EnemyType type, Vec2 pos, std::optional<float> facing) {
     if (freeEnemySlots_.empty()) return {};
     const std::uint32_t slot = freeEnemySlots_.back();
     freeEnemySlots_.pop_back();
@@ -76,6 +76,8 @@ EntityId World::spawnEnemy(EnemyType type, Vec2 pos) {
     e.hp = e.tuning().hp;
     e.pos = e.prevPos = e.lastSeen = pos;
     e.strafeSign = (rng_.next() & 1u) ? 1 : -1;
+    const float randomFacing = rng_.range(-3.14159265f, 3.14159265f);
+    e.aim = e.lookAngle = facing.value_or(randomFacing);
     e.attackCooldown = static_cast<std::uint16_t>(30 + rng_.next() % 60); // no instant shots on spawn
     ++enemiesAlive_;
     emit({EventType::EnemySpawned, Team::Enemy, id, pos, {}, static_cast<std::int32_t>(type)});
@@ -151,6 +153,13 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, e.hp);
         hashI(h, e.attackCooldown);
         hashI(h, e.burstLeft);
+        hashF(h, e.aim);
+        hashF(h, e.lookAngle);
+        hashF(h, e.awareness);
+        hashV(h, e.lastSeen);
+        hashI(h, e.stateTicks);
+        hashI(h, e.aggroTicks);
+        hashI(h, e.noticing);
     }
     for (const Projectile& pr : projectiles_) {
         hashV(h, pr.pos);

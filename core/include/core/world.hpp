@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -26,6 +27,7 @@ struct PlayerTuning {
     Vec2 halfExtents{5.0f, 5.0f};
     std::int32_t maxHp = 100;
     std::uint16_t invulnTicks = 6; // only prevents several hits landing in one instant
+    float walkFactor = 0.45f;      // speed multiplier while walking (quiet)
 };
 
 enum class EnemyType : std::uint8_t { Grunt, Rusher, Count };
@@ -36,7 +38,8 @@ struct EnemyTuning {
     float acceleration;
     std::int32_t hp;
     float halfExtent;
-    float aggroRange;
+    float sightRange;            // how far they can spot you, inside the vision cone
+    float fovHalf;               // radians, half-angle of the vision cone
     float preferredRange;        // 0 = rush into contact
     float shootRange;            // 0 = never shoots
     std::uint16_t shootCooldown; // ticks between bursts (plus random 0..39)
@@ -52,12 +55,12 @@ struct EnemyTuning {
 inline constexpr std::array<EnemyTuning, static_cast<std::size_t>(EnemyType::Count)> kEnemyTuning{{
     // Grunt: keeps distance and fires short bursts.
     {.speed = 55.0f, .wanderSpeed = 22.0f, .acceleration = 600.0f, .hp = 100, .halfExtent = 5.0f,
-     .aggroRange = 240.0f, .preferredRange = 110.0f, .shootRange = 230.0f, .shootCooldown = 90,
+     .sightRange = 240.0f, .fovHalf = 0.95f, .preferredRange = 110.0f, .shootRange = 230.0f, .shootCooldown = 90,
      .burstCount = 3, .burstInterval = 6, .bulletSpeed = 1000.0f, .bulletSpread = 0.06f, .bulletDamage = 9,
      .contactDamage = 10, .meleeCooldown = 45},
     // Rusher: fast melee.
     {.speed = 95.0f, .wanderSpeed = 30.0f, .acceleration = 900.0f, .hp = 70, .halfExtent = 5.0f,
-     .aggroRange = 260.0f, .preferredRange = 0.0f, .shootRange = 0.0f, .shootCooldown = 0,
+     .sightRange = 220.0f, .fovHalf = 0.95f, .preferredRange = 0.0f, .shootRange = 0.0f, .shootCooldown = 0,
      .burstCount = 0, .burstInterval = 0, .bulletSpeed = 0.0f, .bulletSpread = 0.0f, .bulletDamage = 0,
      .contactDamage = 22, .meleeCooldown = 40},
 }};
@@ -90,25 +93,32 @@ struct Player {
     Aabb bounds(const PlayerTuning& t) const noexcept { return {pos, t.halfExtents}; }
 };
 
-enum class AiState : std::uint8_t { Idle, Chase };
+// Idle: patrol / loiter, unaware. Investigate: heading to a noise or a glimpse.
+// Search: looking around where the player was last seen. Chase: in combat.
+enum class AiState : std::uint8_t { Idle, Investigate, Search, Chase };
 
 struct Enemy {
     EntityId id;
     EnemyType type = EnemyType::Grunt;
     bool alive = false;
     AiState state = AiState::Idle;
-    bool seesTarget = false;
+    bool seesTarget = false; // spotted and currently visible
+    bool noticing = false;   // something is in view but not yet identified: stop and stare
     std::int8_t strafeSign = 1;
     Vec2 pos;
     Vec2 prevPos;
     Vec2 vel;
-    Vec2 lastSeen;
+    Vec2 lastSeen; // last known player position (or noise source) while alert
     Vec2 wanderDir;
-    float aim = 0.0f;
+    float aim = 0.0f;        // facing; turns at a limited rate, defines the vision cone
+    float lookAngle = 0.0f;  // facing to turn toward when standing (idle glances, searching)
+    float awareness = 0.0f;  // 0..1: fills while the player is visible, 1 = spotted
     std::int32_t hp = 0;
     std::uint16_t attackCooldown = 0;
     std::uint8_t burstLeft = 0;
-    std::uint16_t aggroTicks = 0;
+    std::uint16_t aggroTicks = 0;  // Chase without sight: ticks left before giving up and searching
+    std::uint16_t stateTicks = 0;  // ticks since entering the current state (saturating)
+    std::uint16_t lookTicks = 0;   // ticks until the next glance while standing
     std::uint16_t wanderTicks = 0;
     std::uint16_t flashTicks = 0; // >0 right after taking damage
 
@@ -148,7 +158,8 @@ public:
     // Activates the next free player slot at the map's spawn point. Returns an
     // invalid id if full. inputs[i] passed to step() drive player slot i.
     EntityId addPlayer();
-    EntityId spawnEnemy(EnemyType type, Vec2 pos);
+    // `facing` defaults to a random direction.
+    EntityId spawnEnemy(EnemyType type, Vec2 pos, std::optional<float> facing = {});
     void setWavesEnabled(bool enabled) noexcept { wavesEnabled_ = enabled; }
 
     void step(std::span<const PlayerInput> inputs);
@@ -184,6 +195,12 @@ private:
     // ai.cpp
     void stepEnemies();
     void thinkEnemy(Enemy& e, std::size_t index);
+    void setEnemyState(Enemy& e, AiState s) noexcept;
+    // A noise at `pos`: enemies within `radius` (or `blockedRadius` without line
+    // of sight) come to investigate. `except` is the noise maker, if an enemy.
+    void makeNoise(Vec2 pos, float radius, float blockedRadius, const Enemy* except = nullptr);
+    void alertEnemy(Enemy& e, Vec2 pos, float minAwareness) noexcept;
+    float enemyFacingTarget(const Enemy& e, const Player* target) const noexcept;
     Vec2 desiredEnemyVelocity(Enemy& e, const Player* target);
     Vec2 flowDirection(Vec2 pos) const noexcept;
     void rebuildFlowField();

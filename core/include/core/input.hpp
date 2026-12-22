@@ -10,6 +10,7 @@ enum class InputButton : std::uint8_t {
     None   = 0,
     Fire   = 1u << 0,
     Reload = 1u << 1,
+    Walk   = 1u << 2, // move slowly and quietly
 };
 
 // One player's input for one simulation tick. Plain data so it can be sent over

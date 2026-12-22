@@ -146,9 +146,46 @@ TEST_CASE("Enemies see, chase and hurt the player") {
     CHECK(w.players()[0].invulnTicks > 0);
 }
 
-TEST_CASE("Enemies path around walls with the flow field") {
+TEST_CASE("Enemies only see inside their vision cone") {
+    constexpr float kPi = 3.14159265f;
+    SUBCASE("facing away: unaware") {
+        World w = makeWorld();
+        const EntityId e = w.spawnEnemy(EnemyType::Grunt, {200.0f, 160.0f}, 0.0f); // player is at x=80
+        for (int t = 0; t < 20; ++t) {
+            w.step({});
+            CHECK(w.enemies()[e.index].awareness == 0.0f);
+            CHECK(w.enemies()[e.index].state == AiState::Idle);
+        }
+    }
+    SUBCASE("facing the player: spotted") {
+        World w = makeWorld();
+        const EntityId e = w.spawnEnemy(EnemyType::Grunt, {200.0f, 160.0f}, kPi);
+        bool noticed = false;
+        for (int t = 0; t < 90 && w.enemies()[e.index].state != AiState::Chase; ++t) {
+            w.step({});
+            noticed |= w.enemies()[e.index].noticing; // there's a moment of "huh?" first
+        }
+        CHECK(noticed);
+        CHECK(w.enemies()[e.index].state == AiState::Chase);
+    }
+}
+
+TEST_CASE("Gunfire alerts enemies that are facing away") {
+    World w = makeWorld();
+    const EntityId e = w.spawnEnemy(EnemyType::Grunt, {200.0f, 160.0f}, 0.0f);
+    const std::array shot{aimAt(w, {80.0f, 0.0f}, true)}; // shoot at the wall, not at the enemy
+    w.step(shot);
+    const Enemy& en = w.enemies()[e.index];
+    CHECK(en.state == AiState::Investigate);
+    CHECK(en.awareness > 0.4f);
+    for (int t = 0; t < 120 && en.state != AiState::Chase; ++t) w.step({});
+    CHECK(en.state == AiState::Chase); // turned around and found the shooter
+}
+
+TEST_CASE("Enemies lose track behind walls and search the last known position") {
     // A wall at x=15 with a gap at the bottom. The rusher spots the player through
-    // the gap, then the player hides behind the wall; the enemy must go around.
+    // the gap, then the player hides behind the wall. The enemy has no wall-hack:
+    // it heads for where it last saw the player and finds them from there.
     World w{5};
     Tilemap m(30, 20, Tile::Floor);
     for (int x = 0; x < 30; ++x) { m.set(x, 0, Tile::Wall); m.set(x, 19, Tile::Wall); }
@@ -158,21 +195,34 @@ TEST_CASE("Enemies path around walls with the flow field") {
     w.setMap(std::move(m));
     w.setWavesEnabled(false);
     w.addPlayer();
-    const EntityId e = w.spawnEnemy(EnemyType::Rusher, {24.5f * kTileSize, 17.5f * kTileSize});
+    const EntityId e = w.spawnEnemy(EnemyType::Rusher, {24.5f * kTileSize, 17.5f * kTileSize}, 3.14159265f);
 
+    bool chased = false;
     bool lostSight = false;
     bool hurt = false;
     for (int t = 0; t < 900 && !hurt; ++t) {
         PlayerInput in{};
-        if (t < 90) in.moveY = -1.0f; // run up behind the wall
+        if (t >= 30 && t < 120) in.moveY = -1.0f; // run up behind the wall
         const std::array inputs{in};
         w.step(inputs);
         const Enemy& en = w.enemies()[e.index];
-        lostSight |= (en.state == AiState::Chase && !en.seesTarget);
+        chased |= en.state == AiState::Chase;
+        lostSight |= chased && !en.seesTarget && (en.state == AiState::Chase || en.state == AiState::Search);
         hurt = w.players()[0].hp < w.playerTuning().maxHp;
     }
+    CHECK(chased);
     CHECK(lostSight);
     CHECK(hurt);
+}
+
+TEST_CASE("Walking is slower than running") {
+    World w = makeWorld();
+    PlayerInput in{};
+    in.moveX = 1.0f;
+    in.set(InputButton::Walk);
+    const std::array inputs{in};
+    for (int t = 0; t < 60; ++t) w.step(inputs);
+    CHECK(length(w.players()[0].vel) == doctest::Approx(w.playerTuning().maxSpeed * w.playerTuning().walkFactor));
 }
 
 TEST_CASE("Waves spawn enemies and the game ends when the player dies") {

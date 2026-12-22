@@ -23,7 +23,8 @@ void World::stepPlayer(Player& p, const PlayerInput& in) {
     const bool moving = lengthSq(dir) > 0.0f;
     const bool overspeed = lengthSq(p.vel) > t.maxSpeed * t.maxSpeed * 1.01f; // knockback
     const float rate = (moving && !overspeed) ? t.acceleration : t.friction;
-    p.vel = approach(p.vel, dir * t.maxSpeed, rate * kTickDt);
+    const float maxSpeed = t.maxSpeed * (in.has(InputButton::Walk) ? t.walkFactor : 1.0f);
+    p.vel = approach(p.vel, dir * maxSpeed, rate * kTickDt);
 
     const Vec2 expected = p.pos + p.vel * kTickDt;
     const Vec2 newPos = moveAndCollide(map_, p.bounds(t), p.vel * kTickDt);
@@ -69,6 +70,8 @@ void World::stepWeapon(Player& p, const PlayerInput& in) {
         spawnProjectile(Team::Player, static_cast<std::uint8_t>(p.id.index), p.pos, muzzle, in.aimAngle + offset,
                         w.bulletSpeed, w.bulletLifetime, w.damage, w.knockback);
         --p.ammo;
+        // Gunfire is loud: everyone nearby comes to look, walls muffle it somewhat.
+        makeNoise(p.pos, w.noiseRadius, w.noiseRadius * 0.6f);
         p.fireCooldown = w.fireInterval;
         p.ticksSinceShot = 0;
         p.bloom = std::min(w.spreadMax - w.spreadMin, p.bloom + w.spreadPerShot);
@@ -176,10 +179,10 @@ void World::damageEnemy(Enemy& e, std::int32_t amount, Vec2 knockback, std::uint
     e.hp -= amount;
     e.flashTicks = 4;
     e.vel += knockback;
-    // Getting shot always aggroes, even without line of sight.
-    e.state = AiState::Chase;
-    e.aggroTicks = 300;
-    e.lastSeen = sourcePos;
+    // Getting shot: alarmed, they spin toward where it came from. They still
+    // have to actually see the shooter to start fighting back.
+    alertEnemy(e, sourcePos, 0.8f);
+    e.lookAngle = detail::angleOf(sourcePos - e.pos);
 
     if (e.hp > 0) {
         emit({EventType::EnemyHurt, Team::Enemy, e.id, e.pos, dir, e.hp});

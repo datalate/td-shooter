@@ -373,6 +373,39 @@ void App::drawEntities(const SampledInput& in, float alpha) {
         return a.y != b.y ? a.y < b.y : a.order < b.order;
     });
     for (const SortedDraw& s : sorted_) batch.draw(gpu::Layer::World, atlas, s.draw);
+
+    // Awareness indicators: "?" while suspicious/searching, "!" right after being spotted.
+    for (std::size_t i = 0; i < enemies.size(); ++i) {
+        const Enemy& e = enemies[i];
+        if (!e.alive) continue;
+        char glyph = 0;
+        gpu::Color color{};
+        if (e.state == AiState::Chase && e.stateTicks < kTickRate) {
+            glyph = '!';
+            color = {230, 70, 50, 255};
+        } else if (e.noticing || e.state == AiState::Investigate || e.state == AiState::Search) {
+            glyph = '?';
+            const float a = e.noticing ? 0.45f + 0.55f * e.awareness : 0.8f;
+            color = {230, 200, 90, static_cast<std::uint8_t>(255.0f * a)};
+        }
+        if (!glyph) continue;
+        const Vec2 pos = roundVec(lerp(e.prevPos, e.pos, alpha)) + Vec2{-1.0f, -15.0f};
+        batch.draw(gpu::Layer::World, atlas, {sprites::glyph(glyph), pos + Vec2{1.0f, 1.0f}, 0.0f, {0, 0, 0, color.a}, {0.0f, 0.0f}});
+        batch.draw(gpu::Layer::World, atlas, {sprites::glyph(glyph), pos, 0.0f, color, {0.0f, 0.0f}});
+    }
+
+    // Debug: vision cones.
+    if (showDebug_) {
+        for (const Enemy& e : enemies) {
+            if (!e.alive) continue;
+            const EnemyTuning& t = e.tuning();
+            const gpu::Color c = e.state == AiState::Chase ? gpu::Color{255, 60, 60, 70} : gpu::Color{255, 255, 255, 45};
+            for (const float side : {-1.0f, 1.0f}) {
+                batch.draw(gpu::Layer::World, atlas,
+                           {sprites::kWhite, e.pos, e.aim + side * t.fovHalf, c, {0.0f, 0.5f}, {t.sightRange, 1.0f}});
+            }
+        }
+    }
 }
 
 void App::drawProjectiles(float alpha) {

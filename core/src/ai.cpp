@@ -15,11 +15,48 @@ using detail::decrement;
 
 namespace {
 constexpr std::uint16_t kUnreachable = 0xffff;
-constexpr std::uint16_t kAggroTicks = 300;
-constexpr std::uint32_t kThinkInterval = 6; // LOS checks are staggered across ticks
+constexpr std::uint32_t kThinkInterval = 6; // perception runs staggered, every 6 ticks per enemy
+constexpr float kThinkDt = static_cast<float>(kThinkInterval) * kTickDt;
 constexpr float kSeparationRadius = 12.0f;
 constexpr float kSeparationStrength = 60.0f;
 constexpr float kMinSpawnDistance = 150.0f;
+constexpr float kPi = 3.14159265f;
+
+// Perception.
+constexpr float kChaseSightScale = 1.3f;   // once in combat, they track you further...
+constexpr float kChaseFovHalf = 1.75f;     // ...and with a much wider attention cone
+constexpr float kPeripheralRange = 56.0f;  // close movement is noticed slightly outside the cone
+constexpr float kPeripheralFovHalf = 1.9f;
+constexpr float kTouchRange = 18.0f;       // bumping into someone is always noticed
+constexpr float kGainNear = 6.0f;          // awareness per second at point blank, in the cone
+constexpr float kGainFar = 1.0f;           // ...and at the edge of sight range
+constexpr float kAwarenessDecay = 0.2f;    // per second while nothing is seen
+constexpr float kInvestigateThreshold = 0.3f; // a glimpse this strong makes them come and look
+constexpr float kFootstepRange = 52.0f;    // running is audible this close; walking is silent
+constexpr float kRunningFraction = 0.6f;   // of max speed
+
+// Behaviour.
+constexpr std::uint16_t kLostSightTicks = 150; // chase toward last seen position before searching
+constexpr std::uint16_t kSearchTicks = 300;
+constexpr std::uint16_t kInvestigateMaxTicks = 600;
+constexpr float kArriveDist = 10.0f;
+constexpr float kPatrolRadius = 200.0f; // idle enemies further than this drift toward the fight
+constexpr float kInvestigateSpeed = 0.65f; // of full speed
+constexpr float kTurnAlert = 9.0f;  // rad/s
+constexpr float kTurnCalm = 3.0f;
+constexpr float kAimTolerance = 0.15f; // rad: grunts only fire when roughly on target
+
+float wrapAngle(float a) noexcept {
+    while (a > kPi) a -= 2.0f * kPi;
+    while (a < -kPi) a += 2.0f * kPi;
+    return a;
+}
+
+float turnToward(float current, float target, float maxStep) noexcept {
+    const float d = wrapAngle(target - current);
+    if (std::fabs(d) <= maxStep) return target;
+    return wrapAngle(current + (d > 0.0f ? maxStep : -maxStep));
+}
 } // namespace
 
 const Player* World::nearestAlivePlayer(Vec2 pos, float* outDist) const noexcept {
@@ -115,30 +152,144 @@ Vec2 World::flowDirection(Vec2 pos) const noexcept {
     return normalizeOrZero(target - pos);
 }
 
+void World::setEnemyState(Enemy& e, AiState s) noexcept {
+    if (e.state == s) return;
+    e.state = s;
+    e.stateTicks = 0;
+    e.lookTicks = 0;
+    if (s == AiState::Chase) e.aggroTicks = kLostSightTicks;
+}
+
+void World::alertEnemy(Enemy& e, Vec2 pos, float minAwareness) noexcept {
+    if (!e.alive) return;
+    if (e.state == AiState::Chase) {
+        // Already fighting: a new noise only matters if the target is out of sight.
+        if (!e.seesTarget) e.lastSeen = pos;
+        return;
+    }
+    e.awareness = std::max(e.awareness, minAwareness);
+    e.lastSeen = pos;
+    e.lookAngle = angleOf(pos - e.pos);
+    setEnemyState(e, AiState::Investigate);
+    e.stateTicks = 0; // re-alerting restarts the investigation timer
+}
+
+void World::makeNoise(Vec2 pos, float radius, float blockedRadius, const Enemy* except) {
+    const float r2 = radius * radius;
+    const float b2 = blockedRadius * blockedRadius;
+    for (Enemy& e : enemies_) {
+        if (!e.alive || &e == except) continue;
+        const float d2 = lengthSq(e.pos - pos);
+        if (d2 > r2) continue;
+        if (d2 > b2 && !lineOfSight(map_, e.pos, pos)) continue; // walls muffle
+        alertEnemy(e, pos, 0.5f);
+    }
+}
+
 void World::thinkEnemy(Enemy& e, std::size_t index) {
     if ((tick_ + index) % kThinkInterval != 0) return;
+    const EnemyTuning& t = e.tuning();
     float dist = 0.0f;
     const Player* target = nearestAlivePlayer(e.pos, &dist);
-    e.seesTarget = target && dist <= e.tuning().aggroRange && lineOfSight(map_, e.pos, target->pos);
-    if (e.seesTarget) {
-        e.state = AiState::Chase;
-        e.aggroTicks = kAggroTicks;
-        e.lastSeen = target->pos;
+
+    bool visible = false;
+    float gain = 0.0f;
+    if (target) {
+        const bool chasing = e.state == AiState::Chase;
+        const float sight = t.sightRange * (chasing ? kChaseSightScale : 1.0f);
+        const float off = std::fabs(wrapAngle(angleOf(target->pos - e.pos) - e.aim));
+        const bool inCone = dist <= sight && off <= (chasing ? kChaseFovHalf : t.fovHalf);
+        const bool peripheral = dist <= kPeripheralRange && off <= kPeripheralFovHalf;
+        const bool touch = dist <= kTouchRange;
+        if ((inCone || peripheral || touch) && lineOfSight(map_, e.pos, target->pos)) {
+            visible = true;
+            const float speedFrac = std::min(1.0f, length(target->vel) / playerTuning_.maxSpeed);
+            const float distFrac = std::min(1.0f, dist / t.sightRange);
+            gain = inCone ? kGainNear + (kGainFar - kGainNear) * distFrac : 1.5f;
+            gain *= 0.6f + 0.6f * speedFrac; // movement catches the eye; standing still helps
+            if (touch) gain = 20.0f;
+        }
+
+        // Running footsteps are heard even from behind (walls permitting).
+        if (!visible && e.state != AiState::Chase && dist <= kFootstepRange &&
+            length(target->vel) > playerTuning_.maxSpeed * kRunningFraction &&
+            lineOfSight(map_, e.pos, target->pos)) {
+            alertEnemy(e, target->pos, 0.5f);
+        }
     }
+
+    const bool wasNoticing = e.noticing;
+    if (visible) {
+        e.awareness = std::min(1.0f, e.awareness + gain * kThinkDt);
+        e.lastSeen = target->pos;
+        if (e.awareness >= 1.0f) setEnemyState(e, AiState::Chase);
+    } else if (e.state != AiState::Chase) {
+        e.awareness = std::max(0.0f, e.awareness - kAwarenessDecay * kThinkDt);
+    }
+    e.seesTarget = visible && e.state == AiState::Chase;
+    e.noticing = visible && e.state != AiState::Chase;
+    if (e.noticing) e.lookAngle = angleOf(target->pos - e.pos);
+
+    // The glimpse vanished before they were sure: go and have a look.
+    if (wasNoticing && !e.noticing && e.state != AiState::Chase && e.awareness >= kInvestigateThreshold) {
+        setEnemyState(e, AiState::Investigate);
+    }
+}
+
+float World::enemyFacingTarget(const Enemy& e, const Player* target) const noexcept {
+    if (e.seesTarget && target) return angleOf(target->pos - e.pos);
+    if (e.noticing || e.state == AiState::Search) return e.lookAngle;
+    if (lengthSq(e.vel) > 25.0f) return angleOf(e.vel);
+    return e.lookAngle;
 }
 
 Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
     const EnemyTuning& t = e.tuning();
+    if (e.noticing) return {}; // freeze and stare while making sure
 
-    if (e.state == AiState::Idle || !target) {
+    switch (e.state) {
+    case AiState::Idle: {
+        if (target && length(target->pos - e.pos) > kPatrolRadius) {
+            // Far from the action: drift toward it (waves would stall otherwise),
+            // facing the walking direction so they can be flanked.
+            if (const Vec2 flow = flowDirection(e.pos); lengthSq(flow) > 0.0f) return flow * t.wanderSpeed;
+        }
         if (e.wanderTicks == 0) {
             e.wanderTicks = static_cast<std::uint16_t>(60 + rng_.next() % 90);
-            e.wanderDir = (rng_.nextFloat() < 0.4f) ? Vec2{} : fromAngle(rng_.range(0.0f, 6.2831853f));
+            e.wanderDir = (rng_.nextFloat() < 0.5f) ? Vec2{} : fromAngle(rng_.range(0.0f, 2.0f * kPi));
+        }
+        if (lengthSq(e.wanderDir) == 0.0f && e.lookTicks == 0) {
+            // Standing around: glance somewhere new now and then.
+            e.lookTicks = static_cast<std::uint16_t>(70 + rng_.next() % 90);
+            e.lookAngle = wrapAngle(e.aim + rng_.range(-2.2f, 2.2f));
         }
         return e.wanderDir * t.wanderSpeed;
     }
+    case AiState::Investigate: {
+        const Vec2 to = e.lastSeen - e.pos;
+        if (length(to) <= kArriveDist || e.stateTicks >= kInvestigateMaxTicks) {
+            setEnemyState(e, AiState::Search);
+            return {};
+        }
+        return normalizeOrZero(to) * (t.speed * kInvestigateSpeed);
+    }
+    case AiState::Search: {
+        if (e.stateTicks >= kSearchTicks) {
+            setEnemyState(e, AiState::Idle);
+            e.awareness = std::min(e.awareness, 0.25f);
+            return {};
+        }
+        if (e.lookTicks == 0) {
+            e.lookTicks = static_cast<std::uint16_t>(35 + rng_.next() % 40);
+            e.lookAngle = wrapAngle(e.aim + rng_.range(0.9f, 1.9f) * ((rng_.next() & 1u) ? 1.0f : -1.0f));
+        }
+        return {};
+    }
+    case AiState::Chase:
+        break;
+    }
 
-    if (e.seesTarget) {
+    if (e.seesTarget && target) {
         const Vec2 to = target->pos - e.pos;
         const float dist = length(to);
         const Vec2 dir = normalizeOrZero(to);
@@ -149,9 +300,15 @@ Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
         return perp * (t.speed * 0.6f);
     }
 
-    // Lost sight: path around walls toward the players via the flow field.
-    if (const Vec2 flow = flowDirection(e.pos); lengthSq(flow) > 0.0f) return flow * t.speed;
-    return normalizeOrZero(e.lastSeen - e.pos) * t.speed;
+    // Lost sight: push to where they were last seen, then search there. No
+    // wall-hacks: they don't know where the player went.
+    const Vec2 to = e.lastSeen - e.pos;
+    if (length(to) <= kArriveDist || e.aggroTicks == 0) {
+        setEnemyState(e, AiState::Search);
+        e.lookAngle = e.aim;
+        return {};
+    }
+    return normalizeOrZero(to) * t.speed;
 }
 
 void World::stepEnemies() {
@@ -164,15 +321,18 @@ void World::stepEnemies() {
         decrement(e.attackCooldown);
         decrement(e.wanderTicks);
         decrement(e.flashTicks);
-        if (e.state == AiState::Chase && !e.seesTarget) {
-            decrement(e.aggroTicks);
-            if (e.aggroTicks == 0) e.state = AiState::Idle;
-        }
+        decrement(e.lookTicks);
+        if (e.stateTicks < 0xffff) ++e.stateTicks;
+        if (e.state == AiState::Chase && !e.seesTarget) decrement(e.aggroTicks);
+        if (e.state == AiState::Chase && e.seesTarget) e.aggroTicks = kLostSightTicks;
 
         thinkEnemy(e, i);
         float dist = 0.0f;
         const Player* target = nearestAlivePlayer(e.pos, &dist);
-        if (!target) e.state = AiState::Idle;
+        if (!target && e.state != AiState::Idle) {
+            setEnemyState(e, AiState::Idle);
+            e.seesTarget = e.noticing = false;
+        }
 
         // Soft separation so groups don't stack into one blob.
         Vec2 push{};
@@ -199,15 +359,21 @@ void World::stepEnemies() {
         if (newPos.y != expected.y) e.vel.y = 0.0f;
         e.pos = newPos;
 
+        // Facing turns at a limited rate: alert enemies whip around, calm ones look about.
+        const bool alert = e.state == AiState::Chase || e.state == AiState::Investigate || e.noticing;
+        e.aim = turnToward(e.aim, enemyFacingTarget(e, target), (alert ? kTurnAlert : kTurnCalm) * kTickDt);
+
         if (!target) continue;
-        const Vec2 toTarget = target->pos - e.pos;
-        if (e.seesTarget) e.aim = angleOf(toTarget);
-        else if (lengthSq(e.vel) > 1.0f) e.aim = angleOf(e.vel);
 
         // Ranged attack: bursts. A started burst finishes even if sight is lost.
-        const bool startBurst = e.burstLeft == 0 && e.seesTarget && dist <= t.shootRange;
+        const bool onTarget =
+            e.seesTarget && std::fabs(wrapAngle(angleOf(target->pos - e.pos) - e.aim)) <= kAimTolerance;
+        const bool startBurst = e.burstLeft == 0 && onTarget && dist <= t.shootRange;
         if (t.shootRange > 0.0f && e.attackCooldown == 0 && (e.burstLeft > 0 || startBurst)) {
-            if (e.burstLeft == 0) e.burstLeft = t.burstCount;
+            if (e.burstLeft == 0) {
+                e.burstLeft = t.burstCount;
+                makeNoise(e.pos, 260.0f, 160.0f, &e); // allies come to help
+            }
             const Vec2 muzzle = e.pos + fromAngle(e.aim) * 8.0f;
             const float offset = t.bulletSpread * (rng_.nextFloat() + rng_.nextFloat() - 1.0f);
             const auto lifetime = static_cast<std::uint16_t>(t.shootRange * 1.8f / t.bulletSpeed * static_cast<float>(kTickRate));
@@ -227,6 +393,8 @@ void World::stepEnemies() {
                     if (damagePlayer(p, t.contactDamage, dir * 180.0f)) {
                         e.vel = -dir * 80.0f;
                         e.attackCooldown = t.meleeCooldown;
+                        setEnemyState(e, AiState::Chase);
+                        e.awareness = 1.0f;
                         break;
                     }
                 }

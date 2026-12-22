@@ -30,6 +30,7 @@ SampledInput InputMapper::sample(const gpu::Renderer& renderer, Vec2 playerWorld
 
     if (mouse & SDL_BUTTON_LMASK) out.input.set(InputButton::Fire);
     if (keys[SDL_SCANCODE_R]) out.input.set(InputButton::Reload);
+    if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) out.input.set(InputButton::Walk);
     return out;
 }
 

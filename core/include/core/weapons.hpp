@@ -29,6 +29,7 @@ struct WeaponDef {
     float muzzleOffset;             // px from the shooter's centre
     float knockback;                // px/s added to the target
     float recoilKick;               // px of camera kick per shot (client-side feel)
+    float noiseRadius;              // px: enemies within this hear the shot (less through walls)
 };
 
 inline constexpr std::array<WeaponDef, static_cast<std::size_t>(WeaponType::Count)> kWeapons{{
@@ -48,7 +49,8 @@ inline constexpr std::array<WeaponDef, static_cast<std::size_t>(WeaponType::Coun
      .damage = 34,
      .muzzleOffset = 11.0f,
      .knockback = 25.0f,
-     .recoilKick = 1.6f},
+     .recoilKick = 1.6f,
+     .noiseRadius = 360.0f},
 }};
 
 constexpr const WeaponDef& weaponDef(WeaponType t) noexcept { return kWeapons[static_cast<std::size_t>(t)]; }
