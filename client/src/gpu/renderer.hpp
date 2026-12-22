@@ -74,7 +74,7 @@ private:
     PipelineHandle presentPipeline_;
     bool fogEnabled_ = false;
     Letterbox letterbox_;
-    SDL_FColor clearColor_{0.05f, 0.05f, 0.07f, 1.0f};
+    SDL_FColor clearColor_{0.04f, 0.04f, 0.04f, 1.0f};
 };
 
 } // namespace td::gpu

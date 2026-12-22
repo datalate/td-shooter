@@ -12,7 +12,7 @@ constexpr std::uint32_t kMaxSprites = 32768;
 constexpr std::uint32_t kMaxVisibilityVertices = 3 * 8192;
 
 // Hidden areas: keep this much saturation, then multiply by this tint.
-constexpr float kFogTint[4] = {0.36f, 0.38f, 0.45f, 0.45f};
+constexpr float kFogTint[4] = {0.32f, 0.33f, 0.37f, 0.3f};
 
 // Column-major orthographic projection mapping [l,r]x[t,b] to clip space (y-up).
 void ortho(float (&m)[16], float l, float t, float r, float b) noexcept {

@@ -3,9 +3,13 @@
 
 Pure standard library (zlib + struct), deterministic output.
 Layout (cell = 16x16 px, atlas = 128x128):
-  row 0: floor A, floor B, wall, wall (cracked)
-  row 1: player, enemy, bullet, enemy bullet, crosshair, muzzle flash
-  row 1 cont.: rusher (6,1)
+  row 0: concrete, grimy concrete, wall, cracked wall, cracked concrete,
+         oil-stained concrete, drain grate, indoor tiles
+  row 1: player, enemy, bullet, enemy bullet, crosshair, muzzle flash, rusher,
+         broken indoor tiles (7,1)
+  row 4: wall shadows (N, W, NW, corner), cracks x2, rubble, rubble pile
+  row 5: oil stain, trash, scorch, dried blood, dirt, puddle, wall, patched wall
+  (32,48): 3x3 bullet hole decal
   y=32..43: 3x5 bitmap font, ASCII 32..95 in 4x6 cells, 32 glyphs per row
   y=48: HUD icons (heart full/empty 7x6, ammo pip full/empty 2x4, puff 5x5)
   cell (7,7): solid white (used for solid rectangles / UI bars)
@@ -29,36 +33,229 @@ def put(cx, cy, x, y, c):
         img[cy * CELL + y][cx * CELL + x] = c
 
 
-def floor(cx, cy, base):
+def blend(cx, cy, x, y, c):
+    """Alpha-composites c over the existing pixel (keeps opaque tiles opaque)."""
+    if not (0 <= x < CELL and 0 <= y < CELL):
+        return
+    dst = img[cy * CELL + y][cx * CELL + x]
+    a, da = c[3] / 255, dst[3] / 255
+    oa = a + da * (1 - a)
+    if oa <= 0:
+        return
+    rgb = tuple(clamp8((c[i] * a + dst[i] * da * (1 - a)) / oa) for i in range(3))
+    put(cx, cy, x, y, rgb + (clamp8(oa * 255),))
+
+
+def clamp8(v):
+    return max(0, min(255, int(round(v))))
+
+
+def shade(c, k, a=255):
+    """Scale an (r, g, b) colour by k."""
+    return (clamp8(c[0] * k), clamp8(c[1] * k), clamp8(c[2] * k), a)
+
+
+# Tileable value noise. Lattice values on the tile border are shared by every
+# tile (same `edge` table), so different floor variants join without seams.
+_edge_tables = {}
+
+
+def value_noise(seed, period):
+    edge = _edge_tables.setdefault(period, [random.Random(9000 + period * 31 + i).random() for i in range(period)])
+    r = random.Random(seed)
+    lat = [[r.random() for _ in range(period)] for _ in range(period)]
+    for i in range(period):
+        lat[0][i] = edge[i]
+        lat[i][0] = edge[(i * 7 + 3) % period]
+    step = CELL / period
+
+    def sample(x, y):
+        gx, gy = x / step, y / step
+        x0, y0 = int(gx) % period, int(gy) % period
+        x1, y1 = (x0 + 1) % period, (y0 + 1) % period
+        fx, fy = gx - int(gx), gy - int(gy)
+        fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+        top = lat[y0][x0] + (lat[y0][x1] - lat[y0][x0]) * fx
+        bot = lat[y1][x0] + (lat[y1][x1] - lat[y1][x0]) * fx
+        return top + (bot - top) * fy
+
+    return sample
+
+
+def grit_field(seed):
+    """Blotchy low-frequency grime + mid-frequency mottling, roughly in [-1, 1]."""
+    lo, mid = value_noise(seed, 2), value_noise(seed + 1, 4)
+    return lambda x, y: (lo(x, y) - 0.5) * 1.3 + (mid(x, y) - 0.5) * 0.7
+
+
+CONCRETE = (71, 69, 63)
+
+
+def concrete(cx, cy, seed, base=CONCRETE, stain=0.0):
+    """Worn, dirty concrete: grime blotches, aggregate speckles, pits."""
+    r = random.Random(seed)
+    field = grit_field(seed)
     for y in range(CELL):
         for x in range(CELL):
-            n = rng.randint(-6, 6)
-            r, g, b = (max(0, min(255, v + n)) for v in base)
-            put(cx, cy, x, y, (r, g, b, 255))
-    # subtle tile seam
-    for i in range(CELL):
-        put(cx, cy, i, 0, tuple(max(0, v - 10) for v in base) + (255,))
-        put(cx, cy, 0, i, tuple(max(0, v - 10) for v in base) + (255,))
+            k = 1.0 + field(x, y) * 0.10 + r.uniform(-0.035, 0.035)
+            roll = r.random()
+            if roll < 0.04:
+                k *= 0.78  # pit
+            elif roll < 0.09:
+                k *= 1.12  # exposed aggregate
+            k -= stain * max(0.0, field(x, y) + 0.2)
+            put(cx, cy, x, y, shade(base, k))
 
 
-def wall(cx, cy, cracked):
-    mortar = (52, 48, 60, 255)
+def crack(cx, cy, points, base=CONCRETE, depth=0.55, alpha=255):
+    """Draws a 1 px crack through `points` with a lighter chipped lip."""
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        n = max(abs(x1 - x0), abs(y1 - y0))
+        for i in range(n + 1):
+            x = round(x0 + (x1 - x0) * i / max(1, n))
+            y = round(y0 + (y1 - y0) * i / max(1, n))
+            blend(cx, cy, x, y, shade(base, depth, alpha))
+            blend(cx, cy, x + 1, y - 1, shade(base, 1.15, alpha // 2))
+
+
+def wall(cx, cy, seed, cracked=False, patched=False):
+    """Weathered brick seen from above: soot-darkened, chipped, uneven bricks."""
+    r = random.Random(seed)
+    field = grit_field(seed + 50)
+    brick_tones = {}
+    mortar = (38, 35, 33)
     for y in range(CELL):
         for x in range(CELL):
             row = y // 4
             off = 4 if row % 2 else 0
+            col = ((x + off) % CELL) // 8
             edge = (y % 4 == 3) or ((x + off) % 8 == 7)
+            if (row, col) not in brick_tones:
+                brick_tones[(row, col)] = (r.uniform(0.78, 1.1), r.random() < 0.3)
+            tone, reddish = brick_tones[(row, col)]
+            base = (100, 76, 64) if reddish else (88, 80, 74)
             if edge:
-                c = mortar
+                c = shade(mortar, 1.0 + r.uniform(-0.1, 0.1))
             else:
-                n = rng.randint(-8, 8)
-                c = (118 + n, 96 + n, 104 + n, 255)
+                k = tone * (1.0 + field(x, y) * 0.16 + r.uniform(-0.05, 0.05))
+                # Chipped brick corners show mortar.
+                if (x + off) % 8 in (0, 6) and y % 4 in (0, 2) and r.random() < 0.18:
+                    k *= 0.6
+                c = shade(base, k)
             put(cx, cy, x, y, c)
-    for x in range(CELL):  # top highlight
-        put(cx, cy, x, 0, (160, 140, 150, 255))
+    if patched:  # cement patch over damaged bricks
+        for y in range(5, 12):
+            for x in range(3, 12):
+                if (x - 7) ** 2 / 20 + (y - 8) ** 2 / 10 < 1 + r.uniform(-0.2, 0.2):
+                    put(cx, cy, x, y, shade((84, 84, 80), 1 + r.uniform(-0.06, 0.06)))
     if cracked:
-        for x, y in [(5, 2), (6, 3), (6, 4), (7, 5), (8, 6), (8, 7), (9, 8)]:
-            put(cx, cy, x, y, mortar)
+        crack(cx, cy, [(4, 1), (6, 4), (7, 7), (10, 9), (11, 13)], base=(88, 80, 74), depth=0.35)
+        for x, y in [(9, 8), (10, 8), (9, 9)]:  # missing chunk
+            put(cx, cy, x, y, shade(mortar, 0.7))
+
+
+def indoor_tiles(cx, cy, seed, broken):
+    """Grimy 8 px ceramic tiles with dark grout; `broken` has a shattered tile."""
+    r = random.Random(seed)
+    field = grit_field(seed)
+    base = (76, 75, 68)
+    tones = [[r.uniform(0.9, 1.05) for _ in range(2)] for _ in range(2)]
+    for y in range(CELL):
+        for x in range(CELL):
+            if x % 8 == 0 or y % 8 == 0:
+                c = shade((54, 52, 47), 1 + r.uniform(-0.1, 0.1))
+            else:
+                k = tones[y // 8][x // 8] * (1.0 + field(x, y) * 0.14 + r.uniform(-0.03, 0.03))
+                if x % 8 == 1 or y % 8 == 1:
+                    k *= 1.03  # bevel catching light
+                c = shade(base, k)
+            put(cx, cy, x, y, c)
+    if broken:
+        for y in range(9, 16):
+            for x in range(9, 16):
+                if r.random() < 0.55:
+                    put(cx, cy, x, y, shade(CONCRETE, r.uniform(0.6, 0.85)))
+        crack(cx, cy, [(2, 2), (4, 4), (6, 5)], base=base, depth=0.5)
+
+
+def drain(cx, cy, seed):
+    concrete(cx, cy, seed, stain=0.25)
+    for y in range(4, 12):
+        for x in range(4, 12):
+            frame = x in (4, 11) or y in (4, 11)
+            if frame:
+                put(cx, cy, x, y, (58, 56, 54, 255))
+            elif x % 2 == 1:
+                put(cx, cy, x, y, (14, 13, 12, 255))  # slot
+            else:
+                put(cx, cy, x, y, (46, 42, 38, 255) if y % 3 else (70, 54, 40, 255))  # rusty bars
+    for x in range(4, 12):
+        put(cx, cy, x, 12, (40, 38, 35, 255))  # grime lip
+
+
+# --- Transparent overlay tiles (decor / shadow layers) ---
+
+def shadow(cx, cy, north, west, corner=False):
+    """Soft shadow cast by walls to the north/west (light from the top-left)."""
+    ramp = [140, 100, 64, 34, 14]
+    for y in range(CELL):
+        for x in range(CELL):
+            a = 0
+            if north and y < len(ramp):
+                a = max(a, ramp[y])
+            if west and x < len(ramp):
+                a = max(a, ramp[x])
+            if corner and x < len(ramp) and y < len(ramp):
+                a = max(a, ramp[max(x, y)])
+            if a:
+                put(cx, cy, x, y, (8, 7, 10, a))
+
+
+def splotch(cx, cy, seed, color, radius, alpha, ox=7.5, oy=7.5, wobble=0.35):
+    r = random.Random(seed)
+    n = value_noise(seed, 4)
+    for y in range(CELL):
+        for x in range(CELL):
+            d = ((x - ox) ** 2 + (y - oy) ** 2) ** 0.5 / radius
+            d += (n(x, y) - 0.5) * wobble * 2
+            edge = min(x + 0.5, CELL - 0.5 - x, y + 0.5, CELL - 0.5 - y) / 3.0  # never clip at the tile border
+            if d < 1.0:
+                a = alpha * min(1.0, (1.0 - d) * 2.5, edge) * r.uniform(0.85, 1.0)
+                put(cx, cy, x, y, color[:3] + (clamp8(a),))
+
+
+def rubble(cx, cy, seed, count, spread):
+    r = random.Random(seed)
+    for _ in range(count):
+        x = clamp8(7.5 + r.gauss(0, spread)) % CELL
+        y = clamp8(7.5 + r.gauss(0, spread)) % CELL
+        k = r.uniform(0.7, 1.25)
+        put(cx, cy, x, y, shade((96, 90, 82), k))
+        if r.random() < 0.4:  # bigger chunk with a shadowed side
+            put(cx, cy, x + 1, y, shade((96, 90, 82), k * 0.9))
+            put(cx, cy, x, y + 1, (20, 18, 16, 150))
+            put(cx, cy, x + 1, y + 1, (20, 18, 16, 110))
+    for _ in range(count * 2):  # dust
+        x = clamp8(7.5 + r.gauss(0, spread * 1.3)) % CELL
+        y = clamp8(7.5 + r.gauss(0, spread * 1.3)) % CELL
+        if img[cy * CELL + y][cx * CELL + x][3] == 0:
+            put(cx, cy, x, y, (110, 102, 90, 70))
+
+
+def trash(cx, cy, seed):
+    r = random.Random(seed)
+    # Dirty, crumpled paper scraps with a little shadow.
+    for px, py, w, h, c in [(3, 4, 3, 2, (112, 108, 96)), (9, 10, 2, 2, (98, 92, 80)), (11, 4, 2, 1, (104, 100, 90))]:
+        for y in range(py, py + h):
+            for x in range(px, px + w):
+                put(cx, cy, x, y, shade(c, r.uniform(0.85, 1.05)))
+        for x in range(px, px + w):
+            put(cx, cy, x, py + h, (14, 12, 10, 90))
+    for x, y in [(6, 11), (12, 8)]:  # cigarette butts
+        put(cx, cy, x, y, (128, 120, 104, 255))
+        put(cx, cy, x + 1, y, (104, 76, 52, 255))
+    for _ in range(10):  # ash and grit
+        put(cx, cy, r.randrange(1, 15), r.randrange(1, 15), (40, 38, 36, 120))
 
 
 def disc(cx, cy, r, fill, outline, ox=7.5, oy=7.5):
@@ -93,12 +290,50 @@ def bullet(cx, cy, core, glow):
     put(cx, cy, 11, 8, glow)
 
 
-floor(0, 0, (58, 62, 70))
-floor(1, 0, (54, 58, 66))
-wall(2, 0, False)
-wall(3, 0, True)
-character(0, 1, (70, 140, 220, 255), (30, 60, 110, 255), (200, 200, 210, 255))
-character(1, 1, (210, 70, 70, 255), (100, 25, 30, 255), (90, 90, 90, 255))
+# Row 0: ground and wall tiles (Tiled local ids 0..7).
+concrete(0, 0, 11)                     # 0 concrete
+concrete(1, 0, 12, stain=0.12)         # 1 concrete, grimier
+wall(2, 0, 21)                         # 2 wall
+wall(3, 0, 22, cracked=True)           # 3 wall, cracked
+concrete(4, 0, 13)                     # 4 concrete, cracked
+crack(4, 0, [(0, 9), (3, 8), (5, 10), (8, 9), (11, 6), (15, 5)])
+crack(4, 0, [(8, 9), (9, 13), (8, 15)])
+concrete(5, 0, 14, stain=0.35)         # 5 concrete, oil-stained
+drain(6, 0, 15)                        # 6 drain grate
+indoor_tiles(7, 0, 16, broken=False)   # 7 indoor tiles
+indoor_tiles(7, 1, 17, broken=True)    # 15 indoor tiles, broken
+# Row 4: shadows cast by walls (local ids 32..35) and decor (36..39).
+shadow(0, 4, north=True, west=False)
+shadow(1, 4, north=False, west=True)
+shadow(2, 4, north=True, west=True)
+shadow(3, 4, north=False, west=False, corner=True)
+crack(4, 4, [(1, 3), (4, 5), (6, 5), (9, 8), (10, 12), (13, 14)], alpha=120)   # 36 crack
+crack(5, 4, [(14, 2), (11, 4), (10, 7), (6, 9), (2, 9)], alpha=120)            # 37 crack
+crack(5, 4, [(10, 7), (12, 11)], alpha=120)
+rubble(6, 4, 41, 7, 2.5)               # 38 rubble, scattered
+rubble(7, 4, 42, 16, 2.0)              # 39 rubble pile
+# Row 5: decor (local ids 40..45) and extra wall variants (46, 47).
+splotch(0, 5, 51, (16, 14, 12), 6.5, 150)                 # 40 oil stain
+trash(1, 5, 52)                                           # 41 trash
+splotch(2, 5, 53, (12, 10, 8), 6.0, 170, wobble=0.5)      # 42 scorch
+rubble(2, 5, 54, 4, 2.0)
+splotch(3, 5, 55, (58, 14, 12), 4.5, 130, ox=8, oy=6)     # 43 old dried blood
+splotch(3, 5, 56, (58, 14, 12), 1.6, 120, ox=12, oy=11)
+splotch(4, 5, 57, (52, 44, 32), 7.0, 90, wobble=0.6)      # 44 dirt
+splotch(5, 5, 58, (24, 30, 34), 5.5, 120, wobble=0.4)     # 45 puddle
+for x, y in [(6, 6), (7, 6), (5, 7)]:
+    put(5, 5, x, y, (120, 130, 136, 90))  # sky glint on the water
+wall(6, 5, 23)                            # 46 wall
+wall(7, 5, 24, patched=True)              # 47 wall, patched
+
+# Bullet hole decal for walls, 3x3 at (32, 48).
+for (x, y), c in {(1, 1): (12, 10, 9, 255), (0, 1): (40, 36, 34, 230), (2, 1): (40, 36, 34, 230),
+                  (1, 0): (40, 36, 34, 230), (1, 2): (40, 36, 34, 230), (2, 0): (130, 120, 108, 160),
+                  (0, 2): (30, 27, 25, 140)}.items():
+    img[48 + y][32 + x] = c
+
+character(0, 1, (84, 118, 150, 255), (30, 46, 62, 255), (150, 150, 150, 255))
+character(1, 1, (168, 62, 52, 255), (70, 22, 20, 255), (70, 70, 70, 255))
 bullet(2, 1, (255, 240, 150, 255), (255, 170, 40, 160))
 bullet(3, 1, (255, 150, 220, 255), (220, 40, 140, 160))
 W = (255, 255, 255, 255)
@@ -112,9 +347,9 @@ for y in range(CELL):
         put(7, 7, x, y, W)
 
 # Rusher: spiky orange melee enemy, no gun.
-disc(6, 1, 5.0, (240, 140, 40, 255), (120, 60, 10, 255))
+disc(6, 1, 5.0, (196, 118, 50, 255), (96, 52, 16, 255))
 for x, y in [(2, 7), (2, 8), (7, 2), (8, 2), (7, 13), (8, 13), (4, 4), (11, 4), (4, 11), (11, 11)]:
-    put(6, 1, x, y, (120, 60, 10, 255))
+    put(6, 1, x, y, (96, 52, 16, 255))
 for x, y in [(12, 7), (12, 8), (13, 7), (13, 8)]:  # snout facing +X
     put(6, 1, x, y, (255, 220, 120, 255))
 put(6, 1, 10, 5, (255, 255, 255, 255))

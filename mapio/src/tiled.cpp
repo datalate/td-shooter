@@ -129,20 +129,29 @@ std::expected<MapData, std::string> loadTiledMapFile(const std::filesystem::path
 }
 
 MapData fromTilemap(Tilemap tilemap) {
-    // Placeholder atlas: local ids 0/1 floor variants, 2/3 wall variants.
+    // Placeholder atlas (tools/gen_placeholder_atlas.py): local ids 0/1 concrete,
+    // 2/3 walls, 32..35 wall shadows (north, west, both, diagonal corner).
     MapData out;
     const auto cells = static_cast<std::size_t>(tilemap.width()) * static_cast<std::size_t>(tilemap.height());
     TileLayer ground{"ground", std::vector<std::uint32_t>(cells, 0)};
+    TileLayer shadows{"shadows", std::vector<std::uint32_t>(cells, 0)};
     TileLayer walls{"walls", std::vector<std::uint32_t>(cells, 0)};
+    auto wall = [&](int x, int y) { return tilemap.at(x, y) == Tile::Wall; }; // out of bounds counts as wall
     for (int y = 0; y < tilemap.height(); ++y) {
         for (int x = 0; x < tilemap.width(); ++x) {
             const auto i = static_cast<std::size_t>(y * tilemap.width() + x);
             const std::uint32_t h = (static_cast<std::uint32_t>(x) * 73856093u) ^ (static_cast<std::uint32_t>(y) * 19349663u);
             ground.gids[i] = out.firstGid + ((h % 3 == 0) ? 1u : 0u);
-            if (tilemap.at(x, y) == Tile::Wall) walls.gids[i] = out.firstGid + ((h % 7 == 0) ? 3u : 2u);
+            if (wall(x, y)) {
+                walls.gids[i] = out.firstGid + ((h % 7 == 0) ? 3u : 2u);
+                continue;
+            }
+            const bool n = wall(x, y - 1), w = wall(x - 1, y);
+            if (n || w || wall(x - 1, y - 1)) shadows.gids[i] = out.firstGid + (n && w ? 34u : n ? 32u : w ? 33u : 35u);
         }
     }
     out.layers.push_back(std::move(ground));
+    out.layers.push_back(std::move(shadows));
     out.layers.push_back(std::move(walls));
     out.tilemap = std::move(tilemap);
     return out;

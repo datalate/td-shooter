@@ -151,8 +151,8 @@ void Vfx::ejectCasing(Vec2 pos, Vec2 aimDir) {
     const Vec2 right{-aimDir.y, aimDir.x}; // ejection port is on the right of the rifle (y-down)
     const float land = randRange(0.22f, 0.32f);
     spawn({.pos = pos, .vel = right * randRange(55.0f, 85.0f) + aimDir * randRange(-25.0f, 5.0f),
-           .life = randRange(3.5f, 5.0f), .shape = {2.0f, 1.0f}, .color0 = kBrass,
-           .color1 = withAlpha({120, 98, 56, 255}, 0), .fadeStart = 0.8f, .drag = 1.5f,
+           .life = randRange(12.0f, 18.0f), .shape = {2.0f, 1.0f}, .color0 = kBrass,
+           .color1 = withAlpha({120, 98, 56, 255}, 0), .fadeStart = 0.85f, .drag = 1.5f,
            .rotation = randRange(0.0f, kPi), .spin = randRange(18.0f, 32.0f) * (rng_.next() & 1u ? 1.0f : -1.0f),
            .landAge = land, .casing = true});
 }
@@ -165,11 +165,16 @@ void Vfx::wallImpact(Vec2 pos, Vec2 normal) {
         spawn({.pos = pos, .vel = fromAngle(a) * randRange(90.0f, 180.0f), .life = randRange(0.03f, 0.07f),
                .color0 = {255, 214, 150, 255}, .color1 = {255, 150, 80, 0}, .drag = 12.0f});
     }
-    // Chips of concrete that fall to the floor and stay a while.
+    // Pockmark left in the wall, just inside the struck face.
+    spawn({.pos = pos - normal * 1.5f, .vel = {}, .life = randRange(45.0f, 60.0f), .color0 = gpu::kWhite,
+           .color1 = withAlpha(gpu::kWhite, 0), .fadeStart = 0.9f,
+           .rotation = static_cast<float>(rng_.next() & 3u) * 0.5f * kPi, .ground = true,
+           .region = &sprites::kBulletHole});
+    // Chips of brick and concrete that fall to the floor and stay a while.
     for (int i = 0; i < 3; ++i) {
         const float a = base + randRange(-1.2f, 1.2f);
-        spawn({.pos = pos, .vel = fromAngle(a) * randRange(30.0f, 80.0f), .life = randRange(2.0f, 3.5f),
-               .color0 = kDebris, .color1 = withAlpha(kDebris, 0), .fadeStart = 0.6f, .drag = 2.0f,
+        spawn({.pos = pos, .vel = fromAngle(a) * randRange(30.0f, 80.0f), .life = randRange(8.0f, 12.0f),
+               .color0 = kDebris, .color1 = withAlpha(kDebris, 0), .fadeStart = 0.8f, .drag = 2.0f,
                .landAge = randRange(0.12f, 0.25f)});
     }
     // Dust kicked off the wall.
@@ -187,27 +192,27 @@ void Vfx::bloodHit(Vec2 pos, Vec2 dir, int count) {
     for (int i = 0; i < count; ++i) {
         const float a = base + randRange(-0.45f, 0.45f);
         const float size = randRange(1.0f, 1.6f);
-        spawn({.pos = pos, .vel = fromAngle(a) * randRange(50.0f, 130.0f), .life = randRange(5.0f, 8.0f),
+        spawn({.pos = pos, .vel = fromAngle(a) * randRange(50.0f, 130.0f), .life = randRange(20.0f, 30.0f),
                .size0 = size, .size1 = size, .color0 = kBlood, .color1 = withAlpha(kBloodDark, 0),
-               .fadeStart = 0.7f, .drag = 4.0f, .landAge = randRange(0.08f, 0.2f)});
+               .fadeStart = 0.85f, .drag = 4.0f, .landAge = randRange(0.08f, 0.2f)});
     }
     // Brief mist.
     spawn({.pos = pos + dir * 2.0f, .vel = dir * 20.0f, .life = 0.25f, .size0 = 0.5f, .size1 = 1.4f,
            .color0 = withAlpha(kBlood, 110), .color1 = withAlpha(kBlood, 0), .drag = 6.0f,
            .rotation = randRange(0.0f, 2.0f * kPi), .region = &sprites::kPuff});
     // Small splat right where the hit happened.
-    spawn({.pos = pos + dir * randRange(1.0f, 4.0f), .vel = {}, .life = randRange(6.0f, 9.0f), .size0 = 0.5f,
+    spawn({.pos = pos + dir * randRange(1.0f, 4.0f), .vel = {}, .life = randRange(25.0f, 35.0f), .size0 = 0.5f,
            .size1 = randRange(0.8f, 1.1f), .growTime = 0.2f, .color0 = withAlpha(kBloodDark, 200),
-           .color1 = withAlpha(kBloodDark, 0), .fadeStart = 0.75f, .rotation = randRange(0.0f, 2.0f * kPi),
+           .color1 = withAlpha(kBloodDark, 0), .fadeStart = 0.85f, .rotation = randRange(0.0f, 2.0f * kPi),
            .ground = true, .region = &sprites::kPuff});
 }
 
 void Vfx::bloodDeath(Vec2 pos, Vec2 dir) {
     bloodHit(pos, dir, 8);
     // Pool spreading slowly under the body.
-    spawn({.pos = pos + Vec2{0.0f, 2.0f}, .vel = {}, .life = randRange(18.0f, 24.0f), .size0 = 0.8f,
+    spawn({.pos = pos + Vec2{0.0f, 2.0f}, .vel = {}, .life = randRange(60.0f, 80.0f), .size0 = 0.8f,
            .size1 = randRange(2.6f, 3.2f), .growTime = 2.5f, .shape = {1.3f, 1.0f},
-           .color0 = withAlpha(kBloodDark, 220), .color1 = withAlpha(kBloodDark, 0), .fadeStart = 0.85f,
+           .color0 = withAlpha(kBloodDark, 220), .color1 = withAlpha(kBloodDark, 0), .fadeStart = 0.9f,
            .rotation = 0.0f, .ground = true, .region = &sprites::kPuff});
 }
 

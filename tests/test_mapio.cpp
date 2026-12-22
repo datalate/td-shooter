@@ -80,9 +80,30 @@ TEST_CASE("Shipped arena map loads and is playable") {
 
 TEST_CASE("fromTilemap produces drawable layers matching collision") {
     const mapio::MapData m = mapio::fromTilemap(makeTestArena());
-    REQUIRE(m.layers.size() == 2);
+    REQUIRE(m.layers.size() == 3); // ground, shadows, walls
     const int w = m.tilemap.width();
-    for (int y = 0; y < m.tilemap.height(); ++y)
-        for (int x = 0; x < w; ++x)
-            CHECK((m.layers[1].gids[static_cast<std::size_t>(y * w + x)] != 0) == m.tilemap.solid(x, y));
+    for (int y = 0; y < m.tilemap.height(); ++y) {
+        for (int x = 0; x < w; ++x) {
+            const auto i = static_cast<std::size_t>(y * w + x);
+            CHECK((m.layers[2].gids[i] != 0) == m.tilemap.solid(x, y));
+            // Shadows only fall on open floor, and only next to a wall to the north/west.
+            if (m.layers[1].gids[i] != 0) {
+                CHECK_FALSE(m.tilemap.solid(x, y));
+                CHECK((m.tilemap.solid(x, y - 1) || m.tilemap.solid(x - 1, y) || m.tilemap.solid(x - 1, y - 1)));
+            }
+        }
+    }
+}
+
+TEST_CASE("Arena decor and shadow layers never cover walls or mark tiles solid") {
+    auto result = mapio::loadTiledMapFile(TD_SOURCE_ASSET_DIR "/maps/arena.tmj");
+    REQUIRE(result.has_value());
+    const mapio::MapData& m = *result;
+    const int w = m.tilemap.width();
+    for (const mapio::TileLayer& layer : m.layers) {
+        if (layer.name != "decor" && layer.name != "shadows") continue;
+        for (int y = 0; y < m.tilemap.height(); ++y)
+            for (int x = 0; x < w; ++x)
+                if (layer.gids[static_cast<std::size_t>(y * w + x)] != 0) CHECK_FALSE(m.tilemap.solid(x, y));
+    }
 }

@@ -51,6 +51,7 @@ inline constexpr SpriteRegion kHeartEmpty = rect(8, 48, 7, 6);
 inline constexpr SpriteRegion kAmmoFull = rect(16, 48, 2, 4);
 inline constexpr SpriteRegion kAmmoEmpty = rect(19, 48, 2, 4);
 inline constexpr SpriteRegion kPuff = rect(24, 48, 5, 5);
+inline constexpr SpriteRegion kBulletHole = rect(32, 48, 3, 3);
 
 // 3x5 font, ASCII 32..95 in 4x6 cells starting at y = 32.
 inline constexpr int kGlyphW = 3;
