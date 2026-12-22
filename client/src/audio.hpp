@@ -6,21 +6,23 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace td {
 
 enum class Sound : std::uint8_t {
     Shoot,
     EnemyShoot,
-    EnemyHurt,
+    ImpactWall,
+    ImpactFlesh,
+    Casing,
     EnemyDie,
     PlayerHurt,
     PlayerDie,
     ReloadStart,
     ReloadEnd,
+    ReloadEndEmpty,
     DryFire,
-    WallHit,
-    Spawn,
     WaveStart,
     WaveClear,
     Count,
@@ -54,20 +56,31 @@ private:
         Uint8* data = nullptr;
         Uint32 length = 0;
     };
+    // Each sound has 1..kMaxVariants recordings (name.wav or name_1.wav..name_N.wav);
+    // one is picked at random per play, never the same one twice in a row.
+    static constexpr std::size_t kMaxVariants = 4;
+    struct SoundClips {
+        std::array<Clip, kMaxVariants> variants{};
+        std::uint8_t count = 0;
+        std::uint8_t last = 0xff;
+    };
     struct Voice {
         SDL_AudioStream* stream = nullptr;
         std::uint64_t startedAt = 0; // monotonic play counter, for voice stealing
     };
-    static constexpr std::size_t kVoices = 24;
+    static constexpr std::size_t kVoices = 32;
     static constexpr std::size_t kSoundCount = static_cast<std::size_t>(Sound::Count);
 
     SDL_AudioDeviceID device_ = 0;
     SDL_AudioSpec clipSpec_{};
-    std::array<Clip, kSoundCount> clips_{};
+    std::array<SoundClips, kSoundCount> clips_{};
     std::array<Voice, kVoices> voices_{};
     std::array<std::uint8_t, kSoundCount> playedThisFrame_{};
     std::uint64_t playCounter_ = 0;
     std::uint32_t rng_ = 0x9e3779b9u;
+
+    std::uint32_t nextRandom() noexcept;
+    bool loadClip(const std::string& path, Clip& out, bool& haveSpec);
 };
 
 } // namespace td

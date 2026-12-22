@@ -1,5 +1,6 @@
 #include "hud.hpp"
 
+#include "core/weapons.hpp"
 #include "text.hpp"
 
 #include <algorithm>
@@ -11,9 +12,11 @@ namespace td {
 
 namespace {
 
-constexpr gpu::Color kTextDim{170, 170, 190, 255};
-constexpr gpu::Color kAccent{255, 220, 90, 255};
-constexpr gpu::Color kDanger{240, 70, 70, 255};
+constexpr gpu::Color kText{222, 220, 210, 255};
+constexpr gpu::Color kTextDim{150, 148, 138, 255};
+constexpr gpu::Color kAccent{226, 190, 96, 255};
+constexpr gpu::Color kDanger{214, 62, 52, 255};
+constexpr gpu::Color kHealth{186, 196, 170, 255};
 
 // Formats into a stack buffer; std::format_to_n never allocates for these types.
 template <std::size_t N, class... Args>
@@ -49,7 +52,7 @@ void Hud::onEvent(const Event& e, EntityId localPlayer) noexcept {
     case EventType::PlayerHurt:
         if (e.entity == localPlayer) {
             damageFlash_ = 1.0f;
-            heartPulse_ = 1.0f;
+            hpPulse_ = 1.0f;
         }
         break;
     case EventType::PlayerDied:
@@ -66,7 +69,7 @@ void Hud::onEvent(const Event& e, EntityId localPlayer) noexcept {
 void Hud::update(float dt) noexcept {
     bannerTime_ = std::max(0.0f, bannerTime_ - dt);
     damageFlash_ = std::max(0.0f, damageFlash_ - dt * 3.0f);
-    heartPulse_ = std::max(0.0f, heartPulse_ - dt * 4.0f);
+    hpPulse_ = std::max(0.0f, hpPulse_ - dt * 4.0f);
     if (localDead_) gameOverTime_ += dt;
 }
 
@@ -74,28 +77,35 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const World& worl
                Vec2 view, bool paused) const {
     std::array<char, 48> buf{};
     const Player& p = world.players()[localPlayer.index];
-    const WeaponTuning& wt = world.weaponTuning();
+    const WeaponDef& wd = weaponDef(p.weapon);
 
     // Damage flash: red tint over the whole view.
     if (damageFlash_ > 0.0f) {
-        batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {200, 20, 30, alpha(damageFlash_ * 0.3f)});
+        batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {170, 10, 14, alpha(damageFlash_ * 0.28f)});
     }
 
-    // Health: hearts, top-left.
-    const int maxHp = world.playerTuning().maxHp;
-    for (int i = 0; i < maxHp; ++i) {
-        const bool full = i < p.hp;
-        const float bump = (full && i == p.hp - 1) ? std::round(heartPulse_ * -2.0f) : 0.0f;
-        batch.draw(gpu::Layer::Ui, atlas,
-                   {full ? sprites::kHeartFull : sprites::kHeartEmpty,
-                    {6.0f + static_cast<float>(i) * 9.0f, 6.0f + bump}, 0.0f, gpu::kWhite, {0.0f, 0.0f}});
+    const float bottom = view.y - 6.0f;
+
+    // Health, bottom-left: number + bar. Low health turns the bar red.
+    {
+        const int maxHp = world.playerTuning().maxHp;
+        const int hp = std::max(0, p.hp);
+        const float frac = static_cast<float>(hp) / static_cast<float>(maxHp);
+        const gpu::Color barColor = frac <= 0.3f ? kDanger : kHealth;
+        const float bump = std::round(hpPulse_ * -2.0f);
+        constexpr float kBarW = 64.0f;
+        ui::drawText(batch, atlas, fmt(buf, "{}", hp), {6.0f, bottom - 16.0f + bump}, frac <= 0.3f ? kDanger : kText, 2);
+        ui::drawText(batch, atlas, "HP", {6.0f + ui::textWidth(fmt(buf, "{}", hp), 2) + 3.0f, bottom - 11.0f},
+                     kTextDim);
+        batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
+        batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {std::round(kBarW * frac), 3.0f}, barColor);
     }
 
-    // Wave + enemies, top-left under the hearts.
+    // Wave + enemies, top-left.
     if (world.wave() > 0) {
-        ui::drawText(batch, atlas, fmt(buf, "WAVE {}", world.wave()), {6, 17}, kAccent);
+        ui::drawText(batch, atlas, fmt(buf, "WAVE {}", world.wave()), {6, 6}, kAccent);
         const std::uint32_t remaining = world.enemiesAlive() + world.enemiesPendingSpawn();
-        ui::drawText(batch, atlas, fmt(buf, "ENEMIES {}", remaining), {6, 25}, kTextDim);
+        ui::drawText(batch, atlas, fmt(buf, "HOSTILES {}", remaining), {6, 14}, kTextDim);
     }
 
     // Kills, top-right.
@@ -104,27 +114,25 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const World& worl
         ui::drawText(batch, atlas, s, {view.x - 6.0f - ui::textWidth(s), 6.0f}, kTextDim);
     }
 
-    // Ammo, bottom-right: count + pips, or reload bar.
+    // Weapon + ammo, bottom-right: rounds in the magazine large, capacity small.
     {
         const float right = view.x - 6.0f;
-        const float bottom = view.y - 6.0f;
+        ui::drawText(batch, atlas, wd.name, {right - ui::textWidth(wd.name), bottom - 26.0f}, kTextDim);
         if (p.reloadTicks > 0) {
-            const float t = 1.0f - static_cast<float>(p.reloadTicks) / static_cast<float>(wt.reloadTicks);
-            constexpr float kBarW = 50.0f;
+            const float total = static_cast<float>(std::max<std::uint16_t>(p.reloadTotal, 1));
+            const float t = 1.0f - static_cast<float>(p.reloadTicks) / total;
+            constexpr float kBarW = 48.0f;
             ui::drawText(batch, atlas, "RELOADING", {right - ui::textWidth("RELOADING"), bottom - 14.0f}, kAccent);
-            batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 4.0f}, {kBarW, 4.0f}, {30, 28, 40, 200});
-            batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 4.0f}, {std::round(kBarW * t), 4.0f},
+            batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
+            batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {std::round(kBarW * t), 3.0f},
                            kAccent);
         } else {
-            const std::string_view s = fmt(buf, "{}/{}", p.ammo, wt.magazine);
-            const gpu::Color c = p.ammo == 0 ? kDanger : (p.ammo <= wt.magazine / 4 ? kAccent : gpu::kWhite);
-            ui::drawText(batch, atlas, s, {right - ui::textWidth(s, 2), bottom - 20.0f}, c, 2);
-            for (int i = 0; i < wt.magazine; ++i) {
-                const float x = right - static_cast<float>(wt.magazine - i) * 3.0f + 1.0f;
-                batch.draw(gpu::Layer::Ui, atlas,
-                           {i < p.ammo ? sprites::kAmmoFull : sprites::kAmmoEmpty, {x, bottom - 4.0f}, 0.0f,
-                            gpu::kWhite, {0.0f, 0.0f}});
-            }
+            const std::string_view cap = fmt(buf, "/{}", wd.magazine);
+            const float capW = ui::textWidth(cap);
+            ui::drawText(batch, atlas, cap, {right - capW, bottom - 5.0f}, kTextDim);
+            const gpu::Color c = p.ammo == 0 ? kDanger : (p.ammo <= wd.magazine / 4 ? kAccent : kText);
+            const std::string_view s = fmt(buf, "{}", p.ammo);
+            ui::drawText(batch, atlas, s, {right - capW - 2.0f - ui::textWidth(s, 2), bottom - 10.0f}, c, 2);
         }
     }
 

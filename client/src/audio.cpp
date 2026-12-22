@@ -11,15 +11,15 @@ namespace td {
 namespace {
 
 constexpr std::array<const char*, static_cast<std::size_t>(Sound::Count)> kSoundFiles{
-    "shoot",  "enemy_shoot", "enemy_hurt", "enemy_die", "player_hurt", "player_die", "reload_start",
-    "reload_end", "dry_fire", "wall_hit", "spawn",  "wave_start", "wave_clear",
+    "shoot",       "enemy_shoot", "impact_wall", "impact_flesh",     "casing",   "enemy_die",  "player_hurt",
+    "player_die",  "reload_start", "reload_end", "reload_end_empty", "dry_fire", "wave_start", "wave_clear",
 };
 
 // Same sound triggered several times in one frame (e.g. a shotgun-like burst of
 // hits) is played at most this many times; extra copies only add loudness.
 constexpr std::uint8_t kMaxPerFrame = 2;
 
-constexpr float kHearingRadius = 420.0f; // px: beyond this, sounds play at minimum gain
+constexpr float kHearingRadius = 640.0f; // px: beyond this, sounds play at minimum gain
 constexpr float kMinDistanceGain = 0.12f;
 
 } // namespace
@@ -29,7 +29,9 @@ Audio::~Audio() {
         if (v.stream) SDL_DestroyAudioStream(v.stream); // also unbinds
     }
     if (device_) SDL_CloseAudioDevice(device_);
-    for (Clip& c : clips_) SDL_free(c.data);
+    for (SoundClips& s : clips_) {
+        for (Clip& c : s.variants) SDL_free(c.data);
+    }
 }
 
 bool Audio::init() {
@@ -41,22 +43,19 @@ bool Audio::init() {
 
     bool haveSpec = false;
     for (std::size_t i = 0; i < clips_.size(); ++i) {
-        const std::string path = assetPath(std::string("sfx/") + kSoundFiles[i] + ".wav");
-        SDL_AudioSpec spec{};
-        if (!SDL_LoadWAV(path.c_str(), &spec, &clips_[i].data, &clips_[i].length)) {
-            SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "Failed to load %s: %s", path.c_str(), SDL_GetError());
-            continue;
+        SoundClips& s = clips_[i];
+        const std::string base = std::string("sfx/") + kSoundFiles[i];
+        const std::string single = assetPath(base + ".wav");
+        if (SDL_GetPathInfo(single.c_str(), nullptr)) {
+            if (loadClip(single, s.variants[0], haveSpec)) s.count = 1;
+        } else {
+            for (std::size_t v = 0; v < kMaxVariants; ++v) {
+                const std::string path = assetPath(base + "_" + std::to_string(v + 1) + ".wav");
+                if (!SDL_GetPathInfo(path.c_str(), nullptr)) break;
+                if (loadClip(path, s.variants[s.count], haveSpec)) ++s.count;
+            }
         }
-        if (!haveSpec) {
-            clipSpec_ = spec;
-            haveSpec = true;
-        } else if (spec.format != clipSpec_.format || spec.channels != clipSpec_.channels ||
-                   spec.freq != clipSpec_.freq) {
-            // All voices share one input format; mismatching files are skipped.
-            SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "%s: format differs from other sounds; skipped", path.c_str());
-            SDL_free(clips_[i].data);
-            clips_[i] = {};
-        }
+        if (s.count == 0) SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "No clips for sound '%s'", kSoundFiles[i]);
     }
     if (!haveSpec) {
         SDL_CloseAudioDevice(device_);
@@ -82,13 +81,41 @@ bool Audio::init() {
     return true;
 }
 
+bool Audio::loadClip(const std::string& path, Clip& out, bool& haveSpec) {
+    SDL_AudioSpec spec{};
+    if (!SDL_LoadWAV(path.c_str(), &spec, &out.data, &out.length)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "Failed to load %s: %s", path.c_str(), SDL_GetError());
+        out = {};
+        return false;
+    }
+    if (!haveSpec) {
+        clipSpec_ = spec;
+        haveSpec = true;
+    } else if (spec.format != clipSpec_.format || spec.channels != clipSpec_.channels ||
+               spec.freq != clipSpec_.freq) {
+        // All voices share one input format; mismatching files are skipped.
+        SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "%s: format differs from other sounds; skipped", path.c_str());
+        SDL_free(out.data);
+        out = {};
+        return false;
+    }
+    return true;
+}
+
+std::uint32_t Audio::nextRandom() noexcept {
+    rng_ ^= rng_ << 13;
+    rng_ ^= rng_ >> 17;
+    rng_ ^= rng_ << 5;
+    return rng_;
+}
+
 void Audio::setMasterGain(float gain) noexcept {
     if (device_) SDL_SetAudioDeviceGain(device_, gain);
 }
 
 void Audio::play(Sound sound, float gain, float pitch) {
     const auto idx = static_cast<std::size_t>(sound);
-    if (!device_ || idx >= clips_.size() || !clips_[idx].data) return;
+    if (!device_ || idx >= clips_.size() || clips_[idx].count == 0) return;
     if (playedThisFrame_[idx] >= kMaxPerFrame) return;
     ++playedThisFrame_[idx];
 
@@ -103,15 +130,21 @@ void Audio::play(Sound sound, float gain, float pitch) {
     }
     if (SDL_GetAudioStreamQueued(voice->stream) != 0) SDL_ClearAudioStream(voice->stream);
 
-    // xorshift for +-4% pitch variety so repeated sounds don't feel robotic.
-    rng_ ^= rng_ << 13;
-    rng_ ^= rng_ >> 17;
-    rng_ ^= rng_ << 5;
-    const float jitter = 0.96f + 0.08f * static_cast<float>(rng_ & 0xffffu) / 65535.0f;
+    SoundClips& s = clips_[idx];
+    std::uint8_t pick = 0;
+    if (s.count > 1) {
+        pick = static_cast<std::uint8_t>(nextRandom() % s.count);
+        if (pick == s.last) pick = static_cast<std::uint8_t>((pick + 1) % s.count);
+    }
+    s.last = pick;
+    const Clip& clip = s.variants[pick];
+
+    // +-3% pitch variety on top of the variants so repeated sounds don't feel robotic.
+    const float jitter = 0.97f + 0.06f * static_cast<float>(nextRandom() & 0xffffu) / 65535.0f;
 
     SDL_SetAudioStreamGain(voice->stream, gain);
     SDL_SetAudioStreamFrequencyRatio(voice->stream, std::clamp(pitch * jitter, 0.25f, 4.0f));
-    SDL_PutAudioStreamData(voice->stream, clips_[idx].data, static_cast<int>(clips_[idx].length));
+    SDL_PutAudioStreamData(voice->stream, clip.data, static_cast<int>(clip.length));
     SDL_FlushAudioStream(voice->stream);
     voice->startedAt = ++playCounter_;
 }

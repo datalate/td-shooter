@@ -32,6 +32,7 @@ private:
     void drawTiles();
     void drawEntities(const SampledInput& in, float alpha);
     void drawProjectiles(float alpha);
+    void drawCrosshair(const SampledInput& in);
     void drawDebugOverlay();
     void updateFrameStats(double frameSeconds, double cpuSeconds);
 
@@ -57,6 +58,8 @@ private:
         gpu::SpriteDraw draw;
     };
     std::vector<SortedDraw> sorted_;
+    // Seconds since each enemy slot (re)spawned, for the fade-in.
+    std::array<float, World::kMaxEnemies> enemyAge_{};
 
     std::uint64_t lastCounter_ = 0;
     double perfFreq_ = 1.0;

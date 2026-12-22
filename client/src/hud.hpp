@@ -25,7 +25,7 @@ private:
     float bannerTime_ = 0.0f;     // seconds remaining
     float bannerDuration_ = 1.0f;
     float damageFlash_ = 0.0f;    // 0..1, red screen tint after taking damage
-    float heartPulse_ = 0.0f;     // 0..1, HP display bump after taking damage
+    float hpPulse_ = 0.0f;        // 0..1, HP display bump after taking damage
     float gameOverTime_ = 0.0f;   // seconds since local player died
     bool localDead_ = false;
 };

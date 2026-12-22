@@ -55,7 +55,7 @@ EntityId World::addPlayer() {
         p.active = true;
         p.alive = true;
         p.hp = playerTuning_.maxHp;
-        p.ammo = weaponTuning_.magazine;
+        p.ammo = weaponDef(p.weapon).magazine;
         p.pos = p.prevPos = map_.spawnPoint();
         return p.id;
     }
@@ -133,6 +133,10 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, p.ammo);
         hashI(h, p.fireCooldown);
         hashI(h, p.reloadTicks);
+        hashI(h, p.reloadTotal);
+        hashI(h, p.ticksSinceShot);
+        hashF(h, p.bloom);
+        hashI(h, static_cast<int>(p.weapon));
         hashI(h, p.invulnTicks);
         hashI(h, p.kills);
     }
@@ -146,11 +150,14 @@ std::uint64_t World::stateHash() const noexcept {
         hashV(h, e.vel);
         hashI(h, e.hp);
         hashI(h, e.attackCooldown);
+        hashI(h, e.burstLeft);
     }
     for (const Projectile& pr : projectiles_) {
         hashV(h, pr.pos);
         hashV(h, pr.vel);
         hashI(h, pr.ticksLeft);
+        hashV(h, pr.origin);
+        hashI(h, pr.damage);
     }
     return h;
 }

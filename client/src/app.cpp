@@ -1,6 +1,7 @@
 #include "app.hpp"
 
 #include "assets.hpp"
+#include "core/weapons.hpp"
 #include "sprites.hpp"
 
 #include <algorithm>
@@ -22,11 +23,15 @@ constexpr float kCameraMaxLead = 40.0f;   // px
 constexpr float kCameraSharpness = 10.0f; // higher = snappier
 constexpr const char* kMapFile = "maps/arena.tmj";
 
-constexpr gpu::Color kPlayerBulletColor{255, 230, 140, 255};
-constexpr gpu::Color kEnemyBulletColor{255, 120, 210, 255};
-constexpr gpu::Color kBloodColor{200, 40, 50, 255};
-constexpr gpu::Color kPlayerColor{90, 160, 240, 255};
-constexpr gpu::Color kShadow{0, 0, 0, 70};
+// Tracers: thin streaks behind each bullet; the head is the bullet itself.
+constexpr gpu::Color kPlayerTracer{255, 246, 214, 255};
+constexpr gpu::Color kEnemyTracer{255, 170, 90, 255};
+constexpr float kPlayerTracerLen = 22.0f; // px
+constexpr float kEnemyTracerLen = 18.0f;
+constexpr float kTracerHeadLen = 6.0f; // bright front part; the rest is a faint tail
+constexpr std::uint8_t kShadowAlpha = 70;
+constexpr float kEnemyFadeIn = 0.4f; // s
+constexpr float kMuzzleToPort = 7.0f; // px back from the muzzle to the ejection port
 
 Vec2 roundVec(Vec2 v) noexcept { return {std::round(v.x), std::round(v.y)}; }
 
@@ -79,6 +84,7 @@ void App::startGame() {
     localPlayer_ = world_.addPlayer();
     hud_.reset();
     vfx_.clear();
+    enemyAge_.fill(kEnemyFadeIn);
     paused_ = false;
     accumulator_ = 0.0;
     cameraBase_ = world_.map().spawnPoint();
@@ -161,6 +167,11 @@ SDL_AppResult App::iterate() {
     const float dt = paused_ ? 0.0f : static_cast<float>(frameSeconds);
     vfx_.update(dt);
     hud_.update(dt);
+    for (float& age : enemyAge_) age += dt;
+    {
+        const Vec2 listener = world_.players()[localPlayer_.index].pos;
+        for (const Vec2 pos : vfx_.casingLandings()) audio_.playAt(Sound::Casing, pos, listener, 0.3f);
+    }
 
     const auto alpha = static_cast<float>(accumulator_ / kTickDtSeconds);
     buildFrame(in, alpha, dt);
@@ -177,64 +188,58 @@ void App::handleSimEvent(const Event& e) {
     const bool local = e.entity == localPlayer_;
 
     switch (e.type) {
-    case EventType::Shot:
-        if (e.team == Team::Player) {
-            const bool mine = static_cast<std::uint32_t>(e.value) == localPlayer_.index;
-            if (mine) {
-                audio_.play(Sound::Shoot, 0.7f);
-                vfx_.addTrauma(0.06f);
-            } else {
-                audio_.playAt(Sound::Shoot, e.pos, listener, 0.6f);
-            }
-            vfx_.muzzleFlash(e.pos, e.dir, kPlayerBulletColor);
+    case EventType::Shot: {
+        const bool enemy = e.team != Team::Player;
+        if (!enemy && static_cast<std::uint32_t>(e.value) == localPlayer_.index) {
+            const Player& p = world_.players()[localPlayer_.index];
+            audio_.play(Sound::Shoot, 0.85f);
+            vfx_.addKick(e.dir, weaponDef(p.weapon).recoilKick);
         } else {
-            audio_.playAt(Sound::EnemyShoot, e.pos, listener, 0.6f);
-            vfx_.muzzleFlash(e.pos, e.dir, kEnemyBulletColor);
+            audio_.playAt(enemy ? Sound::EnemyShoot : Sound::Shoot, e.pos, listener, 0.8f);
         }
+        vfx_.muzzleFlash(e.pos, e.dir, enemy);
+        vfx_.ejectCasing(e.pos - e.dir * kMuzzleToPort, e.dir);
         break;
+    }
     case EventType::DryFire:
-        if (local) audio_.play(Sound::DryFire);
+        if (local) audio_.play(Sound::DryFire, 0.8f);
         break;
     case EventType::ReloadStarted:
-        if (local) audio_.play(Sound::ReloadStart);
+        if (local) audio_.play(Sound::ReloadStart, 0.7f);
         break;
     case EventType::ReloadFinished:
-        if (local) audio_.play(Sound::ReloadEnd);
+        if (local) audio_.play(e.value == 1 ? Sound::ReloadEndEmpty : Sound::ReloadEnd, 0.75f);
         break;
     case EventType::ProjectileHitWall:
-        audio_.playAt(Sound::WallHit, e.pos, listener, 0.35f);
-        vfx_.wallImpact(e.pos, e.dir, e.team == Team::Player ? kPlayerBulletColor : kEnemyBulletColor);
+        audio_.playAt(Sound::ImpactWall, e.pos, listener, 0.45f);
+        vfx_.wallImpact(e.pos, e.dir);
         break;
     case EventType::EnemyHurt:
-        audio_.playAt(Sound::EnemyHurt, e.pos, listener, 0.8f);
-        vfx_.hitSpray(e.pos, e.dir, kBloodColor, 5);
+        audio_.playAt(Sound::ImpactFlesh, e.pos, listener, 0.7f);
+        vfx_.bloodHit(e.pos, e.dir, 4);
         break;
     case EventType::EnemyDied:
-        audio_.playAt(Sound::EnemyDie, e.pos, listener, 0.9f);
-        vfx_.deathBurst(e.pos, e.dir,
-                        static_cast<EnemyType>(e.value) == EnemyType::Rusher ? gpu::Color{240, 140, 40, 255}
-                                                                              : kBloodColor);
-        vfx_.addTrauma(0.12f);
+        audio_.playAt(Sound::EnemyDie, e.pos, listener, 0.8f);
+        vfx_.bloodDeath(e.pos, e.dir);
         break;
     case EventType::EnemySpawned:
-        audio_.playAt(Sound::Spawn, e.pos, listener, 0.5f);
-        vfx_.spawnRing(e.pos, {200, 120, 255, 255});
+        if (e.entity.index < enemyAge_.size()) enemyAge_[e.entity.index] = 0.0f;
         break;
     case EventType::PlayerHurt:
         audio_.playAt(Sound::PlayerHurt, e.pos, listener);
-        vfx_.hitSpray(e.pos, e.dir, kPlayerColor, 6);
-        if (local) vfx_.addTrauma(0.45f);
+        vfx_.bloodHit(e.pos, e.dir, 5);
+        if (local) vfx_.addTrauma(0.25f);
         break;
     case EventType::PlayerDied:
         audio_.playAt(Sound::PlayerDie, e.pos, listener);
-        vfx_.deathBurst(e.pos, {}, kPlayerColor);
-        if (local) vfx_.addTrauma(0.8f);
+        vfx_.bloodDeath(e.pos, e.dir);
+        if (local) vfx_.addTrauma(0.5f);
         break;
     case EventType::WaveStarted:
         audio_.play(Sound::WaveStart, 0.7f);
         break;
     case EventType::WaveCleared:
-        audio_.play(Sound::WaveClear, 0.7f);
+        audio_.play(Sound::WaveClear, 0.6f);
         break;
     }
 }
@@ -256,26 +261,43 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
         follow.follow(playerPos + lead, kCameraSharpness, frameDt);
         cameraBase_ = follow.position;
     }
-    renderer_.camera().position = cameraBase_ + vfx_.shakeOffset();
+    renderer_.camera().position = cameraBase_ + vfx_.cameraOffset();
 
     drawTiles();
+    vfx_.drawGround(batch, atlas);
     drawEntities(in, alpha);
     drawProjectiles(alpha);
-    vfx_.draw(batch, atlas);
+    vfx_.drawAir(batch, atlas);
 
     hud_.draw(batch, atlas, world_, localPlayer_, renderer_.virtualSize(), paused_);
 
-    // Crosshair at the cursor, snapped to virtual pixels. Its centre pixel is (7,7)
-    // in the cell; pivot on that pixel's centre so the sprite stays pixel-aligned.
-    if (player.alive && !paused_) {
-        constexpr Vec2 kCrosshairPivot{7.5f / 16.0f, 7.5f / 16.0f};
-        batch.draw(gpu::Layer::Ui, atlas,
-                   {sprites::kCrosshair,
-                    {std::floor(in.mouseVirtual.x) + 0.5f, std::floor(in.mouseVirtual.y) + 0.5f},
-                    0.0f, gpu::kWhite, kCrosshairPivot});
-    }
+    if (player.alive && !paused_) drawCrosshair(in);
 
     if (showDebug_) drawDebugOverlay();
+}
+
+void App::drawCrosshair(const SampledInput& in) {
+    // Four ticks around the cursor whose gap matches the current cone of fire at
+    // the cursor's distance: bloom and movement visibly open it up.
+    auto& batch = renderer_.batch();
+    SDL_GPUTexture* atlas = renderer_.atlas();
+    const Player& p = world_.players()[localPlayer_.index];
+    const float speedFrac = length(p.vel) / world_.playerTuning().maxSpeed;
+    const float spread = currentSpread(weaponDef(p.weapon), p.bloom, speedFrac);
+    const float dist = length(in.mouseWorld - p.pos);
+    const float gap = std::clamp(std::round(dist * std::tan(spread)), 2.0f, 40.0f);
+    constexpr float kTick = 3.0f;
+
+    const Vec2 c{std::floor(in.mouseVirtual.x), std::floor(in.mouseVirtual.y)};
+    const std::array<std::pair<Vec2, Vec2>, 5> parts{{
+        {{c.x - gap - kTick, c.y}, {kTick, 1.0f}},
+        {{c.x + gap + 1.0f, c.y}, {kTick, 1.0f}},
+        {{c.x, c.y - gap - kTick}, {1.0f, kTick}},
+        {{c.x, c.y + gap + 1.0f}, {1.0f, kTick}},
+        {c, {1.0f, 1.0f}},
+    }};
+    for (const auto& [pos, size] : parts) batch.drawRect(gpu::Layer::Ui, atlas, pos + Vec2{1.0f, 1.0f}, size, {0, 0, 0, 150});
+    for (const auto& [pos, size] : parts) batch.drawRect(gpu::Layer::Ui, atlas, pos, size, {235, 235, 225, 230});
 }
 
 void App::drawTiles() {
@@ -311,12 +333,12 @@ void App::drawEntities(const SampledInput& in, float alpha) {
     sorted_.clear();
     std::uint32_t order = 0;
 
-    auto shadow = [&](Vec2 pos) {
+    auto shadow = [&](Vec2 pos, float opacity) {
+        const auto a = static_cast<std::uint8_t>(static_cast<float>(kShadowAlpha) * opacity);
         batch.draw(gpu::Layer::World, atlas,
-                   {sprites::kPuff, roundVec(pos + Vec2{0.0f, 5.0f}), 0.0f, kShadow, {0.5f, 0.5f}, {2.2f, 1.0f}});
+                   {sprites::kPuff, roundVec(pos + Vec2{0.0f, 5.0f}), 0.0f, {0, 0, 0, a}, {0.5f, 0.5f}, {2.2f, 1.0f}});
     };
 
-    const std::int32_t invulnTotal = world_.playerTuning().invulnTicks;
     for (const Player& p : world_.players()) {
         if (!p.active || !p.alive) continue;
         const bool local = p.id == localPlayer_;
@@ -324,26 +346,26 @@ void App::drawEntities(const SampledInput& in, float alpha) {
         // Local player aims with the live cursor, not the last sim tick: zero aim lag.
         gpu::SpriteDraw d{sprites::kPlayer, roundVec(pos), local ? in.input.aimAngle : p.aim};
         if (p.invulnTicks > 0) {
-            if (p.invulnTicks > invulnTotal - 6) {
-                d.color = {255, 90, 90, 255}; // brief red hit flash
-                d.flash = 1.0f;
-            } else if ((p.invulnTicks / 4) % 2 == 0) {
-                d.color.a = 110; // blink while invulnerable
-            }
+            d.color = {255, 90, 90, 255}; // brief red hit flash
+            d.flash = 0.8f;
         }
-        shadow(pos);
+        shadow(pos, 1.0f);
         sorted_.push_back({pos.y, order++, d});
     }
 
-    for (const Enemy& e : world_.enemies()) {
+    const auto enemies = world_.enemies();
+    for (std::size_t i = 0; i < enemies.size(); ++i) {
+        const Enemy& e = enemies[i];
         if (!e.alive) continue;
         const Vec2 pos = lerp(e.prevPos, e.pos, alpha);
+        const float opacity = std::min(1.0f, enemyAge_[i] / kEnemyFadeIn);
         gpu::SpriteDraw d{e.type == EnemyType::Rusher ? sprites::kRusher : sprites::kEnemy, roundVec(pos), e.aim};
         if (e.flashTicks > 0) {
             d.color = gpu::kWhite;
-            d.flash = 1.0f;
+            d.flash = 0.85f;
         }
-        shadow(pos);
+        d.color.a = static_cast<std::uint8_t>(255.0f * opacity);
+        shadow(pos, opacity);
         sorted_.push_back({pos.y, order++, d});
     }
 
@@ -357,10 +379,18 @@ void App::drawProjectiles(float alpha) {
     auto& batch = renderer_.batch();
     SDL_GPUTexture* atlas = renderer_.atlas();
     for (const Projectile& pr : world_.projectiles()) {
-        const Vec2 pos = lerp(pr.prevPos, pr.pos, alpha);
+        const Vec2 head = lerp(pr.prevPos, pr.pos, alpha);
         const bool player = pr.team == Team::Player;
+        const gpu::Color color = player ? kPlayerTracer : kEnemyTracer;
+        const float angle = angleOf(pr.vel);
+        // Never draw the streak behind the muzzle on the first frames of flight.
+        const float len = std::min(player ? kPlayerTracerLen : kEnemyTracerLen, length(head - pr.origin));
+        if (len < 1.0f) continue;
+        const float headLen = std::min(kTracerHeadLen, len);
+        // 1px-thick streaks anchored at the bullet's position, pointing back along its path.
         batch.draw(gpu::Layer::World, atlas,
-                   {player ? sprites::kBullet : sprites::kEnemyBullet, pos, angleOf(pr.vel)});
+                   {sprites::kWhite, head, angle, {color.r, color.g, color.b, 80}, {1.0f, 0.5f}, {len, 1.0f}});
+        batch.draw(gpu::Layer::World, atlas, {sprites::kWhite, head, angle, color, {1.0f, 0.5f}, {headLen, 1.0f}});
     }
 }
 

@@ -10,10 +10,10 @@ namespace td {
 enum class Team : std::uint8_t { Player, Enemy };
 
 enum class EventType : std::uint8_t {
-    Shot,              // pos = muzzle, dir = shot direction
+    Shot,              // pos = muzzle, dir = shot direction, value = owner slot (0xff = enemy)
     DryFire,           // tried to shoot with an empty magazine
-    ReloadStarted,
-    ReloadFinished,
+    ReloadStarted,     // value = 1 for an empty reload (bolt release at the end)
+    ReloadFinished,    // value = 1 for an empty reload
     ProjectileHitWall, // pos = impact, dir = surface normal
     EnemyHurt,         // pos = enemy, dir = hit direction, value = remaining hp
     EnemyDied,         // value = EnemyType

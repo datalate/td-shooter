@@ -8,6 +8,7 @@
 #include "core/sim.hpp"
 #include "core/spatial_grid.hpp"
 #include "core/tilemap.hpp"
+#include "core/weapons.hpp"
 
 #include <array>
 #include <cstdint>
@@ -23,20 +24,8 @@ struct PlayerTuning {
     float acceleration = 1400.0f;
     float friction = 1600.0f;
     Vec2 halfExtents{5.0f, 5.0f};
-    std::int32_t maxHp = 6;
-    std::uint16_t invulnTicks = 60;
-};
-
-struct WeaponTuning {
-    std::uint16_t fireInterval = 7;  // ticks between shots
-    std::int32_t magazine = 16;
-    std::uint16_t reloadTicks = 60;
-    float spread = 0.05f;            // radians, +/- half
-    float bulletSpeed = 380.0f;
-    std::uint16_t bulletLifetime = 50;
-    std::int32_t damage = 1;
-    float muzzleOffset = 9.0f;
-    float knockback = 70.0f;
+    std::int32_t maxHp = 100;
+    std::uint16_t invulnTicks = 6; // only prevents several hits landing in one instant
 };
 
 enum class EnemyType : std::uint8_t { Grunt, Rusher, Count };
@@ -48,17 +37,29 @@ struct EnemyTuning {
     std::int32_t hp;
     float halfExtent;
     float aggroRange;
-    float preferredRange; // 0 = rush into contact
-    float shootRange;     // 0 = never shoots
-    std::uint16_t shootCooldown;
+    float preferredRange;        // 0 = rush into contact
+    float shootRange;            // 0 = never shoots
+    std::uint16_t shootCooldown; // ticks between bursts (plus random 0..39)
+    std::uint8_t burstCount;
+    std::uint8_t burstInterval;  // ticks between shots in a burst
     float bulletSpeed;
+    float bulletSpread;          // radians, cone half-angle
+    std::int32_t bulletDamage;
     std::int32_t contactDamage;
+    std::uint16_t meleeCooldown; // ticks between contact hits
 };
 
 inline constexpr std::array<EnemyTuning, static_cast<std::size_t>(EnemyType::Count)> kEnemyTuning{{
-    // speed wander accel hp half aggro pref shoot cd  bullet contact
-    {55.0f, 22.0f, 600.0f, 3, 5.0f, 220.0f, 90.0f, 170.0f, 80, 150.0f, 1}, // Grunt
-    {95.0f, 30.0f, 900.0f, 2, 5.0f, 260.0f, 0.0f, 0.0f, 0, 0.0f, 1},      // Rusher
+    // Grunt: keeps distance and fires short bursts.
+    {.speed = 55.0f, .wanderSpeed = 22.0f, .acceleration = 600.0f, .hp = 100, .halfExtent = 5.0f,
+     .aggroRange = 240.0f, .preferredRange = 110.0f, .shootRange = 230.0f, .shootCooldown = 90,
+     .burstCount = 3, .burstInterval = 6, .bulletSpeed = 1000.0f, .bulletSpread = 0.06f, .bulletDamage = 9,
+     .contactDamage = 10, .meleeCooldown = 45},
+    // Rusher: fast melee.
+    {.speed = 95.0f, .wanderSpeed = 30.0f, .acceleration = 900.0f, .hp = 70, .halfExtent = 5.0f,
+     .aggroRange = 260.0f, .preferredRange = 0.0f, .shootRange = 0.0f, .shootCooldown = 0,
+     .burstCount = 0, .burstInterval = 0, .bulletSpeed = 0.0f, .bulletSpread = 0.0f, .bulletDamage = 0,
+     .contactDamage = 22, .meleeCooldown = 40},
 }};
 
 constexpr const EnemyTuning& tuningFor(EnemyType t) noexcept {
@@ -77,8 +78,12 @@ struct Player {
     bool alive = false;
     std::int32_t hp = 0;
     std::int32_t ammo = 0;
+    WeaponType weapon = WeaponType::AssaultRifle;
     std::uint16_t fireCooldown = 0;
-    std::uint16_t reloadTicks = 0; // >0 while reloading
+    std::uint16_t reloadTicks = 0;    // >0 while reloading (counts down)
+    std::uint16_t reloadTotal = 0;    // length of the current reload, for progress display
+    std::uint16_t ticksSinceShot = 0xffff;
+    float bloom = 0.0f;               // extra spread from sustained fire (radians)
     std::uint16_t invulnTicks = 0;
     std::uint32_t kills = 0;
 
@@ -102,6 +107,7 @@ struct Enemy {
     float aim = 0.0f;
     std::int32_t hp = 0;
     std::uint16_t attackCooldown = 0;
+    std::uint8_t burstLeft = 0;
     std::uint16_t aggroTicks = 0;
     std::uint16_t wanderTicks = 0;
     std::uint16_t flashTicks = 0; // >0 right after taking damage
@@ -113,11 +119,13 @@ struct Enemy {
 struct Projectile {
     Vec2 pos;
     Vec2 prevPos;
+    Vec2 origin; // muzzle position (tracers never extend behind it)
     Vec2 vel;
     Team team = Team::Player;
     std::uint8_t ownerSlot = 0;
     std::uint16_t ticksLeft = 0;
-    std::int32_t damage = 1;
+    std::int32_t damage = 0;
+    float knockback = 0.0f;
 };
 
 // Authoritative game state. Advanced only through step(); never reads wall-clock
@@ -158,7 +166,6 @@ public:
     bool gameOver() const noexcept;
 
     const PlayerTuning& playerTuning() const noexcept { return playerTuning_; }
-    const WeaponTuning& weaponTuning() const noexcept { return weaponTuning_; }
 
     // Order-dependent hash of the full simulation state; used for determinism
     // tests now and desync detection later.
@@ -169,10 +176,10 @@ private:
     void stepPlayer(Player& p, const PlayerInput& in);
     void stepWeapon(Player& p, const PlayerInput& in);
     void spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muzzle, float angle,
-                         float speed, std::uint16_t lifetime, std::int32_t damage);
+                         float speed, std::uint16_t lifetime, std::int32_t damage, float knockback);
     void stepProjectiles();
     bool damagePlayer(Player& p, std::int32_t amount, Vec2 knockback);
-    void damageEnemy(Enemy& e, std::int32_t amount, Vec2 dir, std::uint8_t killerSlot, Vec2 sourcePos);
+    void damageEnemy(Enemy& e, std::int32_t amount, Vec2 knockback, std::uint8_t killerSlot, Vec2 sourcePos);
 
     // ai.cpp
     void stepEnemies();
@@ -190,7 +197,6 @@ private:
     Rng rng_;
     Tilemap map_;
     PlayerTuning playerTuning_;
-    WeaponTuning weaponTuning_;
 
     std::vector<Player> players_;          // fixed size kMaxPlayers, slot == index
     std::vector<Enemy> enemies_;           // fixed size kMaxEnemies, slot == index

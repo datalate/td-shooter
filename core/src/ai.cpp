@@ -204,21 +204,31 @@ void World::stepEnemies() {
         if (e.seesTarget) e.aim = angleOf(toTarget);
         else if (lengthSq(e.vel) > 1.0f) e.aim = angleOf(e.vel);
 
-        // Ranged attack.
-        if (t.shootRange > 0.0f && e.seesTarget && e.attackCooldown == 0 && dist <= t.shootRange) {
+        // Ranged attack: bursts. A started burst finishes even if sight is lost.
+        const bool startBurst = e.burstLeft == 0 && e.seesTarget && dist <= t.shootRange;
+        if (t.shootRange > 0.0f && e.attackCooldown == 0 && (e.burstLeft > 0 || startBurst)) {
+            if (e.burstLeft == 0) e.burstLeft = t.burstCount;
             const Vec2 muzzle = e.pos + fromAngle(e.aim) * 8.0f;
-            spawnProjectile(Team::Enemy, 0xff, e.pos, muzzle, e.aim + rng_.range(-0.08f, 0.08f),
-                            t.bulletSpeed, 120, 1);
-            e.attackCooldown = static_cast<std::uint16_t>(t.shootCooldown + rng_.next() % 40);
+            const float offset = t.bulletSpread * (rng_.nextFloat() + rng_.nextFloat() - 1.0f);
+            const auto lifetime = static_cast<std::uint16_t>(t.shootRange * 1.8f / t.bulletSpeed * static_cast<float>(kTickRate));
+            spawnProjectile(Team::Enemy, 0xff, e.pos, muzzle, e.aim + offset, t.bulletSpeed, lifetime,
+                            t.bulletDamage, 40.0f);
+            --e.burstLeft;
+            e.attackCooldown = e.burstLeft > 0 ? t.burstInterval
+                                               : static_cast<std::uint16_t>(t.shootCooldown + rng_.next() % 40);
         }
 
-        // Contact damage.
-        if (t.contactDamage > 0) {
+        // Contact (melee) damage, rate-limited per enemy.
+        if (t.contactDamage > 0 && e.attackCooldown == 0) {
             for (Player& p : players_) {
                 if (!p.active || !p.alive) continue;
                 if (overlaps(e.bounds(), p.bounds(playerTuning_))) {
                     const Vec2 dir = normalizeOrZero(p.pos - e.pos);
-                    if (damagePlayer(p, t.contactDamage, dir * 220.0f)) e.vel = -dir * 80.0f;
+                    if (damagePlayer(p, t.contactDamage, dir * 180.0f)) {
+                        e.vel = -dir * 80.0f;
+                        e.attackCooldown = t.meleeCooldown;
+                        break;
+                    }
                 }
             }
         }

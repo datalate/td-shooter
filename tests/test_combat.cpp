@@ -45,7 +45,7 @@ int countEvents(const World& w, EventType t) {
 
 TEST_CASE("Firing spends ammo, respects fire rate and auto-reloads") {
     World w = makeWorld();
-    const WeaponTuning& wt = w.weaponTuning();
+    const WeaponDef& wt = weaponDef(w.players()[0].weapon);
     int shots = 0;
     for (int t = 0; t < wt.fireInterval * 3; ++t) {
         const std::array in{aimAt(w, {300.0f, 160.0f}, true)};
@@ -57,14 +57,48 @@ TEST_CASE("Firing spends ammo, respects fire rate and auto-reloads") {
 
     // Empty the magazine, then keep holding fire: a reload starts and completes.
     bool reloadStarted = false, reloadFinished = false;
-    for (int t = 0; t < wt.fireInterval * wt.magazine + wt.reloadTicks + 10; ++t) {
+    for (int t = 0; t < wt.fireInterval * wt.magazine + wt.emptyReloadTicks + 10; ++t) {
         const std::array in{aimAt(w, {300.0f, 160.0f}, true)};
         w.step(in);
         reloadStarted |= countEvents(w, EventType::ReloadStarted) > 0;
-        reloadFinished |= countEvents(w, EventType::ReloadFinished) > 0;
+        if (countEvents(w, EventType::ReloadFinished) > 0) {
+            reloadFinished = true;
+            CHECK(w.players()[0].ammo == wt.magazine); // empty reload: nothing chambered
+            break;
+        }
     }
     CHECK(reloadStarted);
     CHECK(reloadFinished);
+}
+
+TEST_CASE("Tactical reload keeps a round chambered") {
+    World w = makeWorld();
+    const WeaponDef& wt = weaponDef(w.players()[0].weapon);
+    {
+        const std::array in{aimAt(w, {300.0f, 160.0f}, true)};
+        w.step(in);
+    }
+    PlayerInput reload{};
+    reload.set(InputButton::Reload);
+    const std::array in{reload};
+    w.step(in);
+    CHECK(w.players()[0].reloadTicks == wt.reloadTicks);
+    for (int t = 0; t < wt.reloadTicks + 2; ++t) w.step({});
+    CHECK(w.players()[0].ammo == wt.magazine + 1);
+}
+
+TEST_CASE("Sustained fire blooms the spread, which recovers after releasing") {
+    World w = makeWorld();
+    const WeaponDef& wt = weaponDef(w.players()[0].weapon);
+    for (int t = 0; t < wt.fireInterval * 10; ++t) {
+        const std::array in{aimAt(w, {300.0f, 160.0f}, true)};
+        w.step(in);
+    }
+    const float bloomed = w.players()[0].bloom;
+    CHECK(bloomed > wt.spreadPerShot * 3.0f);
+    CHECK(currentSpread(wt, bloomed, 0.0f) <= wt.spreadMax);
+    for (int t = 0; t < 60; ++t) w.step({});
+    CHECK(w.players()[0].bloom == doctest::Approx(0.0f));
 }
 
 TEST_CASE("Bullets kill an enemy and credit the player") {

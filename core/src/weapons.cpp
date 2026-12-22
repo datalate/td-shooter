@@ -37,36 +37,46 @@ void World::stepPlayer(Player& p, const PlayerInput& in) {
 }
 
 void World::stepWeapon(Player& p, const PlayerInput& in) {
-    const WeaponTuning& w = weaponTuning_;
+    const WeaponDef& w = weaponDef(p.weapon);
     decrement(p.fireCooldown);
+    if (p.ticksSinceShot < 0xffff) ++p.ticksSinceShot;
+    if (p.ticksSinceShot > w.fireInterval + 1) p.bloom = std::max(0.0f, p.bloom - w.spreadRecovery);
 
     if (p.reloadTicks > 0) {
         if (--p.reloadTicks == 0) {
-            p.ammo = w.magazine;
-            emit({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, 0});
+            // Tactical reload keeps the chambered round: magazine + 1.
+            const bool empty = p.ammo == 0;
+            p.ammo = empty ? w.magazine : w.magazine + 1;
+            emit({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, empty ? 1 : 0});
         }
         return;
     }
 
-    const bool wantsReload = in.has(InputButton::Reload) && p.ammo < w.magazine;
+    const bool wantsReload = in.has(InputButton::Reload) && p.ammo <= w.magazine;
     if (wantsReload || (in.has(InputButton::Fire) && p.ammo <= 0 && p.fireCooldown == 0)) {
-        p.reloadTicks = w.reloadTicks;
-        emit({EventType::ReloadStarted, Team::Player, p.id, p.pos, {}, 0});
+        const bool empty = p.ammo == 0;
+        p.reloadTicks = p.reloadTotal = empty ? w.emptyReloadTicks : w.reloadTicks;
+        emit({EventType::ReloadStarted, Team::Player, p.id, p.pos, {}, empty ? 1 : 0});
         return;
     }
 
     if (in.has(InputButton::Fire) && p.fireCooldown == 0 && p.ammo > 0) {
-        const float angle = in.aimAngle + rng_.range(-w.spread, w.spread);
+        const float speedFraction = length(p.vel) / playerTuning_.maxSpeed;
+        const float spread = currentSpread(w, p.bloom, speedFraction);
+        // Triangular distribution: most shots land near the centre of the cone.
+        const float offset = spread * (rng_.nextFloat() + rng_.nextFloat() - 1.0f);
         const Vec2 muzzle = p.pos + fromAngle(in.aimAngle) * w.muzzleOffset;
-        spawnProjectile(Team::Player, static_cast<std::uint8_t>(p.id.index), p.pos, muzzle, angle,
-                        w.bulletSpeed, w.bulletLifetime, w.damage);
+        spawnProjectile(Team::Player, static_cast<std::uint8_t>(p.id.index), p.pos, muzzle, in.aimAngle + offset,
+                        w.bulletSpeed, w.bulletLifetime, w.damage, w.knockback);
         --p.ammo;
         p.fireCooldown = w.fireInterval;
+        p.ticksSinceShot = 0;
+        p.bloom = std::min(w.spreadMax - w.spreadMin, p.bloom + w.spreadPerShot);
     }
 }
 
 void World::spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muzzle, float angle,
-                            float speed, std::uint16_t lifetime, std::int32_t damage) {
+                            float speed, std::uint16_t lifetime, std::int32_t damage, float knockback) {
     const Vec2 dir = fromAngle(angle);
     emit({EventType::Shot, team, {}, muzzle, dir, owner});
 
@@ -76,7 +86,7 @@ void World::spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muz
         return;
     }
     if (projectiles_.size() >= kMaxProjectiles) return;
-    projectiles_.push_back(Projectile{muzzle, muzzle, dir * speed, team, owner, lifetime, damage});
+    projectiles_.push_back(Projectile{muzzle, muzzle, muzzle, dir * speed, team, owner, lifetime, damage, knockback});
 }
 
 void World::stepProjectiles() {
@@ -122,9 +132,9 @@ void World::stepProjectiles() {
         if (hitEntity) {
             const Vec2 dir = normalizeOrZero(pr.vel);
             if (pr.team == Team::Player) {
-                damageEnemy(enemies_[hitIndex], pr.damage, dir, pr.ownerSlot, from);
+                damageEnemy(enemies_[hitIndex], pr.damage, dir * pr.knockback, pr.ownerSlot, pr.origin);
             } else {
-                damagePlayer(players_[hitIndex], pr.damage, dir * 120.0f);
+                damagePlayer(players_[hitIndex], pr.damage, dir * pr.knockback);
             }
             remove = true;
         } else if (wallHit) {
@@ -155,15 +165,17 @@ bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback) {
         p.alive = false;
         p.vel = {};
         p.reloadTicks = 0;
+        p.reloadTotal = 0;
         emit({EventType::PlayerDied, Team::Player, p.id, p.pos, {}, 0});
     }
     return true;
 }
 
-void World::damageEnemy(Enemy& e, std::int32_t amount, Vec2 dir, std::uint8_t killerSlot, Vec2 sourcePos) {
+void World::damageEnemy(Enemy& e, std::int32_t amount, Vec2 knockback, std::uint8_t killerSlot, Vec2 sourcePos) {
+    const Vec2 dir = normalizeOrZero(knockback);
     e.hp -= amount;
-    e.flashTicks = 6;
-    e.vel += dir * weaponTuning_.knockback;
+    e.flashTicks = 4;
+    e.vel += knockback;
     // Getting shot always aggroes, even without line of sight.
     e.state = AiState::Chase;
     e.aggroTicks = 300;
