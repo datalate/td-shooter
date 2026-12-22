@@ -120,7 +120,7 @@ int main(int argc, char* argv[]) {
         server.tick();
         ++ticks;
         if (ticks % (60ul * td::kTickRate) == 0)
-            std::println("td_server: tick {} players {} hash {:016x}", server.world().tick(), server.playerCount(),
+            std::println("td_server: status: tick {}, {} players, state hash {:016x}", server.world().tick(), server.playerCount(),
                          server.world().stateHash());
         next += dt;
         const auto now = Clock::now();

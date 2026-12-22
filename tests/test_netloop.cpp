@@ -106,6 +106,8 @@ struct Harness {
         std::unique_ptr<netclient::NetClient> net;
         double frameMs = 1000.0 / 60.0;
         double nextFrameMs = 0.0;
+        double lastUpdateMs = 0.0;
+        double stallUntilMs = 0.0; // simulated hitch: no frames until then
         PlayerInput input;
         netclient::ViewState view;
         std::vector<Event> events; // everything received
@@ -127,6 +129,7 @@ struct Harness {
         c->net = std::make_unique<netclient::NetClient>(network.connect(), clientMap, name);
         c->frameMs = 1000.0 / fps;
         c->nextFrameMs = clockMs;
+        c->lastUpdateMs = clockMs - c->frameMs;
         clients.push_back(std::move(c));
         return *clients.back();
     }
@@ -141,7 +144,14 @@ struct Harness {
             }
             for (auto& c : clients) {
                 if (c->nextFrameMs > clockMs || !c->net) continue;
-                c->net->update(c->frameMs / 1000.0, c->input);
+                if (clockMs < c->stallUntilMs) {
+                    c->nextFrameMs = c->stallUntilMs;
+                    continue;
+                }
+                // Like the app: real elapsed time, capped at 0.25 s per frame.
+                const double dtMs = std::min(clockMs - c->lastUpdateMs, 250.0);
+                c->lastUpdateMs = clockMs;
+                c->net->update(dtMs / 1000.0, c->input);
                 for (const Event& e : c->net->events()) c->events.push_back(e);
                 c->net->buildView(c->view);
                 c->nextFrameMs += c->frameMs;
@@ -352,4 +362,38 @@ TEST_CASE("Netloop: single player (Waves) pauses and resumes on request") {
     CHECK(srv.world().tick() > serverTick + 50);
     CHECK(client.localPlayer().pos.x > pos.x + 20.0f);
     CHECK(client.totalCorrections() <= 1);
+}
+
+TEST_CASE("Netloop: a client recovers from a long hitch (inputs register again)") {
+    for (const double hitchMs : {700.0, 1500.0, 4000.0}) {
+        CAPTURE(hitchMs);
+        Harness h(kBadLink, duelRules());
+        auto& a = h.connect("alice", 60.0);
+        h.run(1500.0);
+        REQUIRE(a.net->hasLocalPlayer());
+        a.input = PlayerInput{};
+        a.input.moveX = 1.0f;
+        h.run(500.0);
+
+        a.stallUntilMs = h.clockMs + hitchMs;
+        h.run(hitchMs);
+        const std::uint64_t beforeRecovery = a.net->totalCorrections();
+        h.run(2000.0);
+        // A few corrections while catching up, not one per snapshot.
+        CHECK(a.net->totalCorrections() - beforeRecovery <= 6);
+        REQUIRE(a.net->state() == netclient::ConnectionState::Connected);
+        CHECK(std::fabs(a.net->stats().inputSlack - 2.0f) < 3.0f);
+
+        // Reverse: the server's player must follow within a moment.
+        a.input.moveX = -1.0f;
+        h.run(600.0);
+        const Player& sp = h.server->world().players()[a.net->localSlot()];
+        CHECK(sp.vel.x < 0.0f);
+        CHECK(length(a.net->localPlayer().pos - sp.pos) < 20.0f);
+
+        // And prediction settles again (no ongoing corrections).
+        const std::uint64_t corr = a.net->totalCorrections();
+        h.run(2000.0);
+        CHECK(a.net->totalCorrections() - corr <= 2);
+    }
 }

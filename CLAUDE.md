@@ -95,7 +95,7 @@ Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
 ## Networking
 - **Model:** the server is authoritative. Clients send inputs (the last ≤8 ticks per packet, unsequenced) and receive snapshots (30 Hz online, 60 Hz in single player).
 - **Prediction:** the client predicts its own player with `simulatePlayer()`. On each snapshot it compares the server's state at `ackInputTick` with its history and, on mismatch, resets and replays. Visual error is smoothed over ~0.1 s. Remote players, enemies and projectiles are interpolated at `renderTime = latest snapshot − interpDelay`, with no extrapolation.
-- **Clock sync:** the client runs ahead so its input for tick T arrives before the server steps T. The server reports `inputSlack`; the client nudges its rate by up to ±3% to hold ~2 ticks plus jitter, and hard-resyncs when off by more than 8.
+- **Clock sync:** the client runs ahead so its input for tick T arrives before the server steps T. The server reports `inputSlack`; the client nudges its rate by up to ±3% to hold ~2 ticks plus jitter, and hard-resyncs when off by more than 8. Stall recovery: the server counts late inputs for slack/ack; a snapshot newer than the client's clock jumps the clock forward immediately (ignoring the resync guard), and prediction skips the gap and fills it with the last input, as the server does. Covered by the "recovers from a long hitch" netloop test.
 - **Invariants (break these and prediction diverges):**
   - Inputs are quantized (`quantizeInput`) *before* prediction, so client and server consume identical values.
   - Shot spread comes from `shotRandom(matchSeed, slot, tick)`, never from the World's RNG.

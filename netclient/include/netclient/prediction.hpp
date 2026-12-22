@@ -50,12 +50,15 @@ private:
         PlayerInput input;
         Player state; // after applying input
     };
+    void replayFrom(const Player& server, Tick inputTick, std::uint64_t seed, const Tilemap& map,
+                    const PlayerTuning& tuning) noexcept;
     static void simulate(Player& p, const PlayerInput& in, Tick t, bool frozen, std::uint64_t seed, const Tilemap& map,
                          const PlayerTuning& tuning, PlayerSimOutput& out) noexcept;
 
     std::array<Entry, kHistory> history_{};
     Player current_;
     Tick nextTick_ = 0;
+    PlayerInput gapInput_; // last input before the latest reset (fills skipped ticks)
     bool started_ = false;
 };
 

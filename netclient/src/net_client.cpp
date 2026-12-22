@@ -109,6 +109,7 @@ void NetClient::update(double dtSeconds, const PlayerInput& input) {
     if (state_ == ConnectionState::Disconnected) return;
 
     receive();
+    reconcileLatest();
     if (state_ == ConnectionState::Connected && welcomed_) {
         const bool paused = serverPaused();
         if (!paused) predTime_ += dtSeconds * kRate * static_cast<double>(clockRate_);
@@ -219,8 +220,19 @@ void NetClient::onSnapshot(std::span<const std::byte> data) {
     }
     lastEventTick_ = std::max(lastEventTick_, slot.tick);
 
-    // Local player: start predicting, or check the prediction.
-    if (slot.hasLocal) {
+    // Local player: checked once per receive batch, against the newest snapshot
+    // (after a hitch many arrive at once; the older ones add nothing).
+    reconcilePending_ = slot.hasLocal;
+    syncClock(slot);
+}
+
+void NetClient::reconcileLatest() {
+    if (!reconcilePending_) return;
+    reconcilePending_ = false;
+    const net::Snapshot* latestSnap = latest();
+    if (latestSnap == nullptr || !latestSnap->hasLocal) return;
+    const net::Snapshot& slot = *latestSnap;
+    {
         if (!prediction_.started()) {
             prediction_.reset(slot.local, slot.tick);
             predTime_ = std::max(predTime_, static_cast<double>(slot.tick));
@@ -238,23 +250,43 @@ void NetClient::onSnapshot(std::span<const std::byte> data) {
             }
         }
     }
-    syncClock(slot);
 }
 
 void NetClient::syncClock(const net::Snapshot& snap) {
     if ((snap.flags & net::kSnapPaused) != 0) return;
     if (snap.inputSlack == -127) return; // the server has no inputs from us yet
-    if (snap.ackInputTick < resyncGuardTick_) return; // still measuring inputs sent before the last jump
+
+    // Behind a tick the server has provably simulated (we stalled, e.g. a long
+    // frame): our inputs can't be in time. Jump ahead now, whatever the guard says;
+    // queued snapshots after a stall must not hold us back.
+    const double rttTicks = static_cast<double>(transport_->stats(0).rttMs) * kRate / 1000.0;
+    const double floorTime = static_cast<double>(snap.tick) + rttTicks + static_cast<double>(targetSlack());
+    if (predTime_ < static_cast<double>(snap.tick)) {
+        predTime_ = floorTime;
+        resyncGuardTick_ = std::max(prediction_.nextTick(), static_cast<Tick>(predTime_)) + 1;
+        slackAvg_ = targetSlack();
+        clockRate_ = 1.0f;
+        clockGuessed_ = true; // RTT is unreliable right after a stall
+        return;
+    }
+    // Still measuring inputs sent before the last jump (with a timeout, in case
+    // those never arrive).
+    if (snap.ackInputTick < resyncGuardTick_ && predTime_ < static_cast<double>(resyncGuardTick_) + kRate) return;
 
     const float target = targetSlack();
     const auto slack = static_cast<float>(snap.inputSlack);
-    if (std::fabs(slack - target) > kHardResyncSlack) {
+    if (std::fabs(slack - target) > (clockGuessed_ ? 1.0f : kHardResyncSlack)) {
+        clockGuessed_ = false;
         predTime_ += static_cast<double>(target - slack);
+        // The slack report is clamped (and stale after a long stall): never stay
+        // behind what this snapshot proves the server has already simulated.
+        predTime_ = std::max(predTime_, floorTime);
         resyncGuardTick_ = std::max(prediction_.nextTick(), static_cast<Tick>(std::max(predTime_, 0.0))) + 1;
         slackAvg_ = target;
         clockRate_ = 1.0f;
         return;
     }
+    clockGuessed_ = false;
     slackAvg_ += (slack - slackAvg_) * 0.1f;
     clockRate_ = 1.0f + std::clamp((target - slackAvg_) * 0.01f, -kMaxClockAdjust, kMaxClockAdjust);
 }
@@ -263,8 +295,11 @@ void NetClient::predictTicks(const PlayerInput& rawInput) {
     if (!prediction_.started()) return;
     const auto target = static_cast<Tick>(std::max(predTime_, 0.0));
     if (target >= prediction_.nextTick() + kMaxCatchUpTicks) {
-        // Too far behind (stall): don't simulate a second of input at once.
-        predTime_ = static_cast<double>(prediction_.nextTick() + kMaxCatchUpTicks - 1);
+        // Far behind (a hitch, or a clock resync forward): skip the gap instead of
+        // simulating stale input for it. The server repeats our last input there;
+        // the next snapshot corrects us. Never pull predTime_ back, or the client
+        // stays behind and every input it sends arrives too late.
+        prediction_.reset(prediction_.current(), target);
     }
     PlayerInput input = rawInput;
     net::quantizeInput(input); // simulate exactly what the server will receive

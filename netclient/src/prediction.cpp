@@ -5,6 +5,10 @@
 namespace td::netclient {
 
 void Prediction::reset(const Player& state, Tick nextTick) noexcept {
+    // Across a skipped gap the server repeats our last input it got: remember it.
+    if (started_ && nextTick_ > 0) {
+        if (const PlayerInput* in = inputAt(nextTick_ - 1)) gapInput_ = *in;
+    }
     current_ = state;
     nextTick_ = nextTick;
     started_ = true;
@@ -66,10 +70,17 @@ bool Prediction::reconcile(const Player& server, Tick inputTick, std::uint64_t s
         reset(server, inputTick + 1);
         return true;
     }
+    if (nextTick_ - inputTick >= kHistory) {
+        // Older than the whole history (huge lag): take the server state as current.
+        reset(server, nextTick_);
+        return true;
+    }
     Entry& e = history_[inputTick % kHistory];
     if (!e.valid || e.tick != inputTick) {
-        // Too old for the history (huge lag): take the server state as current.
-        reset(server, nextTick_);
+        // We never predicted this tick (skipped after a stall, or older than the
+        // history). Replay from the server state over whatever we have; don't
+        // wipe the history, or every later snapshot lands here too.
+        replayFrom(server, inputTick, seed, map, tuning);
         return true;
     }
     // Scores, respawn timers etc. are server-only: always take them.
@@ -81,20 +92,36 @@ bool Prediction::reconcile(const Player& server, Tick inputTick, std::uint64_t s
     current_.respawnTicks = server.respawnTicks;
     if (matches(e.state, server)) return false;
 
+    e.state = server;
+    replayFrom(server, inputTick, seed, map, tuning);
+    return true;
+}
+
+void Prediction::replayFrom(const Player& server, Tick inputTick, std::uint64_t seed, const Tilemap& map,
+                            const PlayerTuning& tuning) noexcept {
     // Rewind and replay everything after inputTick. Outputs (shots, reload
     // events) were already presented when first predicted: discard them.
+    // Ticks with no recorded input (a skipped gap) are filled the way the server
+    // fills missing inputs: the last input, without Fire/Reload.
     Player p = server;
-    e.state = server;
+    const PlayerInput* atTick = inputAt(inputTick);
+    PlayerInput last = atTick ? *atTick : gapInput_;
     PlayerSimOutput discard;
     for (Tick t = inputTick + 1; t < nextTick_; ++t) {
         Entry& h = history_[t % kHistory];
-        if (!h.valid || h.tick != t) break; // can't happen: history is contiguous
+        if (!h.valid || h.tick != t) {
+            PlayerInput in = last;
+            in.tick = t;
+            in.buttons &= static_cast<std::uint8_t>(~(static_cast<unsigned>(InputButton::Fire) |
+                                                     static_cast<unsigned>(InputButton::Reload)));
+            h = Entry{t, true, false, in, {}};
+        }
+        last = h.input;
         discard = {};
         simulate(p, h.input, t, h.frozen, seed, map, tuning, discard);
         h.state = p;
     }
     current_ = p;
-    return true;
 }
 
 } // namespace td::netclient

@@ -94,6 +94,7 @@ private:
     void advanceRenderTime(double dt, bool paused);
     void releaseEvents();
     void updateStats(double dt);
+    void reconcileLatest();
     void fail(std::string_view reason);
     bool isPredictedEvent(const Event& e) const noexcept;
     const net::Snapshot* latest() const noexcept;
@@ -108,6 +109,8 @@ private:
     ConnectionState state_ = ConnectionState::Connecting;
     std::string reason_;
     bool welcomed_ = false;
+    bool reconcilePending_ = false;
+    bool clockGuessed_ = false; // predTime_ was jumped by estimate; trust the next slack report
     net::Welcome welcome_;
     std::array<net::Name, World::kMaxPlayers> names_{};
 

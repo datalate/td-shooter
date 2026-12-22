@@ -3,7 +3,7 @@
 //
 //   td_bots [--connect host[:port]] [--count 4] [--seconds N] [--map path.tmj]
 //
-// Bots wander, and shoot at players they can see (line of sight, in range),
+// Bots wander between random reachable points (BFS over the tile grid), and shoot at players they can see (line of sight, in range),
 // with some aim error. They see exactly what a real client sees.
 #include "core/collision.hpp"
 #include "core/rng.hpp"
@@ -12,7 +12,10 @@
 #include "net/transport.hpp"
 #include "netclient/net_client.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -59,14 +62,71 @@ unsigned long number(std::string_view s) {
 constexpr float kSightRange = 220.0f; // about what a player sees on screen
 constexpr float kAimErrorMax = 0.12f; // radians
 
+// Distance-to-goal field over the tiles (BFS, 8-connected without cutting
+// corners). Rebuilt only when a bot picks a new goal.
+struct PathField {
+    static constexpr std::uint16_t kUnreachable = 0xffff;
+    std::vector<std::uint16_t> dist;
+    std::vector<int> queue;
+
+    bool walkable(const td::Tilemap& m, int x, int y) const {
+        return x >= 0 && y >= 0 && x < m.width() && y < m.height() && !m.solid(x, y);
+    }
+    static constexpr std::array<std::array<int, 2>, 8> kDirs{
+        {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}}};
+    bool step(const td::Tilemap& m, int x, int y, int dx, int dy) const {
+        if (!walkable(m, x + dx, y + dy)) return false;
+        return dx == 0 || dy == 0 || (walkable(m, x + dx, y) && walkable(m, x, y + dy));
+    }
+
+    void build(const td::Tilemap& m, int gx, int gy) {
+        dist.assign(static_cast<std::size_t>(m.width() * m.height()), kUnreachable);
+        queue.clear();
+        dist[static_cast<std::size_t>(gy * m.width() + gx)] = 0;
+        queue.push_back(gy * m.width() + gx);
+        for (std::size_t head = 0; head < queue.size(); ++head) {
+            const int x = queue[head] % m.width(), y = queue[head] / m.width();
+            const std::uint16_t d = dist[static_cast<std::size_t>(queue[head])];
+            for (const auto& dir : kDirs) {
+                if (!step(m, x, y, dir[0], dir[1])) continue;
+                const auto i = static_cast<std::size_t>((y + dir[1]) * m.width() + x + dir[0]);
+                if (dist[i] != kUnreachable) continue;
+                dist[i] = static_cast<std::uint16_t>(d + 1);
+                queue.push_back(static_cast<int>(i));
+            }
+        }
+    }
+    std::uint16_t at(const td::Tilemap& m, int x, int y) const {
+        return walkable(m, x, y) ? dist[static_cast<std::size_t>(y * m.width() + x)] : kUnreachable;
+    }
+    // Centre of the neighbouring tile that is closest to the goal.
+    td::Vec2 next(const td::Tilemap& m, td::Vec2 pos) const {
+        const int x = static_cast<int>(pos.x / td::kTileSize), y = static_cast<int>(pos.y / td::kTileSize);
+        int bx = x, by = y;
+        std::uint16_t best = at(m, x, y);
+        for (const auto& dir : kDirs) {
+            if (!step(m, x, y, dir[0], dir[1])) continue;
+            const std::uint16_t d = at(m, x + dir[0], y + dir[1]);
+            if (d < best) {
+                best = d;
+                bx = x + dir[0];
+                by = y + dir[1];
+            }
+        }
+        return {(static_cast<float>(bx) + 0.5f) * td::kTileSize, (static_cast<float>(by) + 0.5f) * td::kTileSize};
+    }
+};
+
 struct Bot {
     std::unique_ptr<td::netclient::NetClient> net;
+    PathField path;
     td::netclient::ViewState view;
     td::Rng rng{1};
     td::Vec2 goal{};
     int goalTicks = 0;
     td::Vec2 lastPos{};
     int stuckTicks = 0;
+    float travelled = 0.0f; // px, for the summary
     int burstTicks = 0;
     int pauseTicks = 0;
     float aimError = 0.0f;
@@ -79,21 +139,27 @@ struct Bot {
         if (!me.alive || view.phase != td::MatchPhase::Playing) return in;
 
         // Wander: walk toward a random open point; re-pick when there, stuck or bored.
+        const int tx = static_cast<int>(me.pos.x / td::kTileSize), ty = static_cast<int>(me.pos.y / td::kTileSize);
         if (--goalTicks <= 0 || td::length(goal - me.pos) < 12.0f || stuckTicks > 30) {
             for (int tries = 0; tries < 20; ++tries) {
-                const td::Vec2 size = map.sizePixels();
-                const td::Vec2 p{rng.range(0.0f, size.x), rng.range(0.0f, size.y)};
-                if (!map.solid(static_cast<int>(p.x / td::kTileSize), static_cast<int>(p.y / td::kTileSize))) {
-                    goal = p;
-                    break;
-                }
+                const int gx = static_cast<int>(rng.range(0.0f, static_cast<float>(map.width())));
+                const int gy = static_cast<int>(rng.range(0.0f, static_cast<float>(map.height())));
+                if (!path.walkable(map, gx, gy)) continue;
+                path.build(map, gx, gy);
+                if (path.at(map, tx, ty) == PathField::kUnreachable) continue;
+                goal = {(static_cast<float>(gx) + 0.5f) * td::kTileSize, (static_cast<float>(gy) + 0.5f) * td::kTileSize};
+                break;
             }
-            goalTicks = 120 + static_cast<int>(rng.range(0.0f, 180.0f));
+            goalTicks = 240 + static_cast<int>(rng.range(0.0f, 360.0f));
             stuckTicks = 0;
         }
-        stuckTicks = td::length(me.pos - lastPos) < 0.2f ? stuckTicks + 1 : 0;
+        const float moved = td::length(me.pos - lastPos);
+        if (moved < 8.0f) travelled += moved; // (not respawn teleports)
+        stuckTicks = moved < 0.2f ? stuckTicks + 1 : 0;
         lastPos = me.pos;
-        const td::Vec2 dir = td::normalizeOrZero(goal - me.pos);
+        const bool havePath = !path.dist.empty() && path.at(map, tx, ty) != PathField::kUnreachable;
+        const td::Vec2 waypoint = havePath && path.at(map, tx, ty) > 1 ? path.next(map, me.pos) : goal;
+        const td::Vec2 dir = td::normalizeOrZero(waypoint - me.pos);
         in.moveX = dir.x;
         in.moveY = dir.y;
         in.aimAngle = std::atan2(dir.y, dir.x);
@@ -178,12 +244,18 @@ int main(int argc, char* argv[]) {
     const auto dt = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(td::kTickDtSeconds));
     const auto start = Clock::now();
     auto next = start;
+    auto last = start;
     while (!gStop) {
         if (seconds > 0 && Clock::now() - start > std::chrono::seconds(seconds)) break;
+        // Real elapsed time (capped like the client): if this loop runs slow, the
+        // bots' clocks must not fall behind the server's.
+        const auto frameStart = Clock::now();
+        const double frameDt = std::min(std::chrono::duration<double>(frameStart - last).count(), 0.25);
+        last = frameStart;
         std::size_t alive = 0;
         for (std::size_t i = 0; i < bots.size(); ++i) {
             Bot& b = bots[i];
-            b.net->update(td::kTickDtSeconds, b.think(map));
+            b.net->update(frameDt, b.think(map));
             b.net->buildView(b.view);
             if (b.net->state() == td::netclient::ConnectionState::Disconnected) {
                 if (!b.reported) std::println("td_bots: bot{} disconnected: {}", i + 1, b.net->disconnectReason());
@@ -200,8 +272,9 @@ int main(int argc, char* argv[]) {
     }
     for (Bot& b : bots) {
         const td::Player* me = b.view.local();
-        if (me) std::println("td_bots: {} kills {} deaths {} corrections {}", b.net->playerName(b.net->localSlot()),
-                             me->kills, me->deaths, b.net->totalCorrections());
+        if (me) std::println("td_bots: {} kills {} deaths {} corrections {} travelled {:.0f} px",
+                             b.net->playerName(b.net->localSlot()), me->kills, me->deaths, b.net->totalCorrections(),
+                             b.travelled);
         b.net->disconnect();
     }
     return 0;

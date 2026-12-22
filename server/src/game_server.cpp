@@ -11,7 +11,8 @@ namespace {
 
 constexpr std::uint32_t kHelloTimeoutFrames = 5 * kTickRate;
 
-std::int8_t clampSlack(std::int64_t v) noexcept { return static_cast<std::int8_t>(std::clamp<std::int64_t>(v, -127, 127)); }
+// -127 is reserved for "no inputs yet".
+std::int8_t clampSlack(std::int64_t v) noexcept { return static_cast<std::int8_t>(std::clamp<std::int64_t>(v, -126, 127)); }
 
 } // namespace
 
@@ -198,12 +199,14 @@ void GameServer::onInput(Session& s, const net::InputMsg& msg) {
     const Tick next = world_.tick();
     for (std::uint8_t i = 0; i < msg.count; ++i) {
         const PlayerInput& in = msg.inputs[i];
+        // Late inputs still count for the slack/ack report: that's how a client
+        // that fell behind learns how far, and catches up.
+        if (!s.hasInput || in.tick > s.newestInput) s.newestInput = in.tick;
+        s.hasInput = true;
         if (in.tick < next || in.tick >= next + kInputRing) continue; // too late / absurdly early
         const std::size_t idx = in.tick % kInputRing;
         s.inputs[idx] = in;
         s.inputTicks[idx] = in.tick + 1; // 0 = empty
-        if (!s.hasInput || in.tick > s.newestInput) s.newestInput = in.tick;
-        s.hasInput = true;
     }
     if (msg.ackSnapshotTick <= next) s.ackSnapshot = std::max(s.ackSnapshot, msg.ackSnapshotTick);
     // The view tick belongs to the newest input in the packet.
