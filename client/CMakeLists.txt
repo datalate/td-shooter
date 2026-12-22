@@ -31,3 +31,9 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:td_client> $<TARGET_FILE_DIR:td_client>
     COMMAND_EXPAND_LISTS)
 endif()
+
+if(UNIX AND NOT APPLE)
+  # Release tarballs ship libSDL3.so.0 next to td_client; $ORIGIN lets it load
+  # that copy. (Added to CMake's build-tree rpath, so dev builds are unchanged.)
+  set_target_properties(td_client PROPERTIES BUILD_RPATH "$ORIGIN")
+endif()

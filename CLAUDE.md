@@ -28,6 +28,7 @@ cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 - `td_server [--port 27015] [--map path] [--mode dm|waves] [--frags 25] [--time 10] [--max-players 16] [--snapshot-hz 30] [--seed N] [--ticks N]`. `--ticks N` stops after N ticks (good for ASan soaks with `td_bots ... --seconds N`).
 - `td_bots [--connect host[:port]] [--count N] [--skill 0..1] [--seconds N] [--map path]`: they path around the map, shoot players they spot and print kills/deaths/prediction corrections. Perception is human-like: the player's vision cone plus a 26 px radius, a reaction delay, a turn-rate-limited aim, and aim error that grows when the target moves. `--skill` (default 0.5) scales the reaction, turn rate and error; a bot that gets shot turns toward the nearest visible player.
 Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
+**Release CI:** `.github/workflows/linux-release.yml` runs when a GitHub Release is published, or manually from the Actions tab. It builds the `release` preset on Ubuntu 24.04 with GCC 14 (the minimum, for `<print>`/`std::expected`) and runs the tests. It then attaches `td-shooter-<tag>-linux-x86_64.tar.gz` to the release, containing the stripped binaries, `libSDL3.so.0` (the client's rpath is `$ORIGIN`), `assets/` and a README. Actions are pinned to commit SHAs; keep them pinned when bumping.
 
 **Shaders:**
 - Sources are GLSL in `shaders/src/`. They compile to SPIR-V with glslangValidator and then to MSL with SPIRV-Cross.

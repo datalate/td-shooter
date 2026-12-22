@@ -1,0 +1,93 @@
+# Builds td_client, td_server and td_bots for Linux x86_64, runs the tests and
+# packages them with libSDL3 and assets/. Publishing a GitHub Release attaches
+# the tarball to it; a manual run (Actions tab) only uploads a workflow artifact.
+name: Linux release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install toolchain and SDL3 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++-14 ninja-build \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev
+
+      # The whole build dir, so the SDL build is reused (our sources are newer
+      # than the cache after checkout, so they always rebuild).
+      - name: Cache build directory
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/release
+          key: linux-gcc14-release-${{ hashFiles('cmake/Dependencies.cmake') }}-${{ github.sha }}
+          restore-keys: linux-gcc14-release-${{ hashFiles('cmake/Dependencies.cmake') }}-
+
+      - name: Configure
+        run: cmake --preset release
+
+      - name: Build
+        run: cmake --build --preset release
+
+      - name: Test
+        run: ctest --preset release
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+        run: |
+          name="td-shooter-${VERSION}-linux-x86_64"
+          dir="dist/${name}"
+          mkdir -p "${dir}"
+          cp build/release/client/td_client build/release/server/td_server build/release/server/td_bots "${dir}/"
+          strip "${dir}/td_client" "${dir}/td_server" "${dir}/td_bots"
+          # Whichever libSDL3 the client links (fetched into _deps on CI).
+          sdl="$(ldd build/release/client/td_client | awk '/libSDL3\.so\.0/ { print $3 }')"
+          test -n "${sdl}"
+          cp -L "${sdl}" "${dir}/libSDL3.so.0"
+          cp -r assets "${dir}/assets"
+          cat > "${dir}/README.txt" <<'EOF'
+          TD Shooter (Linux x86_64)
+
+            ./td_client                                  single player
+            ./td_client --connect HOST[:PORT] --name YOU join a deathmatch server
+            ./td_server [--port 27015] [--frags 25] [--time 10]
+            ./td_bots --connect HOST[:PORT] --count 3 [--skill 0..1]
+
+          Controls: WASD move, mouse aim, LMB fire, R reload, Shift walk,
+          Tab scoreboard, Esc menu, F11 fullscreen.
+          Needs a Vulkan-capable GPU driver.
+          EOF
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          echo "tarball=dist/${name}.tar.gz" >> "${GITHUB_OUTPUT}"
+          echo "name=${name}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.tarball }}
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "${TAG}" "${{ steps.package.outputs.tarball }}" --clobber --repo "${{ github.repository }}"
