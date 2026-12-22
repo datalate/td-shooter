@@ -354,9 +354,13 @@ void App::handleSimEvent(const Event& e) {
         if (local) vfx_.addTrauma(0.25f);
         break;
     case EventType::PlayerDied:
-        audio_.playAt(Sound::PlayerDie, e.pos, listener);
+        // The death sound is a "you died" cue; other players' deaths are heard
+        // through the killing hit's flesh impact.
+        if (local) {
+            audio_.play(Sound::PlayerDie);
+            vfx_.addTrauma(0.5f);
+        }
         vfx_.bloodDeath(e.pos, e.dir);
-        if (local) vfx_.addTrauma(0.5f);
         break;
     case EventType::PlayerSpawned:
         if (local) cameraBase_ = e.pos; // respawn: cut, don't pan across the map
