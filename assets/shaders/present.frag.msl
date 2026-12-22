@@ -1,0 +1,27 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct Present
+{
+    float4 uvRect;
+};
+
+struct main0_out
+{
+    float4 outColor [[color(0)]];
+};
+
+struct main0_in
+{
+    float2 inUv [[user(locn0)]];
+};
+
+fragment main0_out main0(main0_in in [[stage_in]], constant Present& _17 [[buffer(0)]], texture2d<float> scene [[texture(0)]], sampler sceneSmplr [[sampler(0)]])
+{
+    main0_out out = {};
+    out.outColor = scene.sample(sceneSmplr, (_17.uvRect.xy + (in.inUv * _17.uvRect.zw)));
+    return out;
+}
+

@@ -1,10 +1,22 @@
 add_executable(td_client
   src/main.cpp
   src/app.cpp
-  src/gpu/gpu_device.cpp)
+  src/assets.cpp
+  src/input_mapper.cpp
+  src/gpu/gpu_device.cpp
+  src/gpu/renderer.cpp
+  src/gpu/shader.cpp
+  src/gpu/sprite_batch.cpp
+  src/gpu/texture.cpp)
+
+# Third-party implementation TU: built without our strict warning set.
+add_library(td_client_thirdparty STATIC src/stb_impl.cpp)
+target_link_libraries(td_client_thirdparty PUBLIC stb)
 
 target_include_directories(td_client PRIVATE src)
-target_link_libraries(td_client PRIVATE td::core td::options SDL3::SDL3)
+target_link_libraries(td_client PRIVATE td::core td::options td_client_thirdparty SDL3::SDL3)
+# Development fallback when assets/ is not next to the executable.
+target_compile_definitions(td_client PRIVATE TD_SOURCE_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
 
 if(WIN32)
   set_target_properties(td_client PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release,MinSizeRel>)
@@ -12,6 +24,4 @@ if(WIN32)
   add_custom_command(TARGET td_client POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:td_client> $<TARGET_FILE_DIR:td_client>
     COMMAND_EXPAND_LISTS)
-elseif(APPLE)
-  set_target_properties(td_client PROPERTIES MACOSX_BUNDLE OFF)
 endif()

@@ -22,3 +22,13 @@ if(TD_BUILD_TESTS)
     FIND_PACKAGE_ARGS 2.4 CONFIG)
   FetchContent_MakeAvailable(doctest)
 endif()
+
+if(TD_BUILD_CLIENT)
+  # stb has no CMake build; MakeAvailable just downloads it.
+  FetchContent_Declare(stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        21866938dc8288aec83f31bb02e655a0d3847cd7)
+  FetchContent_MakeAvailable(stb)
+  add_library(stb INTERFACE)
+  target_include_directories(stb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
+endif()

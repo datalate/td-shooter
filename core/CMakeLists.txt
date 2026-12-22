@@ -1,4 +1,5 @@
 add_library(game_core STATIC
+  src/tilemap.cpp
   src/world.cpp)
 add_library(td::core ALIAS game_core)
 

@@ -1,0 +1,67 @@
+#pragma once
+
+#include "core/math.hpp"
+#include "gpu/camera.hpp"
+#include "gpu/gpu_device.hpp"
+#include "gpu/handles.hpp"
+#include "gpu/sprite_batch.hpp"
+#include "gpu/texture.hpp"
+
+namespace td::gpu {
+
+struct Letterbox {
+    float x = 0, y = 0, w = 0, h = 0; // swapchain pixels
+    int scale = 1;
+};
+
+// Pixel-perfect 2D renderer:
+//   1. World layer -> low-res scene target (virtual resolution + 1px margin).
+//   2. Scene upscaled to the swapchain by an integer factor, letterboxed, shifted
+//      by the camera's sub-pixel offset.
+//   3. UI layer drawn on top at virtual resolution (always pixel-aligned).
+class Renderer {
+public:
+    bool init(GpuDevice& gpu, int virtualWidth, int virtualHeight);
+
+    // Blocks until the GPU can accept a new frame. Call at the start of a frame,
+    // *before* sampling input, to minimise input-to-photon latency.
+    void waitForFrame();
+
+    SpriteBatch& batch() noexcept { return batch_; }
+    SDL_GPUTexture* atlas() const noexcept { return atlas_.get(); }
+    Camera& camera() noexcept { return camera_; }
+    const Camera& camera() const noexcept { return camera_; }
+    Vec2 virtualSize() const noexcept { return camera_.viewSize; }
+
+    // Window coordinates (as reported by SDL mouse events) -> virtual pixels.
+    Vec2 windowToVirtual(Vec2 windowPos) const noexcept;
+
+    void setClearColor(SDL_FColor c) noexcept { clearColor_ = c; }
+
+    // Uploads the batch, renders all passes and submits.
+    void render();
+
+private:
+    bool createSceneTarget();
+    bool createPipelines();
+    void updateLetterbox(Uint32 swapW, Uint32 swapH) noexcept;
+
+    GpuDevice* gpu_ = nullptr;
+    SDL_GPUDevice* device_ = nullptr;
+    int virtualW_ = 0;
+    int virtualH_ = 0;
+
+    Camera camera_;
+    SpriteBatch batch_;
+    Texture atlas_;
+    TextureHandle scene_;
+    SDL_GPUTextureFormat sceneFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SamplerHandle nearest_;
+    PipelineHandle spriteScenePipeline_; // targets scene format
+    PipelineHandle spriteSwapPipeline_;  // targets swapchain format
+    PipelineHandle presentPipeline_;
+    Letterbox letterbox_;
+    SDL_FColor clearColor_{0.05f, 0.05f, 0.07f, 1.0f};
+};
+
+} // namespace td::gpu

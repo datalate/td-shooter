@@ -15,6 +15,7 @@ option(TD_SANITIZE       "Enable ASan + UBSan (GCC/Clang)" OFF)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(ProjectOptions)
 include(Dependencies)
+include(Shaders)
 
 add_subdirectory(core)
 

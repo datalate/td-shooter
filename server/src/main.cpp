@@ -18,6 +18,8 @@ int main(int argc, char* argv[]) {
     if (argc > 1) maxTicks = static_cast<std::uint32_t>(std::strtoul(argv[1], nullptr, 10));
 
     td::World world{1};
+    world.setMap(td::makeTestArena());
+    world.addPlayer();
     const auto tickDuration = std::chrono::duration_cast<Clock::duration>(
         std::chrono::duration<double>(td::kTickDtSeconds));
     auto nextTick = Clock::now();
