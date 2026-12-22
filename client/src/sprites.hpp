@@ -2,6 +2,8 @@
 
 // Regions in assets/sprites/atlas.png (see tools/gen_placeholder_atlas.py).
 
+#include <cstdint>
+
 namespace td {
 
 struct SpriteRegion {
@@ -23,6 +25,18 @@ constexpr SpriteRegion cell(int cx, int cy) {
 inline constexpr SpriteRegion kFloorA = cell(0, 0);
 inline constexpr SpriteRegion kFloorB = cell(1, 0);
 inline constexpr SpriteRegion kWall = cell(2, 0);
+// Arbitrary pixel rect in the atlas.
+constexpr SpriteRegion rect(int x, int y, int w, int h) {
+    const auto fx = static_cast<float>(x), fy = static_cast<float>(y);
+    const auto fw = static_cast<float>(w), fh = static_cast<float>(h);
+    return {fx / kAtlasSize, fy / kAtlasSize, (fx + fw) / kAtlasSize, (fy + fh) / kAtlasSize, fw, fh};
+}
+
+// Tileset local id (Tiled, 8 columns of 16 px) -> atlas cell.
+constexpr SpriteRegion tile(std::uint32_t localId) {
+    return cell(static_cast<int>(localId % 8), static_cast<int>(localId / 8));
+}
+
 inline constexpr SpriteRegion kWallCracked = cell(3, 0);
 inline constexpr SpriteRegion kPlayer = cell(0, 1);
 inline constexpr SpriteRegion kEnemy = cell(1, 1);
@@ -30,6 +44,24 @@ inline constexpr SpriteRegion kBullet = cell(2, 1);
 inline constexpr SpriteRegion kEnemyBullet = cell(3, 1);
 inline constexpr SpriteRegion kCrosshair = cell(4, 1);
 inline constexpr SpriteRegion kMuzzleFlash = cell(5, 1);
+inline constexpr SpriteRegion kRusher = cell(6, 1);
+
+inline constexpr SpriteRegion kHeartFull = rect(0, 48, 7, 6);
+inline constexpr SpriteRegion kHeartEmpty = rect(8, 48, 7, 6);
+inline constexpr SpriteRegion kAmmoFull = rect(16, 48, 2, 4);
+inline constexpr SpriteRegion kAmmoEmpty = rect(19, 48, 2, 4);
+inline constexpr SpriteRegion kPuff = rect(24, 48, 5, 5);
+
+// 3x5 font, ASCII 32..95 in 4x6 cells starting at y = 32.
+inline constexpr int kGlyphW = 3;
+inline constexpr int kGlyphH = 5;
+constexpr SpriteRegion glyph(char c) {
+    int i = static_cast<unsigned char>(c);
+    if (i >= 'a' && i <= 'z') i -= 'a' - 'A';
+    if (i < 32 || i > 95) i = '?';
+    i -= 32;
+    return rect((i % 32) * 4, 32 + (i / 32) * 6, kGlyphW, kGlyphH);
+}
 // Centre of the solid white cell, inset so stretching never samples neighbours.
 inline constexpr SpriteRegion kWhite{(7 * 16 + 4) / kAtlasSize, (7 * 16 + 4) / kAtlasSize,
                                      (7 * 16 + 12) / kAtlasSize, (7 * 16 + 12) / kAtlasSize, 1.0f, 1.0f};

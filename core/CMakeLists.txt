@@ -1,5 +1,9 @@
 add_library(game_core STATIC
+  src/ai.cpp
+  src/collision.cpp
+  src/spatial_grid.cpp
   src/tilemap.cpp
+  src/weapons.cpp
   src/world.cpp)
 add_library(td::core ALIAS game_core)
 

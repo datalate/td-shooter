@@ -32,3 +32,10 @@ if(TD_BUILD_CLIENT)
   add_library(stb INTERFACE)
   target_include_directories(stb SYSTEM INTERFACE "${stb_SOURCE_DIR}")
 endif()
+
+# JSON for Tiled maps (used by the SDL-free mapio library, shared by client and server).
+FetchContent_Declare(nlohmann_json
+  URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+  FIND_PACKAGE_ARGS 3.11 CONFIG)
+FetchContent_MakeAvailable(nlohmann_json)

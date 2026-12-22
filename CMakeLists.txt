@@ -18,6 +18,7 @@ include(Dependencies)
 include(Shaders)
 
 add_subdirectory(core)
+add_subdirectory(mapio)
 
 if(TD_BUILD_CLIENT)
   add_subdirectory(client)

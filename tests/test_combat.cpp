@@ -1,0 +1,180 @@
+#include "core/world.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cmath>
+
+using namespace td;
+
+namespace {
+
+World makeWorld() {
+    World w{3};
+    Tilemap m(40, 20, Tile::Floor);
+    for (int x = 0; x < 40; ++x) {
+        m.set(x, 0, Tile::Wall);
+        m.set(x, 19, Tile::Wall);
+    }
+    for (int y = 0; y < 20; ++y) {
+        m.set(0, y, Tile::Wall);
+        m.set(39, y, Tile::Wall);
+    }
+    m.setSpawnPoint({80.0f, 160.0f});
+    w.setMap(std::move(m));
+    w.setWavesEnabled(false);
+    w.addPlayer();
+    return w;
+}
+
+PlayerInput aimAt(const World& w, Vec2 target, bool fire) {
+    PlayerInput in{};
+    const Vec2 d = target - w.players()[0].pos;
+    in.aimAngle = std::atan2(d.y, d.x);
+    if (fire) in.set(InputButton::Fire);
+    return in;
+}
+
+int countEvents(const World& w, EventType t) {
+    int n = 0;
+    for (const Event& e : w.events()) n += (e.type == t);
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Firing spends ammo, respects fire rate and auto-reloads") {
+    World w = makeWorld();
+    const WeaponTuning& wt = w.weaponTuning();
+    int shots = 0;
+    for (int t = 0; t < wt.fireInterval * 3; ++t) {
+        const std::array in{aimAt(w, {300.0f, 160.0f}, true)};
+        w.step(in);
+        shots += countEvents(w, EventType::Shot);
+    }
+    CHECK(shots == 3);
+    CHECK(w.players()[0].ammo == wt.magazine - 3);
+
+    // Empty the magazine, then keep holding fire: a reload starts and completes.
+    bool reloadStarted = false, reloadFinished = false;
+    for (int t = 0; t < wt.fireInterval * wt.magazine + wt.reloadTicks + 10; ++t) {
+        const std::array in{aimAt(w, {300.0f, 160.0f}, true)};
+        w.step(in);
+        reloadStarted |= countEvents(w, EventType::ReloadStarted) > 0;
+        reloadFinished |= countEvents(w, EventType::ReloadFinished) > 0;
+    }
+    CHECK(reloadStarted);
+    CHECK(reloadFinished);
+}
+
+TEST_CASE("Bullets kill an enemy and credit the player") {
+    World w = makeWorld();
+    const EntityId enemy = w.spawnEnemy(EnemyType::Grunt, {200.0f, 160.0f});
+    REQUIRE(enemy.valid());
+    CHECK(w.enemiesAlive() == 1);
+
+    bool died = false;
+    for (int t = 0; t < 240 && !died; ++t) {
+        const Vec2 target = w.enemies()[enemy.index].pos;
+        const std::array in{aimAt(w, target, true)};
+        w.step(in);
+        died = countEvents(w, EventType::EnemyDied) > 0;
+    }
+    CHECK(died);
+    CHECK(w.enemiesAlive() == 0);
+    CHECK(w.players()[0].kills == 1);
+    CHECK_FALSE(w.enemies()[enemy.index].alive);
+}
+
+TEST_CASE("Projectiles stop at walls") {
+    World w = makeWorld();
+    bool hitWall = false;
+    for (int t = 0; t < 120; ++t) {
+        const std::array in{aimAt(w, {80.0f, 0.0f}, t == 0)};
+        w.step(in);
+        hitWall |= countEvents(w, EventType::ProjectileHitWall) > 0;
+        for (const Projectile& p : w.projectiles()) CHECK(p.pos.y > kTileSize - 1.0f);
+    }
+    CHECK(hitWall);
+    CHECK(w.projectiles().empty());
+}
+
+TEST_CASE("Enemies see, chase and hurt the player") {
+    World w = makeWorld();
+    w.spawnEnemy(EnemyType::Rusher, {300.0f, 160.0f});
+    bool hurt = false;
+    for (int t = 0; t < 600 && !hurt; ++t) {
+        w.step({});
+        hurt = countEvents(w, EventType::PlayerHurt) > 0;
+    }
+    CHECK(hurt);
+    CHECK(w.players()[0].hp < w.playerTuning().maxHp);
+    CHECK(w.players()[0].invulnTicks > 0);
+}
+
+TEST_CASE("Enemies path around walls with the flow field") {
+    // A wall at x=15 with a gap at the bottom. The rusher spots the player through
+    // the gap, then the player hides behind the wall; the enemy must go around.
+    World w{5};
+    Tilemap m(30, 20, Tile::Floor);
+    for (int x = 0; x < 30; ++x) { m.set(x, 0, Tile::Wall); m.set(x, 19, Tile::Wall); }
+    for (int y = 0; y < 20; ++y) { m.set(0, y, Tile::Wall); m.set(29, y, Tile::Wall); }
+    for (int y = 0; y < 16; ++y) m.set(15, y, Tile::Wall);
+    m.setSpawnPoint({13.5f * kTileSize, 17.5f * kTileSize});
+    w.setMap(std::move(m));
+    w.setWavesEnabled(false);
+    w.addPlayer();
+    const EntityId e = w.spawnEnemy(EnemyType::Rusher, {24.5f * kTileSize, 17.5f * kTileSize});
+
+    bool lostSight = false;
+    bool hurt = false;
+    for (int t = 0; t < 900 && !hurt; ++t) {
+        PlayerInput in{};
+        if (t < 90) in.moveY = -1.0f; // run up behind the wall
+        const std::array inputs{in};
+        w.step(inputs);
+        const Enemy& en = w.enemies()[e.index];
+        lostSight |= (en.state == AiState::Chase && !en.seesTarget);
+        hurt = w.players()[0].hp < w.playerTuning().maxHp;
+    }
+    CHECK(lostSight);
+    CHECK(hurt);
+}
+
+TEST_CASE("Waves spawn enemies and the game ends when the player dies") {
+    World w{11};
+    w.setMap(makeTestArena());
+    w.addPlayer();
+    bool waveStarted = false;
+    for (int t = 0; t < 120; ++t) {
+        w.step({});
+        waveStarted |= countEvents(w, EventType::WaveStarted) > 0;
+    }
+    CHECK(waveStarted);
+    CHECK(w.wave() == 1);
+
+    // Standing still forever: eventually the player dies.
+    for (int t = 0; t < 60 * 120 && !w.gameOver(); ++t) w.step({});
+    CHECK(w.gameOver());
+    CHECK_FALSE(w.players()[0].alive);
+}
+
+TEST_CASE("Full game simulation is deterministic") {
+    const auto run = [] {
+        World w{99};
+        w.setMap(makeTestArena());
+        w.addPlayer();
+        for (Tick t = 0; t < 60 * 30; ++t) {
+            PlayerInput in{};
+            in.tick = t;
+            in.moveX = std::sin(static_cast<float>(t) * 0.02f);
+            in.moveY = std::cos(static_cast<float>(t) * 0.013f);
+            in.aimAngle = static_cast<float>(t) * 0.05f;
+            if (t % 3 != 0) in.set(InputButton::Fire);
+            const std::array inputs{in};
+            w.step(inputs);
+        }
+        return w.stateHash();
+    };
+    CHECK(run() == run());
+}

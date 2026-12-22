@@ -12,12 +12,14 @@ struct main0_in
 {
     float2 inUv [[user(locn0)]];
     float4 inColor [[user(locn1)]];
+    float inFlash [[user(locn2)]];
 };
 
 fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler texSmplr [[sampler(0)]])
 {
     main0_out out = {};
-    out.outColor = tex.sample(texSmplr, in.inUv) * in.inColor;
+    float4 t = tex.sample(texSmplr, in.inUv);
+    out.outColor = float4(mix(t.xyz * in.inColor.xyz, in.inColor.xyz, float3(in.inFlash)), t.w * in.inColor.w);
     return out;
 }
 

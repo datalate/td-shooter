@@ -53,7 +53,7 @@ void SpriteBatch::draw(Layer layer, SDL_GPUTexture* texture, const SpriteDraw& d
     instances_.push_back(SpriteInstance{
         d.pos.x, d.pos.y, d.region.w * d.scale.x, d.region.h * d.scale.y,
         d.region.u0, d.region.v0, d.region.u1, d.region.v1,
-        d.rotation, d.origin.x, d.origin.y, 0.0f,
+        d.rotation, d.origin.x, d.origin.y, d.flash,
         d.color});
 }
 

@@ -55,6 +55,7 @@ struct main0_out
 {
     float2 outUv [[user(locn0)]];
     float4 outColor [[user(locn1)]];
+    float outFlash [[user(locn2)]];
     float4 gl_Position [[position]];
 };
 
@@ -77,6 +78,7 @@ vertex main0_out main0(main0_in in [[stage_in]], constant Frame& _83 [[buffer(0)
     out.gl_Position = _83.viewProj * float4(world, 0.0, 1.0);
     out.outUv = mix(in.inUv.xy, in.inUv.zw, c);
     out.outColor = in.inColor;
+    out.outFlash = in.inRotOrigin.w;
     return out;
 }
 

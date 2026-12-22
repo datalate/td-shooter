@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cmath>
 
 namespace td {
 
@@ -17,82 +16,141 @@ constexpr void hashU64(std::uint64_t& h, std::uint64_t v) noexcept {
         h *= kFnvPrime;
     }
 }
-
 void hashF(std::uint64_t& h, float f) noexcept { hashU64(h, std::bit_cast<std::uint32_t>(f)); }
-
-// Moves `v` toward `target` by at most `maxDelta` (vector length).
-Vec2 approach(Vec2 v, Vec2 target, float maxDelta) noexcept {
-    const Vec2 d = target - v;
-    const float dist = length(d);
-    if (dist <= maxDelta || dist <= 1e-6f) return target;
-    return v + d * (maxDelta / dist);
+void hashV(std::uint64_t& h, Vec2 v) noexcept {
+    hashF(h, v.x);
+    hashF(h, v.y);
 }
+void hashI(std::uint64_t& h, std::int64_t v) noexcept { hashU64(h, static_cast<std::uint64_t>(v)); }
 
 } // namespace
 
-World::World(std::uint64_t seed) : rng_(seed), players_(kMaxPlayers) {
+World::World(std::uint64_t seed) : rng_(seed), players_(kMaxPlayers), enemies_(kMaxEnemies) {
     for (std::uint32_t i = 0; i < kMaxPlayers; ++i) players_[i].id = EntityId{i, 0};
+    freeEnemySlots_.reserve(kMaxEnemies);
+    for (std::uint32_t i = 0; i < kMaxEnemies; ++i) {
+        enemies_[i].id = EntityId{i, 0};
+        freeEnemySlots_.push_back(static_cast<std::uint32_t>(kMaxEnemies) - 1 - i); // pop lowest first
+    }
+    projectiles_.reserve(kMaxProjectiles);
+    gridPositions_.reserve(kMaxEnemies);
+    gridIds_.reserve(kMaxEnemies);
+    events_.reserve(256);
 }
 
-void World::setMap(Tilemap map) { map_ = std::move(map); }
+void World::setMap(Tilemap map) {
+    map_ = std::move(map);
+    enemyGrid_.configure(map_.sizePixels(), 32.0f, kMaxEnemies);
+    const auto tiles = static_cast<std::size_t>(map_.width()) * static_cast<std::size_t>(map_.height());
+    flowField_.assign(tiles, 0xffff);
+    flowQueue_.assign(tiles, 0);
+}
 
 EntityId World::addPlayer() {
     for (Player& p : players_) {
         if (p.active) continue;
+        const EntityId id{p.id.index, p.id.generation + 1};
+        p = Player{};
+        p.id = id;
         p.active = true;
-        p.id.generation++;
+        p.alive = true;
+        p.hp = playerTuning_.maxHp;
+        p.ammo = weaponTuning_.magazine;
         p.pos = p.prevPos = map_.spawnPoint();
-        p.vel = {};
-        p.aim = 0.0f;
         return p.id;
     }
     return {};
 }
 
+EntityId World::spawnEnemy(EnemyType type, Vec2 pos) {
+    if (freeEnemySlots_.empty()) return {};
+    const std::uint32_t slot = freeEnemySlots_.back();
+    freeEnemySlots_.pop_back();
+
+    Enemy& e = enemies_[slot];
+    const EntityId id{slot, e.id.generation + 1};
+    e = Enemy{};
+    e.id = id;
+    e.type = type;
+    e.alive = true;
+    e.hp = e.tuning().hp;
+    e.pos = e.prevPos = e.lastSeen = pos;
+    e.strafeSign = (rng_.next() & 1u) ? 1 : -1;
+    e.attackCooldown = static_cast<std::uint16_t>(30 + rng_.next() % 60); // no instant shots on spawn
+    ++enemiesAlive_;
+    emit({EventType::EnemySpawned, Team::Enemy, id, pos, {}, static_cast<std::int32_t>(type)});
+    return id;
+}
+
 void World::step(std::span<const PlayerInput> inputs) {
+    events_.clear();
+
     const std::size_t n = std::min(inputs.size(), players_.size());
     for (std::size_t i = 0; i < players_.size(); ++i) {
         Player& p = players_[i];
-        if (!p.active) continue;
         p.prevPos = p.pos;
+        if (!p.active || !p.alive) continue;
         stepPlayer(p, i < n ? inputs[i] : PlayerInput{});
     }
+
+    if (tick_ % 10 == 0) rebuildFlowField();
+    rebuildEnemyGrid();
+    stepEnemies();
+    rebuildEnemyGrid(); // enemies moved; projectiles query fresh positions
+    stepProjectiles();
+    if (wavesEnabled_) stepWaves();
+
     ++tick_;
 }
 
-void World::stepPlayer(Player& p, const PlayerInput& in) {
-    const PlayerTuning& t = playerTuning_;
-
-    // Clamp analog input to the unit circle (no faster diagonals).
-    Vec2 dir{std::clamp(in.moveX, -1.0f, 1.0f), std::clamp(in.moveY, -1.0f, 1.0f)};
-    if (lengthSq(dir) > 1.0f) dir = normalizeOrZero(dir);
-
-    const bool moving = lengthSq(dir) > 0.0f;
-    const Vec2 targetVel = dir * t.maxSpeed;
-    p.vel = approach(p.vel, targetVel, (moving ? t.acceleration : t.friction) * kTickDt);
-
-    const Vec2 newPos = moveAndCollide(map_, p.bounds(t), p.vel * kTickDt);
-    // Kill velocity on blocked axes so we don't "stick" pressing into walls.
-    const Vec2 expected = p.pos + p.vel * kTickDt;
-    if (newPos.x != expected.x) p.vel.x = 0.0f;
-    if (newPos.y != expected.y) p.vel.y = 0.0f;
-    p.pos = newPos;
-    p.aim = in.aimAngle;
+bool World::gameOver() const noexcept {
+    bool any = false;
+    for (const Player& p : players_) {
+        if (!p.active) continue;
+        any = true;
+        if (p.alive) return false;
+    }
+    return any;
 }
 
 std::uint64_t World::stateHash() const noexcept {
     std::uint64_t h = kFnvOffset;
     hashU64(h, tick_);
     hashU64(h, rng_.state());
+    hashI(h, wave_);
+    hashI(h, spawnQueue_);
+    hashI(h, spawnTimer_);
+    hashI(h, intermission_);
     for (const Player& p : players_) {
         if (!p.active) continue;
-        hashU64(h, p.id.index);
-        hashU64(h, p.id.generation);
-        hashF(h, p.pos.x);
-        hashF(h, p.pos.y);
-        hashF(h, p.vel.x);
-        hashF(h, p.vel.y);
+        hashI(h, p.id.index);
+        hashI(h, p.id.generation);
+        hashV(h, p.pos);
+        hashV(h, p.vel);
         hashF(h, p.aim);
+        hashI(h, p.alive);
+        hashI(h, p.hp);
+        hashI(h, p.ammo);
+        hashI(h, p.fireCooldown);
+        hashI(h, p.reloadTicks);
+        hashI(h, p.invulnTicks);
+        hashI(h, p.kills);
+    }
+    for (const Enemy& e : enemies_) {
+        if (!e.alive) continue;
+        hashI(h, e.id.index);
+        hashI(h, e.id.generation);
+        hashI(h, static_cast<int>(e.type));
+        hashI(h, static_cast<int>(e.state));
+        hashV(h, e.pos);
+        hashV(h, e.vel);
+        hashI(h, e.hp);
+        hashI(h, e.attackCooldown);
+    }
+    for (const Projectile& pr : projectiles_) {
+        hashV(h, pr.pos);
+        hashV(h, pr.vel);
+        hashI(h, pr.ticksLeft);
     }
     return h;
 }

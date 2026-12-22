@@ -109,6 +109,15 @@ Tilemap makeTestArena() {
     for (int x = 10; x <= 20; ++x) map.set(x, 18, Tile::Wall);
 
     map.setSpawnPoint({12.0f * kTileSize, 12.0f * kTileSize});
+    const auto tileCenter = [](int x, int y) {
+        return Vec2{(static_cast<float>(x) + 0.5f) * kTileSize, (static_cast<float>(y) + 0.5f) * kTileSize};
+    };
+    map.addEnemySpawn(tileCenter(3, 3));
+    map.addEnemySpawn(tileCenter(44, 3));
+    map.addEnemySpawn(tileCenter(3, 28));
+    map.addEnemySpawn(tileCenter(25, 28));
+    map.addEnemySpawn(tileCenter(36, 25));
+    map.addEnemySpawn(tileCenter(44, 14));
     return map;
 }
 

@@ -1,25 +1,71 @@
 #pragma once
 
 #include "core/entity.hpp"
+#include "core/events.hpp"
 #include "core/input.hpp"
 #include "core/math.hpp"
 #include "core/rng.hpp"
 #include "core/sim.hpp"
+#include "core/spatial_grid.hpp"
 #include "core/tilemap.hpp"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
 
 namespace td {
 
-// Movement tuning (pixels, seconds).
+// ---- Tuning (pixels, seconds, ticks) ---------------------------------------
+
 struct PlayerTuning {
     float maxSpeed = 110.0f;
     float acceleration = 1400.0f;
     float friction = 1600.0f;
     Vec2 halfExtents{5.0f, 5.0f};
+    std::int32_t maxHp = 6;
+    std::uint16_t invulnTicks = 60;
 };
+
+struct WeaponTuning {
+    std::uint16_t fireInterval = 7;  // ticks between shots
+    std::int32_t magazine = 16;
+    std::uint16_t reloadTicks = 60;
+    float spread = 0.05f;            // radians, +/- half
+    float bulletSpeed = 380.0f;
+    std::uint16_t bulletLifetime = 50;
+    std::int32_t damage = 1;
+    float muzzleOffset = 9.0f;
+    float knockback = 70.0f;
+};
+
+enum class EnemyType : std::uint8_t { Grunt, Rusher, Count };
+
+struct EnemyTuning {
+    float speed;
+    float wanderSpeed;
+    float acceleration;
+    std::int32_t hp;
+    float halfExtent;
+    float aggroRange;
+    float preferredRange; // 0 = rush into contact
+    float shootRange;     // 0 = never shoots
+    std::uint16_t shootCooldown;
+    float bulletSpeed;
+    std::int32_t contactDamage;
+};
+
+inline constexpr std::array<EnemyTuning, static_cast<std::size_t>(EnemyType::Count)> kEnemyTuning{{
+    // speed wander accel hp half aggro pref shoot cd  bullet contact
+    {55.0f, 22.0f, 600.0f, 3, 5.0f, 220.0f, 90.0f, 170.0f, 80, 150.0f, 1}, // Grunt
+    {95.0f, 30.0f, 900.0f, 2, 5.0f, 260.0f, 0.0f, 0.0f, 0, 0.0f, 1},      // Rusher
+}};
+
+constexpr const EnemyTuning& tuningFor(EnemyType t) noexcept {
+    return kEnemyTuning[static_cast<std::size_t>(t)];
+}
+
+// ---- State -----------------------------------------------------------------
 
 struct Player {
     EntityId id;
@@ -27,9 +73,51 @@ struct Player {
     Vec2 prevPos; // position at the start of the last tick, for render interpolation
     Vec2 vel;
     float aim = 0.0f;
-    bool active = false;
+    bool active = false; // slot in use
+    bool alive = false;
+    std::int32_t hp = 0;
+    std::int32_t ammo = 0;
+    std::uint16_t fireCooldown = 0;
+    std::uint16_t reloadTicks = 0; // >0 while reloading
+    std::uint16_t invulnTicks = 0;
+    std::uint32_t kills = 0;
 
     Aabb bounds(const PlayerTuning& t) const noexcept { return {pos, t.halfExtents}; }
+};
+
+enum class AiState : std::uint8_t { Idle, Chase };
+
+struct Enemy {
+    EntityId id;
+    EnemyType type = EnemyType::Grunt;
+    bool alive = false;
+    AiState state = AiState::Idle;
+    bool seesTarget = false;
+    std::int8_t strafeSign = 1;
+    Vec2 pos;
+    Vec2 prevPos;
+    Vec2 vel;
+    Vec2 lastSeen;
+    Vec2 wanderDir;
+    float aim = 0.0f;
+    std::int32_t hp = 0;
+    std::uint16_t attackCooldown = 0;
+    std::uint16_t aggroTicks = 0;
+    std::uint16_t wanderTicks = 0;
+    std::uint16_t flashTicks = 0; // >0 right after taking damage
+
+    const EnemyTuning& tuning() const noexcept { return tuningFor(type); }
+    Aabb bounds() const noexcept { return {pos, {tuning().halfExtent, tuning().halfExtent}}; }
+};
+
+struct Projectile {
+    Vec2 pos;
+    Vec2 prevPos;
+    Vec2 vel;
+    Team team = Team::Player;
+    std::uint8_t ownerSlot = 0;
+    std::uint16_t ticksLeft = 0;
+    std::int32_t damage = 1;
 };
 
 // Authoritative game state. Advanced only through step(); never reads wall-clock
@@ -41,6 +129,8 @@ struct Player {
 class World {
 public:
     static constexpr std::size_t kMaxPlayers = 8;
+    static constexpr std::size_t kMaxEnemies = 256;
+    static constexpr std::size_t kMaxProjectiles = 2048;
 
     explicit World(std::uint64_t seed = 1);
 
@@ -50,25 +140,78 @@ public:
     // Activates the next free player slot at the map's spawn point. Returns an
     // invalid id if full. inputs[i] passed to step() drive player slot i.
     EntityId addPlayer();
+    EntityId spawnEnemy(EnemyType type, Vec2 pos);
+    void setWavesEnabled(bool enabled) noexcept { wavesEnabled_ = enabled; }
 
     void step(std::span<const PlayerInput> inputs);
 
+    // Events emitted by the most recent step() (cleared at the start of each step).
+    std::span<const Event> events() const noexcept { return events_; }
+
     Tick tick() const noexcept { return tick_; }
     std::span<const Player> players() const noexcept { return players_; }
+    std::span<const Enemy> enemies() const noexcept { return enemies_; } // check .alive
+    std::span<const Projectile> projectiles() const noexcept { return projectiles_; }
+    std::uint32_t enemiesAlive() const noexcept { return enemiesAlive_; }
+    std::uint32_t wave() const noexcept { return wave_; }
+    std::uint32_t enemiesPendingSpawn() const noexcept { return spawnQueue_; }
+    bool gameOver() const noexcept;
+
     const PlayerTuning& playerTuning() const noexcept { return playerTuning_; }
+    const WeaponTuning& weaponTuning() const noexcept { return weaponTuning_; }
 
     // Order-dependent hash of the full simulation state; used for determinism
     // tests now and desync detection later.
     std::uint64_t stateHash() const noexcept;
 
 private:
+    // weapons.cpp
     void stepPlayer(Player& p, const PlayerInput& in);
+    void stepWeapon(Player& p, const PlayerInput& in);
+    void spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muzzle, float angle,
+                         float speed, std::uint16_t lifetime, std::int32_t damage);
+    void stepProjectiles();
+    bool damagePlayer(Player& p, std::int32_t amount, Vec2 knockback);
+    void damageEnemy(Enemy& e, std::int32_t amount, Vec2 dir, std::uint8_t killerSlot, Vec2 sourcePos);
+
+    // ai.cpp
+    void stepEnemies();
+    void thinkEnemy(Enemy& e, std::size_t index);
+    Vec2 desiredEnemyVelocity(Enemy& e, const Player* target);
+    Vec2 flowDirection(Vec2 pos) const noexcept;
+    void rebuildFlowField();
+    void rebuildEnemyGrid();
+    void stepWaves();
+    const Player* nearestAlivePlayer(Vec2 pos, float* outDist) const noexcept;
+
+    void emit(const Event& e) { events_.push_back(e); }
 
     Tick tick_ = 0;
     Rng rng_;
     Tilemap map_;
     PlayerTuning playerTuning_;
-    std::vector<Player> players_; // fixed size kMaxPlayers, slot == index
+    WeaponTuning weaponTuning_;
+
+    std::vector<Player> players_;          // fixed size kMaxPlayers, slot == index
+    std::vector<Enemy> enemies_;           // fixed size kMaxEnemies, slot == index
+    std::vector<std::uint32_t> freeEnemySlots_;
+    std::uint32_t enemiesAlive_ = 0;
+    std::vector<Projectile> projectiles_;  // dense, swap-remove
+
+    // Waves
+    bool wavesEnabled_ = true;
+    std::uint32_t wave_ = 0;
+    std::uint32_t spawnQueue_ = 0;
+    std::uint16_t spawnTimer_ = 0;
+    std::uint16_t intermission_ = 90;
+
+    // Derived/scratch data (rebuilt from state; not part of the hash).
+    SpatialGrid enemyGrid_;
+    std::vector<Vec2> gridPositions_;
+    std::vector<std::uint32_t> gridIds_;
+    std::vector<std::uint16_t> flowField_; // BFS distance (tiles) to nearest player
+    std::vector<std::uint32_t> flowQueue_;
+    std::vector<Event> events_;
 };
 
 } // namespace td

@@ -19,7 +19,7 @@ enum class Layer : std::uint8_t {
 struct SpriteInstance {
     float x, y, w, h;          // pivot position, size
     float u0, v0, u1, v1;      // uv rect
-    float rotation, ox, oy, _pad; // radians, pivot in [0,1]
+    float rotation, ox, oy, flash; // radians, pivot in [0,1], flash amount
     Color color;
 };
 static_assert(sizeof(SpriteInstance) == 52);
@@ -31,6 +31,7 @@ struct SpriteDraw {
     Color color = kWhite;
     Vec2 origin{0.5f, 0.5f}; // pivot in [0,1] of the sprite
     Vec2 scale{1.0f, 1.0f};
+    float flash = 0.0f; // 0..1: blend texel colour toward `color` (hit flash)
 };
 
 // Collects sprites for a frame into one instance buffer, split into segments by

@@ -1,14 +1,19 @@
 #pragma once
 
+#include "audio.hpp"
 #include "core/world.hpp"
 #include "gpu/gpu_device.hpp"
 #include "gpu/renderer.hpp"
+#include "hud.hpp"
 #include "input_mapper.hpp"
+#include "mapio/tiled.hpp"
+#include "vfx.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace td {
 
@@ -19,16 +24,39 @@ public:
     SDL_AppResult iterate();
 
 private:
+    void loadMap();
+    void startGame();
+    void handleSimEvent(const Event& e);
+
     void buildFrame(const SampledInput& in, float alpha, float frameDt);
     void drawTiles();
+    void drawEntities(const SampledInput& in, float alpha);
+    void drawProjectiles(float alpha);
     void drawDebugOverlay();
     void updateFrameStats(double frameSeconds, double cpuSeconds);
 
     gpu::GpuDevice gpu_;
     gpu::Renderer renderer_;
     InputMapper inputMapper_;
+    Audio audio_;
+    Hud hud_;
+    Vfx vfx_;
+
+    mapio::MapData map_;
     World world_{1};
     EntityId localPlayer_;
+    std::uint64_t gameSeed_ = 1;
+    bool paused_ = false;
+
+    Vec2 cameraBase_{}; // camera position before screen shake is applied
+
+    // Y-sorted entity draws, reused every frame.
+    struct SortedDraw {
+        float y;
+        std::uint32_t order; // stable tie-break so overlapping sprites never flicker
+        gpu::SpriteDraw draw;
+    };
+    std::vector<SortedDraw> sorted_;
 
     std::uint64_t lastCounter_ = 0;
     double perfFreq_ = 1.0;

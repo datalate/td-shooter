@@ -40,6 +40,9 @@ public:
     Vec2 spawnPoint() const noexcept { return spawn_; }
     void setSpawnPoint(Vec2 p) noexcept { spawn_ = p; }
 
+    const std::vector<Vec2>& enemySpawns() const noexcept { return enemySpawns_; }
+    void addEnemySpawn(Vec2 p) { enemySpawns_.push_back(p); }
+
     static int toTile(float worldCoord) noexcept;
 
 private:
@@ -51,6 +54,7 @@ private:
     int height_ = 0;
     std::vector<Tile> tiles_;
     Vec2 spawn_{};
+    std::vector<Vec2> enemySpawns_;
 };
 
 // True if the box overlaps any solid tile.
