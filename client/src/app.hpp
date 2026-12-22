@@ -53,6 +53,10 @@ private:
     bool paused_ = false;
 
     Vec2 cameraBase_{}; // camera position before screen shake is applied
+    struct {
+        float aimAngle = 0.0f;
+        Vec2 mouseWorld{};
+    } pausedAim_; // last unpaused aim, held while paused
 
     // Y-sorted entity draws, reused every frame.
     struct SortedDraw {

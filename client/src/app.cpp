@@ -159,6 +159,14 @@ SDL_AppResult App::iterate() {
 
     const Player& player = world_.players()[localPlayer_.index];
     SampledInput in = inputMapper_.sample(renderer_, player.pos);
+    // The view uses the live cursor for zero aim lag; while paused, hold the last
+    // aim so the player sprite and vision cone don't keep turning with the mouse.
+    if (paused_) {
+        in.input.aimAngle = pausedAim_.aimAngle;
+        in.mouseWorld = pausedAim_.mouseWorld;
+    } else {
+        pausedAim_ = {in.input.aimAngle, in.mouseWorld};
+    }
     audio_.beginFrame();
 
     // Fixed-step simulation. Events are consumed after every step: they only
