@@ -10,6 +10,7 @@ if(TD_BUILD_CLIENT)
     GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
     GIT_TAG        release-3.4.8
     GIT_SHALLOW    TRUE
+    SYSTEM # fetched headers must not trip our -Werror set (system installs don't)
     FIND_PACKAGE_ARGS 3.2 CONFIG)
   FetchContent_MakeAvailable(SDL3)
 endif()
@@ -19,6 +20,7 @@ if(TD_BUILD_TESTS)
     GIT_REPOSITORY https://github.com/doctest/doctest.git
     GIT_TAG        v2.5.3
     GIT_SHALLOW    TRUE
+    SYSTEM
     FIND_PACKAGE_ARGS 2.4 CONFIG)
   FetchContent_MakeAvailable(doctest)
 endif()
@@ -37,6 +39,7 @@ endif()
 FetchContent_Declare(nlohmann_json
   URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+  SYSTEM
   FIND_PACKAGE_ARGS 3.11 CONFIG)
 FetchContent_MakeAvailable(nlohmann_json)
 

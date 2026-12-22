@@ -120,13 +120,13 @@ void Audio::play(Sound sound, float gain, float pitch) {
     ++playedThisFrame_[idx];
 
     // Pick an idle voice, else steal the one that started longest ago.
-    Voice* voice = nullptr;
+    Voice* voice = &voices_[0];
     for (Voice& v : voices_) {
         if (SDL_GetAudioStreamQueued(v.stream) == 0) {
             voice = &v;
             break;
         }
-        if (!voice || v.startedAt < voice->startedAt) voice = &v;
+        if (v.startedAt < voice->startedAt) voice = &v;
     }
     if (SDL_GetAudioStreamQueued(voice->stream) != 0) SDL_ClearAudioStream(voice->stream);
 
