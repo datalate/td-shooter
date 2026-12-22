@@ -26,7 +26,7 @@ cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 ./build/debug/server/td_bots --connect 127.0.0.1 --count 3    # headless bot clients
 ```
 - `td_server [--port 27015] [--map path] [--mode dm|waves] [--frags 25] [--time 10] [--max-players 16] [--snapshot-hz 30] [--seed N] [--ticks N]`. `--ticks N` stops after N ticks (good for ASan soaks with `td_bots ... --seconds N`).
-- `td_bots [--connect host[:port]] [--count N] [--seconds N] [--map path]`: they wander, shoot visible players and print kills/deaths/prediction corrections.
+- `td_bots [--connect host[:port]] [--count N] [--skill 0..1] [--seconds N] [--map path]`: they path around the map, shoot players they spot and print kills/deaths/prediction corrections. Perception is human-like: the player's vision cone plus a 26 px radius, a reaction delay, a turn-rate-limited aim, and aim error that grows when the target moves. `--skill` (default 0.5) scales the reaction, turn rate and error; a bot that gets shot turns toward the nearest visible player.
 Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
 
 **Shaders:**
@@ -135,7 +135,7 @@ Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
   - the realistic-guns pass;
   - stealth AI;
   - fog of war with the vision cone.
-  - networked Deathmatch with a dedicated server (ENet), implemented; awaiting the user's test on the Mac.
+  - networked Deathmatch with a dedicated server (ENet), tested by the user on the Mac (netcode and bots work; bots were too hard, so `--skill` was added).
 - **Deferred or possible next steps:**
   - grittier world pass done (worn tiles, decor/shadow layers, persistent bullet holes and blood), awaiting the user's review. Possible follow-up: a vignette or film grain in `present.frag` (needs `spirv-cross` for the MSL, which this machine lacks);
   - more weapons;

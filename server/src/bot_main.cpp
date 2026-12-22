@@ -1,10 +1,14 @@
 // Headless bot clients for testing deathmatch alone and for soak runs. Each bot
 // is a full NetClient (prediction, interpolation) over its own ENet connection.
 //
-//   td_bots [--connect host[:port]] [--count 4] [--seconds N] [--map path.tmj]
+//   td_bots [--connect host[:port]] [--count 4] [--skill 0..1] [--seconds N] [--map path.tmj]
 //
-// Bots wander between random reachable points (BFS over the tile grid), and shoot at players they can see (line of sight, in range),
-// with some aim error. They see exactly what a real client sees.
+// Bots wander between random reachable points (BFS over the tile grid) and
+// shoot at players they spot. Perception is human-like: a vision cone the size
+// of the player's plus a small all-round radius, a reaction delay before
+// opening fire, a turn-rate limit on aiming, and aim error that grows when the
+// target moves. --skill scales all of these (default 0.5). Getting shot makes a
+// bot turn toward the nearest visible player, as if it heard the shooter.
 #include "core/collision.hpp"
 #include "core/rng.hpp"
 #include "mapio/tiled.hpp"
@@ -47,7 +51,7 @@ td::Tilemap loadMap(const std::string& explicitPath, const char* argv0) {
 }
 
 [[noreturn]] void usage() {
-    std::println(stderr, "usage: td_bots [--connect host[:port]] [--count N] [--seconds N] [--map path]");
+    std::println(stderr, "usage: td_bots [--connect host[:port]] [--count N] [--skill 0..1] [--seconds N] [--map path]");
     std::exit(2);
 }
 
@@ -59,8 +63,31 @@ unsigned long number(std::string_view s) {
     return v;
 }
 
-constexpr float kSightRange = 220.0f; // about what a player sees on screen
-constexpr float kAimErrorMax = 0.12f; // radians
+constexpr float kSightRange = 220.0f;   // about what a player sees on screen
+constexpr float kFovHalf = 0.96f;       // ~55 deg, matches the client's vision cone
+constexpr float kNearRadius = 26.0f;    // all-round awareness, like the client's
+constexpr float kPi = 3.14159265f;
+constexpr float kMemorySeconds = 0.4f;  // keep a target through brief occlusion
+constexpr float kFireTolerance = 0.15f; // radians off-target before holding fire
+
+float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+
+float wrapAngle(float a) {
+    while (a > kPi) a -= 2.0f * kPi;
+    while (a < -kPi) a += 2.0f * kPi;
+    return a;
+}
+
+// Everything --skill controls, derived once. skill 0 = easy, 1 = sharp.
+struct Skill {
+    float reaction;    // seconds from spotting to first shot (+-30% per sighting)
+    float turnRate;    // rad/s aiming speed while engaging
+    float aimError;    // radians, at a standing target
+    float moveError;   // extra radians at a target running at full speed
+    explicit Skill(float s)
+        : reaction(lerpf(0.55f, 0.15f, s)), turnRate(lerpf(3.5f, 12.0f, s)), aimError(lerpf(0.16f, 0.03f, s)),
+          moveError(lerpf(0.18f, 0.05f, s)) {}
+};
 
 // Distance-to-goal field over the tiles (BFS, 8-connected without cutting
 // corners). Rebuilt only when a bot picks a new goal.
@@ -130,13 +157,49 @@ struct Bot {
     int burstTicks = 0;
     int pauseTicks = 0;
     float aimError = 0.0f;
+    float facing = 0.0f;       // where the bot looks; aim follows it at a limited rate
+    std::uint8_t targetSlot = 0xff;
+    td::Vec2 targetLastPos{};
+    float targetSpeed = 0.0f;  // smoothed px/s
+    float reactTimer = 0.0f;   // > 0: target spotted but not reacted to yet
+    float memoryTimer = 0.0f;  // time left to keep a target that went out of sight
+    std::int32_t lastHp = 0;
+    float hurtLook = 0.0f;     // direction to turn after being shot by an unseen player
+    float hurtLookTimer = 0.0f;
     bool reported = false;
 
-    td::PlayerInput think(const td::Tilemap& map) {
+    bool canSee(const td::Tilemap& map, const td::Player& me, const td::Player& p) const {
+        const td::Vec2 d = p.pos - me.pos;
+        const float dist = td::length(d);
+        if (dist > kSightRange) return false;
+        if (dist > kNearRadius && std::abs(wrapAngle(std::atan2(d.y, d.x) - facing)) > kFovHalf) return false;
+        return td::lineOfSight(map, me.pos, p.pos);
+    }
+
+    const td::Player* playerInSlot(std::uint8_t slot) const {
+        for (const td::Player& p : view.players)
+            if (p.active && p.alive && p.id.index == slot) return &p;
+        return nullptr;
+    }
+
+    void turnToward(float angle, float rate, float dt) {
+        const float diff = wrapAngle(angle - facing);
+        const float step = rate * dt;
+        facing = wrapAngle(facing + std::clamp(diff, -step, step));
+    }
+
+    td::PlayerInput think(const td::Tilemap& map, const Skill& skill, float dt) {
         td::PlayerInput in{};
+        in.aimAngle = facing;
         if (!net->hasLocalPlayer()) return in;
         const td::Player& me = net->localPlayer();
-        if (!me.alive || view.phase != td::MatchPhase::Playing) return in;
+        if (!me.alive || view.phase != td::MatchPhase::Playing) {
+            targetSlot = 0xff;
+            lastHp = me.hp;
+            return in;
+        }
+        const bool hurt = me.hp < lastHp;
+        lastHp = me.hp;
 
         // Wander: walk toward a random open point; re-pick when there, stuck or bored.
         const int tx = static_cast<int>(me.pos.x / td::kTileSize), ty = static_cast<int>(me.pos.y / td::kTileSize);
@@ -162,28 +225,75 @@ struct Bot {
         const td::Vec2 dir = td::normalizeOrZero(waypoint - me.pos);
         in.moveX = dir.x;
         in.moveY = dir.y;
-        in.aimAngle = std::atan2(dir.y, dir.x);
 
-        // Nearest visible enemy player.
-        const td::Player* target = nullptr;
-        float best = kSightRange;
-        for (const td::Player& p : view.players) {
-            if (!p.active || !p.alive || p.id.index == net->localSlot()) continue;
-            const float d = td::length(p.pos - me.pos);
-            if (d < best && td::lineOfSight(map, me.pos, p.pos)) {
-                best = d;
-                target = &p;
+        // Keep the current target while it stays visible (or briefly occluded),
+        // otherwise look for the nearest player inside the vision cone.
+        const td::Player* target = targetSlot != 0xff ? playerInSlot(targetSlot) : nullptr;
+        if (target && canSee(map, me, *target)) {
+            memoryTimer = kMemorySeconds;
+        } else if (target && (memoryTimer -= dt) > 0.0f) {
+            // remembered: keep tracking its last known motion
+        } else {
+            target = nullptr;
+            float best = kSightRange;
+            for (const td::Player& p : view.players) {
+                if (!p.active || !p.alive || p.id.index == net->localSlot()) continue;
+                const float d = td::length(p.pos - me.pos);
+                if (d < best && canSee(map, me, p)) {
+                    best = d;
+                    target = &p;
+                }
+            }
+            if (target) {
+                targetSlot = static_cast<std::uint8_t>(target->id.index);
+                targetLastPos = target->pos;
+                targetSpeed = 0.0f;
+                reactTimer = skill.reaction * rng.range(0.7f, 1.3f);
+                memoryTimer = kMemorySeconds;
+                burstTicks = 0;
+                pauseTicks = 0;
+            } else {
+                targetSlot = 0xff;
             }
         }
+
+        if (!target && hurt) {
+            // Shot by someone unseen: turn toward the nearest player with a clear
+            // line (the shooter, most likely), still limited by turn rate.
+            float best = kSightRange;
+            for (const td::Player& p : view.players) {
+                if (!p.active || !p.alive || p.id.index == net->localSlot()) continue;
+                const float d = td::length(p.pos - me.pos);
+                if (d < best && td::lineOfSight(map, me.pos, p.pos)) {
+                    best = d;
+                    const td::Vec2 v = p.pos - me.pos;
+                    hurtLook = std::atan2(v.y, v.x);
+                    hurtLookTimer = 1.0f;
+                }
+            }
+        }
+
         if (target) {
+            if (dt > 0.0f) {
+                const float speed = td::length(target->pos - targetLastPos) / dt;
+                targetSpeed += (std::min(speed, 400.0f) - targetSpeed) * std::min(1.0f, dt * 8.0f);
+            }
+            targetLastPos = target->pos;
             const td::Vec2 d = target->pos - me.pos;
-            if (burstTicks == 0 && pauseTicks == 0) aimError = rng.range(-kAimErrorMax, kAimErrorMax);
-            in.aimAngle = std::atan2(d.y, d.x) + aimError;
+            if (burstTicks == 0 && pauseTicks == 0) {
+                const float moving = std::min(targetSpeed / 110.0f, 1.0f); // PlayerTuning::maxSpeed
+                const float spread = skill.aimError + skill.moveError * moving;
+                aimError = rng.range(-spread, spread);
+            }
+            const float want = std::atan2(d.y, d.x) + aimError;
+            turnToward(want, skill.turnRate, dt);
             in.moveX *= 0.4f; // slow down while shooting
             in.moveY *= 0.4f;
+            reactTimer -= dt;
+            const bool onTarget = std::abs(wrapAngle(want - facing)) < kFireTolerance;
             if (pauseTicks > 0) {
                 --pauseTicks;
-            } else {
+            } else if (reactTimer <= 0.0f && onTarget) {
                 in.set(td::InputButton::Fire);
                 if (++burstTicks > 20) {
                     burstTicks = 0;
@@ -192,7 +302,14 @@ struct Bot {
             }
         } else {
             burstTicks = 0;
+            if (hurtLookTimer > 0.0f) {
+                hurtLookTimer -= dt;
+                turnToward(hurtLook, skill.turnRate, dt);
+            } else if (dir.x != 0.0f || dir.y != 0.0f) {
+                turnToward(std::atan2(dir.y, dir.x), 6.0f, dt); // look where walking
+            }
         }
+        in.aimAngle = facing;
         if (me.ammo == 0 && me.reloadTicks == 0) in.set(td::InputButton::Reload);
         return in;
     }
@@ -206,6 +323,7 @@ int main(int argc, char* argv[]) {
     std::uint16_t port = td::net::kDefaultPort;
     unsigned long count = 4;
     unsigned long seconds = 0;
+    float skillLevel = 0.5f;
     std::string mapPath;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
@@ -220,12 +338,20 @@ int main(int argc, char* argv[]) {
             if (colon != std::string_view::npos) port = static_cast<std::uint16_t>(number(v.substr(colon + 1)));
         } else if (arg == "--count") count = number(value());
         else if (arg == "--seconds") seconds = number(value());
+        else if (arg == "--skill") {
+            const std::string str(value());
+            char* end = nullptr;
+            const float v = std::strtof(str.c_str(), &end);
+            if (str.empty() || *end != '\0' || !(v >= 0.0f && v <= 1.0f)) usage();
+            skillLevel = v;
+        }
         else if (arg == "--map") mapPath = value();
         else usage();
     }
     if (count == 0 || count > td::World::kMaxPlayers) usage();
 
     const td::Tilemap map = loadMap(mapPath, argv[0]);
+    const Skill skill(skillLevel);
     std::vector<Bot> bots(count);
     for (std::size_t i = 0; i < bots.size(); ++i) {
         std::string error;
@@ -237,7 +363,7 @@ int main(int argc, char* argv[]) {
         bots[i].net = std::make_unique<td::netclient::NetClient>(std::move(transport), map, std::format("bot{}", i + 1));
         bots[i].rng = td::Rng(0x9e3779b97f4a7c15ull * (i + 1));
     }
-    std::println("td_bots: {} bots -> {}:{}", count, host, port);
+    std::println("td_bots: {} bots (skill {:.2f}) -> {}:{}", count, skillLevel, host, port);
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
@@ -255,7 +381,7 @@ int main(int argc, char* argv[]) {
         std::size_t alive = 0;
         for (std::size_t i = 0; i < bots.size(); ++i) {
             Bot& b = bots[i];
-            b.net->update(frameDt, b.think(map));
+            b.net->update(frameDt, b.think(map, skill, static_cast<float>(frameDt)));
             b.net->buildView(b.view);
             if (b.net->state() == td::netclient::ConnectionState::Disconnected) {
                 if (!b.reported) std::println("td_bots: bot{} disconnected: {}", i + 1, b.net->disconnectReason());
