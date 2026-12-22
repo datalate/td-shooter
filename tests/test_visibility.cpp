@@ -75,6 +75,19 @@ TEST_CASE("Seen walls light up, hidden ones stay dark") {
     CHECK_FALSE(covered(v, tileCenter(13, 9)));  // the pillar's back column
     CHECK(covered(v, tileCenter(0, 10)));  // wall behind the viewer
     CHECK_FALSE(covered(v, tileCenter(19, 10))); // far wall section behind the pillar
+    CHECK(covered(v, tileCenter(0, 0)));   // room corner pieces (no open face) light up too
+    CHECK(covered(v, tileCenter(0, 19)));
+}
+
+TEST_CASE("A room corner behind the viewer stays dark in cone mode") {
+    const Tilemap m = room();
+    Visibility v;
+    v.compute(m, kViewer, VisionCone{0.0f, 0.96f, 400.0f, 26.0f}, kViewMin, kViewMax);
+    CHECK_FALSE(covered(v, tileCenter(0, 0)));
+    // Looking at the top-left corner lights it.
+    const Vec2 toCorner = Vec2{16.0f, 16.0f} - kViewer;
+    v.compute(m, kViewer, VisionCone{std::atan2(toCorner.y, toCorner.x), 0.96f, 400.0f, 26.0f}, kViewMin, kViewMax);
+    CHECK(covered(v, tileCenter(0, 0)));
 }
 
 TEST_CASE("Vision cone hides what's behind, except right next to you") {

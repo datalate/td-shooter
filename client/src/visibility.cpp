@@ -102,23 +102,30 @@ void Visibility::litWalls(const Tilemap& map, Vec2 origin, const VisionCone& con
     const float range2 = cone.range * cone.range;
     const float near2 = cone.nearRadius * cone.nearRadius;
 
-    auto seen = [&](Vec2 q, int tx, int ty) {
+    auto inView = [&](Vec2 q) {
         const Vec2 d = q - origin;
         const float dist2 = dot(d, d);
         if (dist2 > range2) return false;
-        if (!allRound && dist2 > near2 && std::abs(angleDiff(std::atan2(d.y, d.x), cone.aimAngle)) > cone.fovHalf)
-            return false;
+        return allRound || dist2 <= near2 ||
+               std::abs(angleDiff(std::atan2(d.y, d.x), cone.aimAngle)) <= cone.fovHalf;
+    };
+    // q lies just inside tile (tx, ty): seen if the first wall the ray meets is that tile.
+    auto seen = [&](Vec2 q, int tx, int ty) {
+        if (!inView(q)) return false;
         const auto hit = raycastTiles(map, origin, q);
         if (!hit) return false;
         const Vec2 inside = hit->point - hit->normal * 0.5f;
         return Tilemap::toTile(inside.x) == tx && Tilemap::toTile(inside.y) == ty;
     };
 
-    struct Face {
-        int nx, ny; // outward normal / neighbour offset
+    struct Dir {
+        int x, y;
     };
-    constexpr Face kFaces[4]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-    constexpr float kSamples[3]{0.15f, 0.5f, 0.85f};
+    constexpr Dir kFaces[4]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    constexpr Dir kDiagonals[4]{{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+    // Mid-face first (most likely seen); the near-end samples catch convex
+    // corners viewed at a grazing angle.
+    constexpr float kSamples[5]{0.5f, 0.15f, 0.85f, 0.04f, 0.96f};
 
     for (int ty = r.y0; ty <= r.y1; ++ty) {
         for (int tx = r.x0; tx <= r.x1; ++tx) {
@@ -127,26 +134,38 @@ void Visibility::litWalls(const Tilemap& map, Vec2 origin, const VisionCone& con
             const float y0 = static_cast<float>(ty) * kTileSize;
             const float x1 = x0 + kTileSize;
             const float y1 = y0 + kTileSize;
-            bool lit = false;
-            for (const Face& f : kFaces) {
-                if (lit) break;
-                if (map.solid(tx + f.nx, ty + f.ny)) continue;
-                // Back faces can't be seen.
-                if ((f.nx < 0 && origin.x > x0) || (f.nx > 0 && origin.x < x1) ||
-                    (f.ny < 0 && origin.y > y0) || (f.ny > 0 && origin.y < y1))
-                    continue;
-                for (const float s : kSamples) {
-                    // Sample along the face, nudged just inside the tile.
-                    const Vec2 q = f.nx != 0
-                        ? Vec2{f.nx < 0 ? x0 + 0.5f : x1 - 0.5f, y0 + s * kTileSize}
-                        : Vec2{x0 + s * kTileSize, f.ny < 0 ? y0 + 0.5f : y1 - 0.5f};
-                    if (seen(q, tx, ty)) {
-                        lit = true;
-                        break;
+
+            auto anyFaceSeen = [&] {
+                for (const Dir& f : kFaces) {
+                    if (map.solid(tx + f.x, ty + f.y)) continue;
+                    // Back faces can't be seen.
+                    if ((f.x < 0 && origin.x > x0) || (f.x > 0 && origin.x < x1) ||
+                        (f.y < 0 && origin.y > y0) || (f.y > 0 && origin.y < y1))
+                        continue;
+                    for (const float s : kSamples) {
+                        // Sample along the face, nudged just inside the tile.
+                        const Vec2 q = f.x != 0
+                            ? Vec2{f.x < 0 ? x0 + 0.5f : x1 - 0.5f, y0 + s * kTileSize}
+                            : Vec2{x0 + s * kTileSize, f.y < 0 ? y0 + 0.5f : y1 - 0.5f};
+                        if (seen(q, tx, ty)) return true;
                     }
                 }
-            }
-            if (!lit) continue;
+                return false;
+            };
+            // Inner corner pieces (walls on both sides, floor only diagonally) have
+            // no open face: light them when the floor right at the corner is in view,
+            // so a seen room corner doesn't leave a dark notch between lit walls.
+            auto innerCornerSeen = [&] {
+                for (const Dir& d : kDiagonals) {
+                    if (map.solid(tx + d.x, ty + d.y) || !map.solid(tx + d.x, ty) || !map.solid(tx, ty + d.y))
+                        continue;
+                    const Vec2 corner{d.x < 0 ? x0 : x1, d.y < 0 ? y0 : y1};
+                    const Vec2 q = corner + Vec2{static_cast<float>(d.x), static_cast<float>(d.y)} * 1.0f;
+                    if (inView(q) && lineOfSight(map, origin, q)) return true;
+                }
+                return false;
+            };
+            if (!anyFaceSeen() && !innerCornerSeen()) continue;
             tris_.insert(tris_.end(), {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}});
         }
     }
