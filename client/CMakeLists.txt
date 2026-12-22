@@ -7,10 +7,12 @@ add_executable(td_client
   src/input_mapper.cpp
   src/text.cpp
   src/vfx.cpp
+  src/visibility.cpp
   src/gpu/gpu_device.cpp
   src/gpu/renderer.cpp
   src/gpu/shader.cpp
   src/gpu/sprite_batch.cpp
+  src/gpu/triangle_batch.cpp
   src/gpu/texture.cpp)
 
 # Third-party implementation TU: built without our strict warning set.

@@ -8,6 +8,7 @@
 #include "input_mapper.hpp"
 #include "mapio/tiled.hpp"
 #include "vfx.hpp"
+#include "visibility.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -29,6 +30,7 @@ private:
     void handleSimEvent(const Event& e);
 
     void buildFrame(const SampledInput& in, float alpha, float frameDt);
+    void updateFog(const SampledInput& in, Vec2 playerPos, bool alive);
     void drawTiles();
     void drawEntities(const SampledInput& in, float alpha);
     void drawProjectiles(float alpha);
@@ -42,6 +44,7 @@ private:
     Audio audio_;
     Hud hud_;
     Vfx vfx_;
+    Visibility visibility_;
 
     mapio::MapData map_;
     World world_{1};
@@ -64,6 +67,10 @@ private:
     std::uint64_t lastCounter_ = 0;
     double perfFreq_ = 1.0;
     double accumulator_ = 0.0;
+
+    // Fog of war (F4 cycles): vision cone, all-round, or off.
+    enum class FogMode : std::uint8_t { Cone, AllRound, Off };
+    FogMode fogMode_ = FogMode::Cone;
 
     // Debug frame-time graph (F3).
     bool showDebug_ = false;

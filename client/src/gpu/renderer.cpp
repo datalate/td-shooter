@@ -9,6 +9,10 @@ namespace td::gpu {
 namespace {
 
 constexpr std::uint32_t kMaxSprites = 32768;
+constexpr std::uint32_t kMaxVisibilityVertices = 3 * 8192;
+
+// Hidden areas: keep this much saturation, then multiply by this tint.
+constexpr float kFogTint[4] = {0.36f, 0.38f, 0.45f, 0.45f};
 
 // Column-major orthographic projection mapping [l,r]x[t,b] to clip space (y-up).
 void ortho(float (&m)[16], float l, float t, float r, float b) noexcept {
@@ -56,7 +60,8 @@ bool Renderer::init(GpuDevice& gpu, int virtualWidth, int virtualHeight) {
     camera_.viewSize = {static_cast<float>(virtualWidth), static_cast<float>(virtualHeight)};
 
     if (!batch_.init(device_, kMaxSprites)) return false;
-    if (!createSceneTarget()) return false;
+    if (!visibility_.init(device_, kMaxVisibilityVertices)) return false;
+    if (!createSceneTargets()) return false;
     if (!createPipelines()) return false;
 
     SDL_GPUSamplerCreateInfo s{};
@@ -72,7 +77,7 @@ bool Renderer::init(GpuDevice& gpu, int virtualWidth, int virtualHeight) {
     return nearest_ && atlas_;
 }
 
-bool Renderer::createSceneTarget() {
+bool Renderer::createSceneTargets() {
     // Render the scene in the swapchain's format when possible so one sprite
     // pipeline serves both passes; RGBA8 is the universal fallback.
     sceneFormat_ = gpu_->swapchainFormat();
@@ -89,17 +94,26 @@ bool Renderer::createSceneTarget() {
     info.height = static_cast<Uint32>(virtualH_ + 1);
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
+    // All three share size and format (they're tiny), so the sprite and fill
+    // pipelines can target any of them.
     scene_ = TextureHandle{device_, SDL_CreateGPUTexture(device_, &info)};
-    if (!scene_) SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Scene target: %s", SDL_GetError());
-    return static_cast<bool>(scene_);
+    actors_ = TextureHandle{device_, SDL_CreateGPUTexture(device_, &info)};
+    mask_ = TextureHandle{device_, SDL_CreateGPUTexture(device_, &info)};
+    if (!scene_ || !actors_ || !mask_) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Scene targets: %s", SDL_GetError());
+        return false;
+    }
+    return true;
 }
 
 bool Renderer::createPipelines() {
     const ShaderHandle spriteVs = loadShader(device_, {"sprite.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1});
     const ShaderHandle spriteFs = loadShader(device_, {"sprite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0});
     const ShaderHandle presentVs = loadShader(device_, {"present.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0});
-    const ShaderHandle presentFs = loadShader(device_, {"present.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1});
-    if (!spriteVs || !spriteFs || !presentVs || !presentFs) return false;
+    const ShaderHandle presentFs = loadShader(device_, {"present.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1});
+    const ShaderHandle fillVs = loadShader(device_, {"fill.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1});
+    const ShaderHandle fillFs = loadShader(device_, {"fill.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0});
+    if (!spriteVs || !spriteFs || !presentVs || !presentFs || !fillVs || !fillFs) return false;
 
     const SDL_GPUTextureFormat swapFormat = gpu_->swapchainFormat();
     spriteScenePipeline_ = createSpritePipeline(device_, spriteVs.get(), spriteFs.get(), sceneFormat_);
@@ -116,7 +130,20 @@ bool Renderer::createPipelines() {
     info.target_info.num_color_targets = 1;
     presentPipeline_ = PipelineHandle{device_, SDL_CreateGPUGraphicsPipeline(device_, &info)};
 
-    if (!spriteScenePipeline_ || !spriteSwapPipeline_ || !presentPipeline_) {
+    SDL_GPUColorTargetDescription maskTarget{};
+    maskTarget.format = sceneFormat_;
+    SDL_GPUGraphicsPipelineCreateInfo fill{};
+    fill.vertex_shader = fillVs.get();
+    fill.fragment_shader = fillFs.get();
+    fill.vertex_input_state = TriangleBatch::vertexInputState();
+    fill.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    fill.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    fill.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    fill.target_info.color_target_descriptions = &maskTarget;
+    fill.target_info.num_color_targets = 1;
+    fillPipeline_ = PipelineHandle{device_, SDL_CreateGPUGraphicsPipeline(device_, &fill)};
+
+    if (!spriteScenePipeline_ || !spriteSwapPipeline_ || !presentPipeline_ || !fillPipeline_) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Pipeline creation: %s", SDL_GetError());
         return false;
     }
@@ -164,22 +191,45 @@ void Renderer::render() {
     updateLetterbox(swapW, swapH);
 
     batch_.upload(cmd);
+    if (fogEnabled_) visibility_.upload(cmd);
 
-    // Pass 1: world -> low-res scene.
-    {
+    const Vec2 origin = camera_.snappedTopLeft();
+    float viewProj[16];
+    ortho(viewProj, origin.x, origin.y, origin.x + static_cast<float>(virtualW_ + 1),
+          origin.y + static_cast<float>(virtualH_ + 1));
+
+    auto beginLowRes = [&](SDL_GPUTexture* texture, SDL_FColor clear) {
         SDL_GPUColorTargetInfo target{};
-        target.texture = scene_.get();
-        target.clear_color = clearColor_;
+        target.texture = texture;
+        target.clear_color = clear;
         target.load_op = SDL_GPU_LOADOP_CLEAR;
         target.store_op = SDL_GPU_STOREOP_STORE;
-        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+        return SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+    };
 
-        const Vec2 origin = camera_.snappedTopLeft();
-        float viewProj[16];
-        ortho(viewProj, origin.x, origin.y, origin.x + static_cast<float>(virtualW_ + 1),
-              origin.y + static_cast<float>(virtualH_ + 1));
+    // Pass 1a: world -> low-res scene.
+    {
+        SDL_GPURenderPass* pass = beginLowRes(scene_.get(), clearColor_);
         SDL_BindGPUGraphicsPipeline(pass, spriteScenePipeline_.get());
         batch_.render(cmd, pass, Layer::World, nearest_.get(), viewProj);
+        SDL_EndGPURenderPass(pass);
+    }
+    // Pass 1b: actors -> transparent target. Straight-alpha blending onto
+    // transparent black leaves premultiplied colour, which the composite expects.
+    {
+        SDL_GPURenderPass* pass = beginLowRes(actors_.get(), SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f});
+        SDL_BindGPUGraphicsPipeline(pass, spriteScenePipeline_.get());
+        batch_.render(cmd, pass, Layer::Actors, nearest_.get(), viewProj);
+        SDL_EndGPURenderPass(pass);
+    }
+    // Pass 1c: visibility mask (all visible when fog is off).
+    {
+        const float m = fogEnabled_ ? 0.0f : 1.0f;
+        SDL_GPURenderPass* pass = beginLowRes(mask_.get(), SDL_FColor{m, m, m, 1.0f});
+        if (fogEnabled_) {
+            SDL_BindGPUGraphicsPipeline(pass, fillPipeline_.get());
+            visibility_.render(cmd, pass, viewProj);
+        }
         SDL_EndGPURenderPass(pass);
     }
 
@@ -198,12 +248,14 @@ void Renderer::render() {
         const Vec2 sub = camera_.subPixel();
         const float texW = static_cast<float>(virtualW_ + 1);
         const float texH = static_cast<float>(virtualH_ + 1);
-        const float uvRect[4] = {sub.x / texW, sub.y / texH, static_cast<float>(virtualW_) / texW,
-                                 static_cast<float>(virtualH_) / texH};
+        const float uniforms[8] = {sub.x / texW, sub.y / texH, static_cast<float>(virtualW_) / texW,
+                                   static_cast<float>(virtualH_) / texH,
+                                   kFogTint[0], kFogTint[1], kFogTint[2], kFogTint[3]};
         SDL_BindGPUGraphicsPipeline(pass, presentPipeline_.get());
-        SDL_PushGPUFragmentUniformData(cmd, 0, uvRect, sizeof(uvRect));
-        const SDL_GPUTextureSamplerBinding tsb{scene_.get(), nearest_.get()};
-        SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+        SDL_PushGPUFragmentUniformData(cmd, 0, uniforms, sizeof(uniforms));
+        const SDL_GPUTextureSamplerBinding tsb[3]{
+            {scene_.get(), nearest_.get()}, {actors_.get(), nearest_.get()}, {mask_.get(), nearest_.get()}};
+        SDL_BindGPUFragmentSamplers(pass, 0, tsb, 3);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 
         float uiProj[16];

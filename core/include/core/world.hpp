@@ -55,12 +55,12 @@ struct EnemyTuning {
 inline constexpr std::array<EnemyTuning, static_cast<std::size_t>(EnemyType::Count)> kEnemyTuning{{
     // Grunt: keeps distance and fires short bursts.
     {.speed = 55.0f, .wanderSpeed = 22.0f, .acceleration = 600.0f, .hp = 100, .halfExtent = 5.0f,
-     .sightRange = 240.0f, .fovHalf = 0.95f, .preferredRange = 110.0f, .shootRange = 230.0f, .shootCooldown = 90,
+     .sightRange = 165.0f, .fovHalf = 0.95f, .preferredRange = 95.0f, .shootRange = 160.0f, .shootCooldown = 90,
      .burstCount = 3, .burstInterval = 6, .bulletSpeed = 1000.0f, .bulletSpread = 0.06f, .bulletDamage = 9,
      .contactDamage = 10, .meleeCooldown = 45},
     // Rusher: fast melee.
     {.speed = 95.0f, .wanderSpeed = 30.0f, .acceleration = 900.0f, .hp = 70, .halfExtent = 5.0f,
-     .sightRange = 220.0f, .fovHalf = 0.95f, .preferredRange = 0.0f, .shootRange = 0.0f, .shootCooldown = 0,
+     .sightRange = 150.0f, .fovHalf = 0.95f, .preferredRange = 0.0f, .shootRange = 0.0f, .shootCooldown = 0,
      .burstCount = 0, .burstInterval = 0, .bulletSpeed = 0.0f, .bulletSpread = 0.0f, .bulletDamage = 0,
      .contactDamage = 22, .meleeCooldown = 40},
 }};

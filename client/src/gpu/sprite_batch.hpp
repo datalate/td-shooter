@@ -11,7 +11,8 @@
 namespace td::gpu {
 
 enum class Layer : std::uint8_t {
-    World, // drawn into the low-res scene target with the camera transform
+    World,  // low-res scene target, camera transform; always visible (darkened by fog)
+    Actors, // like World, but only shown where the fog-of-war mask is visible
     Ui,    // drawn on the swapchain in virtual-resolution pixel coordinates
 };
 

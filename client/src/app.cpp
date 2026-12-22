@@ -33,6 +33,11 @@ constexpr std::uint8_t kShadowAlpha = 70;
 constexpr float kEnemyFadeIn = 0.4f; // s
 constexpr float kMuzzleToPort = 7.0f; // px back from the muzzle to the ejection port
 
+// Player vision (fog of war).
+constexpr float kVisionFovHalf = 0.96f;   // radians: ~110 degree cone
+constexpr float kVisionRange = 400.0f;    // px, beyond any screen corner
+constexpr float kVisionNearRadius = 26.0f; // px: you always sense what's right around you
+
 Vec2 roundVec(Vec2 v) noexcept { return {std::round(v.x), std::round(v.y)}; }
 
 float angleOf(Vec2 v) noexcept { return std::atan2(v.y, v.x); }
@@ -115,6 +120,11 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
             break;
         case SDLK_F3:
             showDebug_ = !showDebug_;
+            break;
+        case SDLK_F4:
+            fogMode_ = fogMode_ == FogMode::Cone ? FogMode::AllRound
+                     : fogMode_ == FogMode::AllRound ? FogMode::Off
+                                                     : FogMode::Cone;
             break;
         case SDLK_F11: {
             const bool fs = (SDL_GetWindowFlags(gpu_.window()) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -262,6 +272,7 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
         cameraBase_ = follow.position;
     }
     renderer_.camera().position = cameraBase_ + vfx_.cameraOffset();
+    updateFog(in, playerPos, player.alive);
 
     drawTiles();
     vfx_.drawGround(batch, atlas);
@@ -274,6 +285,26 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     if (player.alive && !paused_) drawCrosshair(in);
 
     if (showDebug_) drawDebugOverlay();
+}
+
+void App::updateFog(const SampledInput& in, Vec2 playerPos, bool alive) {
+    // Dead players (and F4 "off") see everything.
+    const bool on = alive && fogMode_ != FogMode::Off;
+    renderer_.setFogEnabled(on);
+    if (!on) return;
+
+    const gpu::Camera& cam = renderer_.camera();
+    const Vec2 tl = cam.snappedTopLeft();
+    VisionCone cone;
+    cone.aimAngle = in.input.aimAngle; // live cursor, like the player sprite
+    cone.range = kVisionRange;
+    if (fogMode_ == FogMode::Cone) {
+        cone.fovHalf = kVisionFovHalf;
+        cone.nearRadius = kVisionNearRadius;
+    }
+    visibility_.compute(world_.map(), playerPos, cone, tl, tl + cam.viewSize + Vec2{1.0f, 1.0f});
+    renderer_.visibility().begin();
+    renderer_.visibility().add(visibility_.triangles());
 }
 
 void App::drawCrosshair(const SampledInput& in) {
@@ -335,7 +366,7 @@ void App::drawEntities(const SampledInput& in, float alpha) {
 
     auto shadow = [&](Vec2 pos, float opacity) {
         const auto a = static_cast<std::uint8_t>(static_cast<float>(kShadowAlpha) * opacity);
-        batch.draw(gpu::Layer::World, atlas,
+        batch.draw(gpu::Layer::Actors, atlas,
                    {sprites::kPuff, roundVec(pos + Vec2{0.0f, 5.0f}), 0.0f, {0, 0, 0, a}, {0.5f, 0.5f}, {2.2f, 1.0f}});
     };
 
@@ -372,7 +403,7 @@ void App::drawEntities(const SampledInput& in, float alpha) {
     std::sort(sorted_.begin(), sorted_.end(), [](const SortedDraw& a, const SortedDraw& b) {
         return a.y != b.y ? a.y < b.y : a.order < b.order;
     });
-    for (const SortedDraw& s : sorted_) batch.draw(gpu::Layer::World, atlas, s.draw);
+    for (const SortedDraw& s : sorted_) batch.draw(gpu::Layer::Actors, atlas, s.draw);
 
     // Awareness indicators: "?" while suspicious/searching, "!" right after being spotted.
     for (std::size_t i = 0; i < enemies.size(); ++i) {
@@ -390,8 +421,8 @@ void App::drawEntities(const SampledInput& in, float alpha) {
         }
         if (!glyph) continue;
         const Vec2 pos = roundVec(lerp(e.prevPos, e.pos, alpha)) + Vec2{-1.0f, -15.0f};
-        batch.draw(gpu::Layer::World, atlas, {sprites::glyph(glyph), pos + Vec2{1.0f, 1.0f}, 0.0f, {0, 0, 0, color.a}, {0.0f, 0.0f}});
-        batch.draw(gpu::Layer::World, atlas, {sprites::glyph(glyph), pos, 0.0f, color, {0.0f, 0.0f}});
+        batch.draw(gpu::Layer::Actors, atlas, {sprites::glyph(glyph), pos + Vec2{1.0f, 1.0f}, 0.0f, {0, 0, 0, color.a}, {0.0f, 0.0f}});
+        batch.draw(gpu::Layer::Actors, atlas, {sprites::glyph(glyph), pos, 0.0f, color, {0.0f, 0.0f}});
     }
 
     // Debug: vision cones.
@@ -421,9 +452,9 @@ void App::drawProjectiles(float alpha) {
         if (len < 1.0f) continue;
         const float headLen = std::min(kTracerHeadLen, len);
         // 1px-thick streaks anchored at the bullet's position, pointing back along its path.
-        batch.draw(gpu::Layer::World, atlas,
+        batch.draw(gpu::Layer::Actors, atlas,
                    {sprites::kWhite, head, angle, {color.r, color.g, color.b, 80}, {1.0f, 0.5f}, {len, 1.0f}});
-        batch.draw(gpu::Layer::World, atlas, {sprites::kWhite, head, angle, color, {1.0f, 0.5f}, {headLen, 1.0f}});
+        batch.draw(gpu::Layer::Actors, atlas, {sprites::kWhite, head, angle, color, {1.0f, 0.5f}, {headLen, 1.0f}});
     }
 }
 

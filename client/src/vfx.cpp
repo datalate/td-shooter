@@ -124,7 +124,9 @@ void Vfx::drawPass(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, bool ground) 
             const float u = p.age / p.landAge;
             pos.y -= 10.0f * u * (1.0f - u);
         }
-        batch.draw(gpu::Layer::World, atlas, {*p.region, pos, p.rotation, c, {0.5f, 0.5f}, p.shape * s});
+        // Ground decals and light sources show through the fog; the rest is hidden in it.
+        const gpu::Layer layer = p.ground || p.lit ? gpu::Layer::World : gpu::Layer::Actors;
+        batch.draw(layer, atlas, {*p.region, pos, p.rotation, c, {0.5f, 0.5f}, p.shape * s});
     }
 }
 
@@ -137,7 +139,7 @@ void Vfx::muzzleFlash(Vec2 pos, Vec2 dir, bool heavy) {
     const gpu::Color hot{255, 236, 190, 255};
     spawn({.pos = pos + dir * 2.0f, .vel = {}, .life = 1.0f / 30.0f, .size0 = heavy ? 0.7f : 0.55f,
            .size1 = 0.4f, .color0 = hot, .color1 = withAlpha(hot, 160), .rotation = angle,
-           .region = &sprites::kMuzzleFlash});
+           .lit = true, .region = &sprites::kMuzzleFlash});
     // Faint propellant smoke drifting off the muzzle.
     spawn({.pos = pos + dir * 3.0f, .vel = dir * randRange(10.0f, 25.0f) + Vec2{0.0f, -6.0f},
            .life = randRange(0.35f, 0.6f), .size0 = 0.5f, .size1 = 1.6f, .color0 = kSmoke,

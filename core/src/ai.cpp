@@ -23,7 +23,7 @@ constexpr float kMinSpawnDistance = 150.0f;
 constexpr float kPi = 3.14159265f;
 
 // Perception.
-constexpr float kChaseSightScale = 1.3f;   // once in combat, they track you further...
+constexpr float kChaseSightScale = 1.2f;    // once in combat, they track you further...
 constexpr float kChaseFovHalf = 1.75f;     // ...and with a much wider attention cone
 constexpr float kPeripheralRange = 56.0f;  // close movement is noticed slightly outside the cone
 constexpr float kPeripheralFovHalf = 1.9f;

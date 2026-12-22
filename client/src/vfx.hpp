@@ -33,6 +33,7 @@ public:
         float landAge = -1.0f;   // >=0: at this age the particle hits the floor and becomes a decal
         bool ground = false;     // drawn in the ground pass (under entities)
         bool casing = false;     // reports its landing position (for the tinkle sound)
+        bool lit = false;        // emits light: stays visible through the fog of war
         const SpriteRegion* region = &sprites::kWhite;
     };
 

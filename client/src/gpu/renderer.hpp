@@ -6,6 +6,7 @@
 #include "gpu/handles.hpp"
 #include "gpu/sprite_batch.hpp"
 #include "gpu/texture.hpp"
+#include "gpu/triangle_batch.hpp"
 
 namespace td::gpu {
 
@@ -16,7 +17,9 @@ struct Letterbox {
 
 // Pixel-perfect 2D renderer:
 //   1. World layer -> low-res scene target (virtual resolution + 1px margin).
-//   2. Scene upscaled to the swapchain by an integer factor, letterboxed, shifted
+//      Actors layer -> a matching transparent target; fog-of-war visibility
+//      triangles -> a matching mask target.
+//   2. Layers composited (fog darkens the scene and hides actors) and upscaled to the swapchain by an integer factor, letterboxed, shifted
 //      by the camera's sub-pixel offset.
 //   3. UI layer drawn on top at virtual resolution (always pixel-aligned).
 class Renderer {
@@ -38,11 +41,16 @@ public:
 
     void setClearColor(SDL_FColor c) noexcept { clearColor_ = c; }
 
+    // Fog of war: world-space triangles of the visible area, rebuilt per frame.
+    // With fog disabled everything counts as visible.
+    TriangleBatch& visibility() noexcept { return visibility_; }
+    void setFogEnabled(bool on) noexcept { fogEnabled_ = on; }
+
     // Uploads the batch, renders all passes and submits.
     void render();
 
 private:
-    bool createSceneTarget();
+    bool createSceneTargets();
     bool createPipelines();
     void updateLetterbox(Uint32 swapW, Uint32 swapH) noexcept;
 
@@ -54,12 +62,17 @@ private:
     Camera camera_;
     SpriteBatch batch_;
     Texture atlas_;
+    TriangleBatch visibility_;
     TextureHandle scene_;
+    TextureHandle actors_;
+    TextureHandle mask_;
     SDL_GPUTextureFormat sceneFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SamplerHandle nearest_;
     PipelineHandle spriteScenePipeline_; // targets scene format
     PipelineHandle spriteSwapPipeline_;  // targets swapchain format
+    PipelineHandle fillPipeline_; // visibility triangles -> mask
     PipelineHandle presentPipeline_;
+    bool fogEnabled_ = false;
     Letterbox letterbox_;
     SDL_FColor clearColor_{0.05f, 0.05f, 0.07f, 1.0f};
 };

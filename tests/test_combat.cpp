@@ -135,7 +135,7 @@ TEST_CASE("Projectiles stop at walls") {
 
 TEST_CASE("Enemies see, chase and hurt the player") {
     World w = makeWorld();
-    w.spawnEnemy(EnemyType::Rusher, {300.0f, 160.0f});
+    w.spawnEnemy(EnemyType::Rusher, {200.0f, 160.0f}, 3.14159265f);
     bool hurt = false;
     for (int t = 0; t < 600 && !hurt; ++t) {
         w.step({});
@@ -195,7 +195,7 @@ TEST_CASE("Enemies lose track behind walls and search the last known position") 
     w.setMap(std::move(m));
     w.setWavesEnabled(false);
     w.addPlayer();
-    const EntityId e = w.spawnEnemy(EnemyType::Rusher, {24.5f * kTileSize, 17.5f * kTileSize}, 3.14159265f);
+    const EntityId e = w.spawnEnemy(EnemyType::Rusher, {21.5f * kTileSize, 17.5f * kTileSize}, 3.14159265f);
 
     bool chased = false;
     bool lostSight = false;
