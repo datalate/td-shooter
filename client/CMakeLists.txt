@@ -20,7 +20,7 @@ add_library(td_client_thirdparty STATIC src/stb_impl.cpp)
 target_link_libraries(td_client_thirdparty PUBLIC stb)
 
 target_include_directories(td_client PRIVATE src)
-target_link_libraries(td_client PRIVATE td::core td::mapio td::options td_client_thirdparty SDL3::SDL3)
+target_link_libraries(td_client PRIVATE td::core td::mapio td::netclient td::server td::options td_client_thirdparty SDL3::SDL3)
 # Development fallback when assets/ is not next to the executable.
 target_compile_definitions(td_client PRIVATE TD_SOURCE_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
 

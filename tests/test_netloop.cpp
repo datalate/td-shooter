@@ -1,0 +1,355 @@
+// Client netcode tests: Prediction against the authoritative World, and full
+// end-to-end matches (GameServer + NetClients) over a simulated lossy link on a
+// manual clock, so they are deterministic and fast.
+
+#include "game_server.hpp"
+#include "netclient/net_client.hpp"
+#include "netclient/prediction.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+using namespace td;
+
+namespace {
+
+constexpr Vec2 kSpawnA{100.0f, 160.0f};
+constexpr Vec2 kSpawnB{400.0f, 160.0f};
+
+Tilemap arenaBox() {
+    Tilemap m(40, 20, Tile::Floor);
+    for (int x = 0; x < 40; ++x) {
+        m.set(x, 0, Tile::Wall);
+        m.set(x, 19, Tile::Wall);
+    }
+    for (int y = 0; y < 20; ++y) {
+        m.set(0, y, Tile::Wall);
+        m.set(39, y, Tile::Wall);
+    }
+    m.setSpawnPoint(kSpawnA);
+    m.addPlayerSpawn(kSpawnA);
+    m.addPlayerSpawn(kSpawnB);
+    return m;
+}
+
+PlayerInput scriptedInput(int t) {
+    PlayerInput in{};
+    in.moveX = (t / 40) % 2 ? 1.0f : -1.0f;
+    in.moveY = (t / 25) % 3 == 0 ? 1.0f : -0.5f;
+    in.aimAngle = static_cast<float>(t) * 0.03f;
+    if (t % 9 < 4) in.set(InputButton::Fire);
+    if (t % 120 == 100) in.set(InputButton::Reload);
+    net::quantizeInput(in);
+    return in;
+}
+
+} // namespace
+
+TEST_CASE("Prediction: matches the World, and a wrong prediction is rewound and replayed") {
+    MatchRules rules;
+    rules.mode = GameMode::Deathmatch;
+    World w(9, rules);
+    w.setMap(arenaBox());
+    REQUIRE(w.addPlayer().index == 0);
+
+    netclient::Prediction pred;
+    pred.reset(w.players()[0], w.tick());
+    std::vector<Player> serverHistory; // index = input tick
+    serverHistory.resize(400);
+
+    constexpr int kDelay = 6; // snapshot of tick t arrives when the client is at t + kDelay
+    std::uint64_t corrections = 0;
+    for (int t = 0; t < 300; ++t) {
+        PlayerInput in = scriptedInput(t);
+        in.tick = pred.nextTick();
+        PlayerSimOutput out;
+        pred.step(in, false, w.matchSeed(), w.map(), w.playerTuning(), out);
+
+        // The server got a different input for tick 150 (e.g. lost packets).
+        PlayerInput serverIn = in;
+        serverIn.tick = w.tick();
+        if (t == 150) serverIn.moveX = -serverIn.moveX;
+        const std::array inputs{serverIn};
+        w.step(inputs);
+        serverHistory[static_cast<std::size_t>(t)] = w.players()[0];
+
+        if (t >= kDelay) {
+            const auto ackTick = static_cast<Tick>(t - kDelay);
+            if (pred.reconcile(serverHistory[ackTick], ackTick, w.matchSeed(), w.map(), w.playerTuning())) {
+                ++corrections;
+                CHECK(ackTick == 150);
+            }
+            // After reconciling, the prediction is what the server will compute
+            // (except while the divergence at 150 hasn't been acked yet).
+            if (t < 150 || ackTick >= 150) CHECK(netclient::Prediction::matches(pred.current(), w.players()[0]));
+        }
+    }
+    CHECK(corrections == 1);
+}
+
+namespace {
+
+// A server and some clients over one simulated network, driven by a manual
+// clock in 1 ms steps. Clients render at their own frame rates.
+struct Harness {
+    double clockMs = 0.0;
+    net::LoopbackNetwork network;
+    std::unique_ptr<net::Transport> serverTransport;
+    std::unique_ptr<server::GameServer> server;
+    Tilemap clientMap = arenaBox();
+
+    struct Client {
+        std::unique_ptr<netclient::NetClient> net;
+        double frameMs = 1000.0 / 60.0;
+        double nextFrameMs = 0.0;
+        PlayerInput input;
+        netclient::ViewState view;
+        std::vector<Event> events; // everything received
+    };
+    std::vector<std::unique_ptr<Client>> clients;
+    double nextServerTickMs = 0.0;
+
+    Harness(net::LinkSim link, MatchRules rules) : network(link, &clockMs) {
+        serverTransport = network.listen();
+        server::ServerConfig cfg;
+        cfg.rules = rules;
+        cfg.seed = 77;
+        cfg.snapshotInterval = 2;
+        server = std::make_unique<server::GameServer>(*serverTransport, arenaBox(), cfg);
+    }
+
+    Client& connect(const char* name, double fps) {
+        auto c = std::make_unique<Client>();
+        c->net = std::make_unique<netclient::NetClient>(network.connect(), clientMap, name);
+        c->frameMs = 1000.0 / fps;
+        c->nextFrameMs = clockMs;
+        clients.push_back(std::move(c));
+        return *clients.back();
+    }
+
+    void run(double ms) {
+        const double end = clockMs + ms;
+        while (clockMs < end) {
+            clockMs += 1.0;
+            while (nextServerTickMs <= clockMs) {
+                server->tick();
+                nextServerTickMs += 1000.0 / 60.0;
+            }
+            for (auto& c : clients) {
+                if (c->nextFrameMs > clockMs || !c->net) continue;
+                c->net->update(c->frameMs / 1000.0, c->input);
+                for (const Event& e : c->net->events()) c->events.push_back(e);
+                c->net->buildView(c->view);
+                c->nextFrameMs += c->frameMs;
+            }
+        }
+    }
+
+    static int count(const Client& c, EventType type, std::int32_t value = -1) {
+        int n = 0;
+        for (const Event& e : c.events) n += e.type == type && (value < 0 || e.value == value);
+        return n;
+    }
+};
+
+MatchRules duelRules() {
+    MatchRules r;
+    r.mode = GameMode::Deathmatch;
+    r.fragLimit = 2;
+    r.spawnProtectTicks = 0;
+    r.respawnTicks = 30;
+    r.intermissionTicks = 120;
+    return r;
+}
+
+const net::LinkSim kBadLink{.latencyMs = 60.0f, .jitterMs = 10.0f, .lossPct = 5.0f, .seed = 11};
+
+} // namespace
+
+TEST_CASE("Netloop: clients connect, see each other and predict without corrections") {
+    Harness h(kBadLink, duelRules());
+    auto& a = h.connect("alice", 144.0);
+    auto& b = h.connect("bob", 60.0);
+    h.run(1500.0);
+
+    REQUIRE(a.net->state() == netclient::ConnectionState::Connected);
+    REQUIRE(b.net->state() == netclient::ConnectionState::Connected);
+    REQUIRE(a.net->hasLocalPlayer());
+    REQUIRE(b.net->hasLocalPlayer());
+    CHECK(a.net->localSlot() != b.net->localSlot());
+    CHECK(h.server->playerCount() == 2);
+    CHECK(a.net->playerName(b.net->localSlot()) == "bob");
+    CHECK(b.net->playerName(a.net->localSlot()) == "alice");
+    CHECK(a.view.players[b.net->localSlot()].active);
+
+    // Wander around (no shooting: nothing external pushes anyone) for 6 s.
+    const std::uint64_t corrA = a.net->totalCorrections();
+    const std::uint64_t corrB = b.net->totalCorrections();
+    for (int s = 0; s < 360; ++s) {
+        a.input = scriptedInput(s);
+        a.input.buttons = 0;
+        b.input = scriptedInput(s + 77);
+        b.input.buttons = 0;
+        h.run(1000.0 / 60.0);
+    }
+    CHECK(a.net->totalCorrections() - corrA <= 1);
+    CHECK(b.net->totalCorrections() - corrB <= 1);
+    // The clock settles near its target slack.
+    CHECK(std::fabs(a.net->stats().inputSlack - 2.0f) < 2.0f);
+    CHECK(std::fabs(b.net->stats().inputSlack - 2.0f) < 2.0f);
+
+    // The predicted local player agrees with the server.
+    const Player& serverA = h.server->world().players()[a.net->localSlot()];
+    CHECK(length(a.net->localPlayer().pos - serverA.pos) < 20.0f); // the client runs a few ticks ahead
+    // B as seen by A (interpolated, ~0.2 s behind) is near B's true position.
+    const Player& serverB = h.server->world().players()[b.net->localSlot()];
+    CHECK(length(a.view.players[b.net->localSlot()].pos - serverB.pos) < 40.0f);
+}
+
+TEST_CASE("Netloop: a kill shows up on both clients, the round ends at the frag limit") {
+    Harness h(kBadLink, duelRules());
+    auto& a = h.connect("alice", 120.0);
+    auto& b = h.connect("bob", 60.0);
+    h.run(1500.0);
+    REQUIRE(a.net->hasLocalPlayer());
+    REQUIRE(b.net->hasLocalPlayer());
+    const std::uint8_t sa = a.net->localSlot();
+    const std::uint8_t sb = b.net->localSlot();
+
+    // A aims at B as A sees B, and fires; B stands still.
+    for (int f = 0; f < 60 * 20 && h.count(a, EventType::RoundEnded) == 0; ++f) {
+        const Player& target = a.view.players[sb];
+        const Player& me = a.net->localPlayer();
+        a.input = {};
+        if (target.active && target.alive) {
+            const Vec2 d = target.pos - me.pos;
+            a.input.aimAngle = std::atan2(d.y, d.x);
+            if (f % 2 == 0) a.input.set(InputButton::Fire);
+        }
+        if (me.ammo == 0) a.input.set(InputButton::Reload);
+        h.run(1000.0 / 60.0);
+    }
+    h.run(500.0); // let the last events arrive
+
+    const World& w = h.server->world();
+    CHECK(w.players()[sa].kills == 2);
+    CHECK(w.players()[sb].deaths == 2);
+    CHECK(w.matchPhase() == MatchPhase::Intermission);
+
+    // Both clients got exactly the server's kill events, once each.
+    for (const auto* c : {&a, &b}) {
+        int kills = 0;
+        for (const Event& e : c->events)
+            if (e.type == EventType::PlayerKilled) {
+                ++kills;
+                CHECK(e.entity.index == sb);
+                CHECK(e.value == sa);
+            }
+        CHECK(kills == 2);
+        CHECK(Harness::count(*c, EventType::RoundEnded, sa) == 1);
+        CHECK(c->view.phase == MatchPhase::Intermission);
+        CHECK(c->view.players[sa].kills == 2);
+        CHECK(c->view.players[sb].deaths == 2);
+    }
+    // A's own shots came from prediction (instantly), not echoed by the server.
+    CHECK(Harness::count(a, EventType::Shot, sa) > 0);
+    CHECK(Harness::count(b, EventType::Shot, sa) > 0);
+
+    // Intermission ends, a new round starts with fresh scores.
+    h.run(3000.0);
+    CHECK(h.server->world().matchPhase() == MatchPhase::Playing);
+    CHECK(Harness::count(a, EventType::RoundStarted) >= 1);
+    CHECK(a.view.players[sa].kills == 0);
+}
+
+TEST_CASE("Netloop: leaving frees the slot, a new client takes it") {
+    Harness h(kBadLink, duelRules());
+    auto& a = h.connect("alice", 60.0);
+    auto& b = h.connect("bob", 60.0);
+    h.run(1500.0);
+    REQUIRE(b.net->hasLocalPlayer());
+    const std::uint8_t sb = b.net->localSlot();
+
+    b.net->disconnect();
+    CHECK(b.net->state() == netclient::ConnectionState::Disconnected);
+    h.run(1000.0);
+    CHECK(h.server->playerCount() == 1);
+    CHECK(a.net->playerName(sb).empty());
+    CHECK_FALSE(a.view.players[sb].active);
+
+    auto& c = h.connect("carol", 60.0);
+    h.run(1500.0);
+    REQUIRE(c.net->hasLocalPlayer());
+    CHECK(c.net->localSlot() == sb);
+    CHECK(a.net->playerName(sb) == "carol");
+    CHECK(h.server->playerCount() == 2);
+}
+
+TEST_CASE("Netloop: a full server rejects with a reason") {
+    MatchRules rules = duelRules();
+    double clock = 0.0;
+    net::LoopbackNetwork network({}, &clock);
+    auto st = network.listen();
+    server::ServerConfig cfg;
+    cfg.rules = rules;
+    cfg.maxPlayers = 1;
+    server::GameServer srv(*st, arenaBox(), cfg);
+    const Tilemap map = arenaBox();
+    netclient::NetClient a(network.connect(), map, "a");
+    netclient::NetClient b(network.connect(), map, "b");
+    for (int i = 0; i < 60; ++i) {
+        clock += 1000.0 / 60.0;
+        srv.tick();
+        a.update(1.0 / 60.0, {});
+        b.update(1.0 / 60.0, {});
+    }
+    CHECK(a.state() == netclient::ConnectionState::Connected);
+    CHECK(b.state() == netclient::ConnectionState::Disconnected);
+    CHECK_FALSE(b.disconnectReason().empty());
+}
+
+TEST_CASE("Netloop: single player (Waves) pauses and resumes on request") {
+    double clock = 0.0;
+    net::LoopbackNetwork network({}, &clock);
+    auto st = network.listen();
+    server::ServerConfig cfg;
+    cfg.rules.mode = GameMode::Waves;
+    cfg.maxPlayers = 1;
+    cfg.snapshotInterval = 1;
+    cfg.allowRequests = true;
+    server::GameServer srv(*st, arenaBox(), cfg);
+    const Tilemap map = arenaBox();
+    netclient::NetClient client(network.connect(), map, "solo");
+    auto frames = [&](int n, const PlayerInput& in) {
+        for (int i = 0; i < n; ++i) {
+            clock += 1000.0 / 60.0;
+            srv.tick();
+            client.update(1.0 / 60.0, in);
+        }
+    };
+    frames(30, {});
+    REQUIRE(client.hasLocalPlayer());
+
+    client.request(net::RequestKind::Pause);
+    frames(5, {});
+    REQUIRE(srv.paused());
+    CHECK(client.serverPaused());
+    const Tick serverTick = srv.world().tick();
+    const Vec2 pos = client.localPlayer().pos;
+    PlayerInput move{};
+    move.moveX = 1.0f;
+    frames(60, move); // the game stays frozen even if input arrives
+    CHECK(srv.world().tick() == serverTick);
+    CHECK(client.localPlayer().pos == pos);
+
+    client.request(net::RequestKind::Resume);
+    frames(60, move);
+    CHECK_FALSE(srv.paused());
+    CHECK(srv.world().tick() > serverTick + 50);
+    CHECK(client.localPlayer().pos.x > pos.x + 20.0f);
+    CHECK(client.totalCorrections() <= 1);
+}

@@ -1,33 +1,63 @@
 #pragma once
 
 #include "core/events.hpp"
-#include "core/world.hpp"
+#include "core/player.hpp"
 #include "gpu/sprite_batch.hpp"
+#include "netclient/view_state.hpp"
 
 #include <array>
+#include <cstdint>
+#include <string_view>
 
 namespace td {
 
-// Heads-up display: health, ammo/reload, wave info, banners, damage flash and
-// the game-over screen. Reads the World; reacts to events for transient effects.
+// Heads-up display: health, ammo/reload, wave or deathmatch info, kill feed,
+// scoreboard, banners, damage flash, death/game-over and connection screens.
+// Reads the ViewState; reacts to events for transient effects.
 class Hud {
 public:
+    struct Options {
+        Vec2 viewSize;
+        bool paused = false;     // pause / menu overlay open
+        bool online = false;     // menu says "disconnect" instead of "quit"
+        bool showScores = false; // Tab held
+        PlayerTuning tuning;
+    };
+
     void reset() noexcept;
-    void onEvent(const Event& e, EntityId localPlayer) noexcept;
-    void update(float dt) noexcept;
-    void draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const World& world, EntityId localPlayer,
-              Vec2 viewSize, bool paused) const;
+    void onEvent(const Event& e, std::uint8_t localSlot) noexcept;
+    void update(float dt, const netclient::ViewState& view) noexcept;
+    void draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
+              const Options& opt) const;
+    // Full-screen "connecting" / "disconnected" message.
+    void drawConnection(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, std::string_view title,
+                        std::string_view detail, bool canQuit) const;
 
 private:
-    void showBanner(const char* text, std::uint32_t number, float seconds) noexcept;
+    void showBanner(std::string_view text, float seconds) noexcept;
+    void drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
+                        Vec2 size) const;
+    void drawScoreboard(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
+                        Vec2 size, float top) const;
 
-    std::array<char, 24> banner_{};
+    struct Kill {
+        std::uint8_t killer = kNoSlot;
+        std::uint8_t victim = kNoSlot;
+        float age = 0.0f;
+    };
+    static constexpr std::size_t kKillFeed = 5;
+
+    std::array<char, 32> banner_{};
     float bannerTime_ = 0.0f;     // seconds remaining
     float bannerDuration_ = 1.0f;
     float damageFlash_ = 0.0f;    // 0..1, red screen tint after taking damage
     float hpPulse_ = 0.0f;        // 0..1, HP display bump after taking damage
-    float gameOverTime_ = 0.0f;   // seconds since local player died
+    float deadTime_ = 0.0f;       // seconds since the local player died (or the game ended)
     bool localDead_ = false;
+    std::uint8_t killedBy_ = kNoSlot;
+    std::array<Kill, kKillFeed> kills_{}; // newest first
+    std::size_t killCount_ = 0;
+    float time_ = 0.0f;
 };
 
 } // namespace td

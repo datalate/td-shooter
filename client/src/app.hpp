@@ -2,11 +2,15 @@
 
 #include "audio.hpp"
 #include "core/world.hpp"
+#include "game_server.hpp"
 #include "gpu/gpu_device.hpp"
 #include "gpu/renderer.hpp"
 #include "hud.hpp"
 #include "input_mapper.hpp"
 #include "mapio/tiled.hpp"
+#include "net/transport.hpp"
+#include "netclient/net_client.hpp"
+#include "netclient/view_state.hpp"
 #include "vfx.hpp"
 #include "visibility.hpp"
 
@@ -14,20 +18,30 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace td {
 
+// The game client. Always plays through the netcode: single player runs an
+// in-process GameServer (Waves) on its own thread over an in-memory loopback;
+// `--connect host[:port]` joins a dedicated server over ENet instead.
 class App {
 public:
-    bool init();
+    bool init(int argc, char* argv[]);
     SDL_AppResult handleEvent(const SDL_Event& event);
     SDL_AppResult iterate();
 
 private:
+    bool parseArgs(int argc, char* argv[]);
     void loadMap();
-    void startGame();
+    void startLocalServer();
+    void connect();
+    void onRestarted();
     void handleSimEvent(const Event& e);
+    Vec2 listenerPos() const noexcept;
 
     void buildFrame(const SampledInput& in, float alpha, float frameDt);
     void updateFog(const SampledInput& in, Vec2 playerPos, bool alive);
@@ -46,11 +60,28 @@ private:
     Vfx vfx_;
     Visibility visibility_;
 
-    mapio::MapData map_;
-    World world_{1};
-    EntityId localPlayer_;
-    std::uint64_t gameSeed_ = 1;
-    bool paused_ = false;
+    mapio::MapData map_; // must outlive net_ (prediction collides against it)
+
+    // Launch options.
+    bool online_ = false;
+    std::string host_;
+    std::uint16_t port_ = 0;
+    std::string playerName_;
+    std::string connectError_;
+
+    // Single player: in-process server. The thread is declared last of the
+    // three so it is joined before the server and its transport go away.
+    std::unique_ptr<net::LoopbackNetwork> loopback_;
+    std::unique_ptr<net::Transport> serverTransport_;
+    std::unique_ptr<server::GameServer> localServer_;
+    std::jthread serverThread_;
+
+    std::unique_ptr<netclient::NetClient> net_;
+    netclient::ViewState view_;
+    std::uint8_t latchedButtons_ = 0; // presses not yet consumed by a sim tick
+    bool hadLocal_ = false;
+    bool wasGameOver_ = false;
+    bool paused_ = false; // single player: game paused; online: menu open (game keeps running)
 
     Vec2 cameraBase_{}; // camera position before screen shake is applied
     struct {
@@ -70,13 +101,12 @@ private:
 
     std::uint64_t lastCounter_ = 0;
     double perfFreq_ = 1.0;
-    double accumulator_ = 0.0;
 
     // Fog of war (F4 cycles): vision cone, all-round, or off.
     enum class FogMode : std::uint8_t { Cone, AllRound, Off };
     FogMode fogMode_ = FogMode::Cone;
 
-    // Debug frame-time graph (F3).
+    // Debug frame-time graph + net stats (F3).
     bool showDebug_ = false;
     std::array<float, 240> frameTimesMs_{};
     std::size_t frameTimeHead_ = 0;

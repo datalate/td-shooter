@@ -1,8 +1,8 @@
 # TD Shooter
 
 Top-down pixel-art shooter in C++23 that runs on Windows, macOS and Linux.
-- **Stack:** SDL3 with SDL_GPU (Vulkan, Metal and D3D12 backends; Windows uses Vulkan, no DXIL). Dependencies come through CMake FetchContent: SDL3, stb_image, nlohmann/json and doctest.
-- **Plan:** the client comes first. The design is client-server so networking can be added later. The game simulation lives in an SDL-free library shared with a future headless authoritative server.
+- **Stack:** SDL3 with SDL_GPU (Vulkan, Metal and D3D12 backends; Windows uses Vulkan, no DXIL). Dependencies come through CMake FetchContent: SDL3, stb_image, nlohmann/json, doctest and ENet.
+- **Architecture:** client-server. The game simulation lives in an SDL-free library shared by the client (prediction) and the headless authoritative server. Single player also goes through the network path: an in-process server thread over an in-memory loopback.
 - **Feel:** grounded, realistic shooting, not arcade. Bullets are thin and fast, there is recoil, spread bloom and ejected casings, and the sound effects aim to sound like real guns.
 
 ## Working rules
@@ -21,8 +21,12 @@ Top-down pixel-art shooter in C++23 that runs on Windows, macOS and Linux.
 cmake --preset debug && cmake --build --preset debug
 ctest --preset debug                 # or ./build/debug/tests/td_tests
 cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
-./build/debug/server/td_server 6000  # headless sim run for N ticks (good under ASan)
+./build/debug/server/td_server                       # dedicated DM server, port 27015
+./build/debug/client/td_client --connect 127.0.0.1 --name A   # join it (no args = single player)
+./build/debug/server/td_bots --connect 127.0.0.1 --count 3    # headless bot clients
 ```
+- `td_server [--port 27015] [--map path] [--mode dm|waves] [--frags 25] [--time 10] [--max-players 16] [--snapshot-hz 30] [--seed N] [--ticks N]`. `--ticks N` stops after N ticks (good for ASan soaks with `td_bots ... --seconds N`).
+- `td_bots [--connect host[:port]] [--count N] [--seconds N] [--map path]`: they wander, shoot visible players and print kills/deaths/prediction corrections.
 Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
 
 **Shaders:**
@@ -49,7 +53,13 @@ Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
   - `sim.hpp`: 60 Hz tick constants.
   - `input.hpp`: `PlayerInput`, the only thing a player feeds into the sim.
   - `events.hpp`: sim → client events.
+  - `player.hpp`, `player_sim.hpp/.cpp`: `Player`, `PlayerTuning` and `simulatePlayer()`, the movement/weapon step shared by the World and client prediction.
 - **`mapio/` → `td_mapio`:** Tiled `.tmj` loader. Fills a core `Tilemap` plus the visual layers.
+- **`net/` → `td_net`:** SDL-free.
+  - `transport.hpp`: the `Transport` interface, the swap boundary. ENet appears only in `enet_transport.cpp`; `loopback_transport.cpp` is in-memory, with a `LinkSim` (latency/jitter/loss) for tests.
+  - `serialize.hpp`: `ByteWriter`/`ByteReader` (bounds-checked) and quantization helpers.
+  - `protocol.hpp/.cpp`: messages (Hello, Welcome, Reject, roster, Input, Snapshot, Request) with encode/decode.
+- **`netclient/` → `td_netclient`:** SDL-free. `NetClient` (connection, clock sync, snapshot ring, interpolation, event release, stats), `Prediction` (input/state ring, reconcile and replay) and `view_state.hpp` (what the renderer reads). Used by the client, the bots and the tests.
 - **`client/src/` → `td_client`:**
   - `app.cpp`: main loop, frame building, draw routing and tuning constants at the top.
   - `input_mapper`: SDL → `PlayerInput`.
@@ -59,8 +69,8 @@ Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
   - `visibility`: fog-of-war geometry.
   - `sprites.hpp`: atlas regions.
   - `gpu/`: device, renderer, sprite and triangle batches, camera, shaders and textures, RAII handles.
-- **`server/`:** headless stub that runs the World.
-- **`tests/`:** doctest tests. They also compile `client/src/visibility.cpp`, since it only depends on core.
+- **`server/`:** `td_server_lib` (`GameServer`: 60 Hz loop, sessions, input buffers, snapshots, event history), `td_server` (main.cpp) and `td_bots` (bot_main.cpp).
+- **`tests/`:** doctest tests. `test_deathmatch` (DM rules, lag compensation), `test_net` (serialization and protocol, fuzzing) and `test_netloop` (server and NetClients over a lossy loopback, with a manual clock). They also compile `client/src/visibility.cpp`, since it only depends on core.
 - **`tools/`:** generators for the arena map, the placeholder atlas and the SFX (layered synthesis).
   - The map has tile layers `ground`, `decor` (grime, cracks, rubble, trash), `shadows` (cast by walls, light from the top-left) and `walls`. The atlas ids are listed at the top of `gen_arena_map.py`. Solid walls are ids 2, 3, 46 and 47.
 - **`assets/`:** maps, sprites, sfx, compiled shaders.
@@ -70,8 +80,8 @@ Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
   - The simulation advances only through `World::step(inputs)` at a fixed 60 Hz.
   - It never reads wall-clock time, and its only randomness is the World's seeded PCG32.
   - `stateHash()` (FNV-1a) covers the sim state; the determinism tests rely on it. Add new sim state to the hash.
-- **Events:** cleared at the start of every step, so the client must consume them after each step (see `App::iterate`).
-- **Client frame:** the client renders with interpolation (`prevPos` → `pos` by alpha). The local player's aim uses the live cursor, so there is zero aim lag. The renderer only reads the World.
+- **Events:** cleared at the start of every step. The server records them each step and resends them in snapshots.
+- **Client frame:** the renderer only reads `NetClient::view()` (a `ViewState`), never a World. The local player's aim uses the live cursor, so there is zero aim lag.
 - **Entity IDs:** `EntityId` (index + generation) is stable, ready for replication.
 - **Rendering:**
   1. The world is drawn at a virtual 480×270 (+1 px margin) into three low-res targets:
@@ -82,10 +92,27 @@ Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
   3. The `Layer::Ui` layer is drawn last, on the swapchain.
   - Things the player should only see when in view go on `Layer::Actors`.
 
+## Networking
+- **Model:** the server is authoritative. Clients send inputs (the last ≤8 ticks per packet, unsequenced) and receive snapshots (30 Hz online, 60 Hz in single player).
+- **Prediction:** the client predicts its own player with `simulatePlayer()`. On each snapshot it compares the server's state at `ackInputTick` with its history and, on mismatch, resets and replays. Visual error is smoothed over ~0.1 s. Remote players, enemies and projectiles are interpolated at `renderTime = latest snapshot − interpDelay`, with no extrapolation.
+- **Clock sync:** the client runs ahead so its input for tick T arrives before the server steps T. The server reports `inputSlack`; the client nudges its rate by up to ±3% to hold ~2 ticks plus jitter, and hard-resyncs when off by more than 8.
+- **Invariants (break these and prediction diverges):**
+  - Inputs are quantized (`quantizeInput`) *before* prediction, so client and server consume identical values.
+  - Shot spread comes from `shotRandom(matchSeed, slot, tick)`, never from the World's RNG.
+  - `game_core` is built with `-ffp-contract=off`.
+  - Snapshot tick S = `world.tick()` after the step; the local player state in it is the result of input tick S−1.
+  - While the server is paused (single player), snapshots repeat the same tick; the client replaces its newest ring entry.
+- **Events:** stamped with their snapshot tick and resent until acked; the client dedupes by tick. The client skips the server copies of events it already predicted (own Shot, ProjectileHitWall, Reload*, DryFire). Events about the local player are released immediately, the rest when `renderTime` reaches their tick.
+- **Own projectiles:** predicted locally (they stop at walls and at other players' boxes). The server's copies owned by the local slot are hidden.
+- **Lag compensation:** the World keeps a 33-state ring of alive player positions (`history_`, hashed). The server fills `PlayerInput::viewTick` from the client's render tick (sent as a lag behind its newest input). At fire time `Projectile::rewind = clamp(stateTick − viewTick, 0, 32)`, and PvP hits test players where they were `rewind` ticks ago. Walls and enemies stay current. A respawn clears that player's history.
+- **Modes:** `GameMode::Waves` (single player, AI) and `GameMode::Deathmatch` (players only; join anytime; 3 s respawn; spawn protection until the player fires; rounds end at the frag or time limit, followed by an intermission scoreboard). Pause/Restart requests are honoured only in Waves with one client.
+- **Map identity:** Welcome carries `Tilemap::contentHash()`. The client loads the map locally and refuses on mismatch.
+
 ## Gameplay systems (current state)
 - **Player:**
   - WASD to move, mouse to aim, LMB to fire, R to reload, Shift to walk (quieter, slower, more accurate).
-  - Esc pauses, Q quits from pause, R restarts after game over.
+  - Esc pauses in single player; online it opens a menu while the game keeps running. Q quits/disconnects from the menu, R restarts after a single-player game over. Tab shows the scoreboard (it is also shown during the DM intermission).
+  - CLI: `td_client --connect host[:port] --name Foo`; with no args it runs single player. The name defaults to `$USER`.
   - F2 toggles vsync, F3 shows the debug frame graph and enemy vision cones, F4 cycles the fog mode, F11 toggles fullscreen.
 - **Enemy AI:**
   - Stealth-style. States are `Idle`, `Investigate`, `Search` and `Chase`.
@@ -108,8 +135,9 @@ Other presets: `release` and `server-only` (sets `TD_BUILD_CLIENT=OFF`).
   - the realistic-guns pass;
   - stealth AI;
   - fog of war with the vision cone.
+  - networked Deathmatch with a dedicated server (ENet), implemented; awaiting the user's test on the Mac.
 - **Deferred or possible next steps:**
   - grittier world pass done (worn tiles, decor/shadow layers, persistent bullet holes and blood), awaiting the user's review. Possible follow-up: a vignette or film grain in `present.frag` (needs `spirv-cross` for the MSL, which this machine lacks);
   - more weapons;
   - real art to replace the placeholder atlas;
-  - networking (client prediction and reconciliation; transport not chosen yet).
+  - networking follow-ups: an in-game server browser or menu, `--host` listen server, delta-compressed snapshots, server-side fog culling (anti-wallhack), chat.

@@ -4,6 +4,8 @@
 #include "core/events.hpp"
 #include "core/input.hpp"
 #include "core/math.hpp"
+#include "core/player.hpp"
+#include "core/player_sim.hpp"
 #include "core/rng.hpp"
 #include "core/sim.hpp"
 #include "core/spatial_grid.hpp"
@@ -20,15 +22,20 @@ namespace td {
 
 // ---- Tuning (pixels, seconds, ticks) ---------------------------------------
 
-struct PlayerTuning {
-    float maxSpeed = 110.0f;
-    float acceleration = 1400.0f;
-    float friction = 1600.0f;
-    Vec2 halfExtents{5.0f, 5.0f};
-    std::int32_t maxHp = 100;
-    std::uint16_t invulnTicks = 6; // only prevents several hits landing in one instant
-    float walkFactor = 0.45f;      // speed multiplier while walking (quiet)
+enum class GameMode : std::uint8_t { Waves, Deathmatch };
+
+// Match rules. Waves: co-op against AI waves, game over when everyone is dead.
+// Deathmatch: free-for-all, respawns, rounds end at a frag or time limit.
+struct MatchRules {
+    GameMode mode = GameMode::Waves;
+    std::uint16_t fragLimit = 25;                     // 0 = none
+    std::uint32_t timeLimitTicks = 10 * 60 * kTickRate; // 0 = none
+    std::uint16_t respawnTicks = 3 * kTickRate;
+    std::uint16_t spawnProtectTicks = 90;
+    std::uint16_t intermissionTicks = 10 * kTickRate;
 };
+
+enum class MatchPhase : std::uint8_t { Playing, Intermission };
 
 enum class EnemyType : std::uint8_t { Grunt, Rusher, Count };
 
@@ -71,28 +78,6 @@ constexpr const EnemyTuning& tuningFor(EnemyType t) noexcept {
 
 // ---- State -----------------------------------------------------------------
 
-struct Player {
-    EntityId id;
-    Vec2 pos;
-    Vec2 prevPos; // position at the start of the last tick, for render interpolation
-    Vec2 vel;
-    float aim = 0.0f;
-    bool active = false; // slot in use
-    bool alive = false;
-    std::int32_t hp = 0;
-    std::int32_t ammo = 0;
-    WeaponType weapon = WeaponType::AssaultRifle;
-    std::uint16_t fireCooldown = 0;
-    std::uint16_t reloadTicks = 0;    // >0 while reloading (counts down)
-    std::uint16_t reloadTotal = 0;    // length of the current reload, for progress display
-    std::uint16_t ticksSinceShot = 0xffff;
-    float bloom = 0.0f;               // extra spread from sustained fire (radians)
-    std::uint16_t invulnTicks = 0;
-    std::uint32_t kills = 0;
-
-    Aabb bounds(const PlayerTuning& t) const noexcept { return {pos, t.halfExtents}; }
-};
-
 // Idle: patrol / loiter, unaware. Investigate: heading to a noise or a glimpse.
 // Search: looking around where the player was last seen. Chase: in combat.
 enum class AiState : std::uint8_t { Idle, Investigate, Search, Chase };
@@ -134,6 +119,8 @@ struct Projectile {
     Team team = Team::Player;
     std::uint8_t ownerSlot = 0;
     std::uint16_t ticksLeft = 0;
+    std::uint16_t id = 0;     // running counter: lets clients match projectiles across snapshots
+    std::uint8_t rewind = 0;  // lag compensation: PvP hits test players as they were this many ticks ago
     std::int32_t damage = 0;
     float knockback = 0.0f;
 };
@@ -146,18 +133,25 @@ struct Projectile {
 // planned server-authoritative model (no lockstep).
 class World {
 public:
-    static constexpr std::size_t kMaxPlayers = 8;
+    static constexpr std::size_t kMaxPlayers = 16;
+    // Longest lag-compensation rewind (~533 ms); laggier shooters aren't favoured further.
+    static constexpr std::uint32_t kMaxRewindTicks = 32;
     static constexpr std::size_t kMaxEnemies = 256;
     static constexpr std::size_t kMaxProjectiles = 2048;
 
-    explicit World(std::uint64_t seed = 1);
+    explicit World(std::uint64_t seed = 1, MatchRules rules = {});
 
     void setMap(Tilemap map);
     const Tilemap& map() const noexcept { return map_; }
 
-    // Activates the next free player slot at the map's spawn point. Returns an
-    // invalid id if full. inputs[i] passed to step() drive player slot i.
+    // Activates the next free player slot at a spawn point (Waves: the map's
+    // spawn; Deathmatch: the spawn farthest from opponents). Returns an invalid
+    // id if full. inputs[i] passed to step() drive player slot i.
     EntityId addPlayer();
+    // Frees a slot (player left). Their projectiles keep flying.
+    void removePlayer(std::uint32_t slot);
+    // Waves mode: start over with the same players (fresh enemies, scores, hp).
+    void restartWaves();
     // `facing` defaults to a random direction.
     EntityId spawnEnemy(EnemyType type, Vec2 pos, std::optional<float> facing = {});
     void setWavesEnabled(bool enabled) noexcept { wavesEnabled_ = enabled; }
@@ -174,7 +168,14 @@ public:
     std::uint32_t enemiesAlive() const noexcept { return enemiesAlive_; }
     std::uint32_t wave() const noexcept { return wave_; }
     std::uint32_t enemiesPendingSpawn() const noexcept { return spawnQueue_; }
-    bool gameOver() const noexcept;
+    bool gameOver() const noexcept; // Waves: every player is dead
+
+    const MatchRules& rules() const noexcept { return rules_; }
+    std::uint64_t matchSeed() const noexcept { return seed_; }
+    MatchPhase matchPhase() const noexcept { return phase_; }
+    // Playing: ticks into the round. Intermission: ticks left until the next round.
+    std::uint32_t phaseTicks() const noexcept { return phaseTicks_; }
+    std::uint32_t roundTicksLeft() const noexcept;
 
     const PlayerTuning& playerTuning() const noexcept { return playerTuning_; }
 
@@ -185,12 +186,23 @@ public:
 private:
     // weapons.cpp
     void stepPlayer(Player& p, const PlayerInput& in);
-    void stepWeapon(Player& p, const PlayerInput& in);
     void spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muzzle, float angle,
-                         float speed, std::uint16_t lifetime, std::int32_t damage, float knockback);
+                         float speed, std::uint16_t lifetime, std::int32_t damage, float knockback,
+                         std::uint8_t rewind = 0);
+    // Player `slot` as seen `rewind` ticks ago (current state if no history).
+    Vec2 rewoundPlayerPos(std::uint32_t slot, std::uint8_t rewind) const noexcept;
+    void recordPlayerHistory() noexcept;
     void stepProjectiles();
-    bool damagePlayer(Player& p, std::int32_t amount, Vec2 knockback);
+    // attackerSlot: the shooting player's slot, or kNoSlot for AI.
+    bool damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::uint8_t attackerSlot);
     void damageEnemy(Enemy& e, std::int32_t amount, Vec2 knockback, std::uint8_t killerSlot, Vec2 sourcePos);
+
+    // world.cpp: match flow
+    Vec2 pickSpawn(std::uint32_t forSlot);
+    void spawnPlayer(Player& p);
+    void stepMatch();
+    void endRound();
+    void startRound();
 
     // ai.cpp
     void stepEnemies();
@@ -211,6 +223,11 @@ private:
     void emit(const Event& e) { events_.push_back(e); }
 
     Tick tick_ = 0;
+    std::uint64_t seed_ = 1;
+    MatchRules rules_;
+    MatchPhase phase_ = MatchPhase::Playing;
+    std::uint32_t phaseTicks_ = 0;
+    std::uint16_t nextProjectileId_ = 0;
     Rng rng_;
     Tilemap map_;
     PlayerTuning playerTuning_;
@@ -220,6 +237,15 @@ private:
     std::vector<std::uint32_t> freeEnemySlots_;
     std::uint32_t enemiesAlive_ = 0;
     std::vector<Projectile> projectiles_;  // dense, swap-remove
+
+    // Lag compensation: alive player positions for the last kMaxRewindTicks+1
+    // states, indexed by state tick % size. Hashed (it affects future hits).
+    struct PlayerHistory {
+        std::array<Vec2, kMaxPlayers> pos{};
+        std::uint32_t aliveMask = 0; // bit i: slot i alive (and unteleported) in this state
+    };
+    static_assert(kMaxPlayers <= 32);
+    std::array<PlayerHistory, kMaxRewindTicks + 1> history_{};
 
     // Waves
     bool wavesEnabled_ = true;

@@ -19,13 +19,14 @@ include(Shaders)
 
 add_subdirectory(core)
 add_subdirectory(mapio)
+add_subdirectory(net)
+add_subdirectory(netclient)
+# Always: td_server_lib is used by the client (single player) and the tests;
+# the td_server/td_bots executables are gated by TD_BUILD_SERVER inside.
+add_subdirectory(server)
 
 if(TD_BUILD_CLIENT)
   add_subdirectory(client)
-endif()
-
-if(TD_BUILD_SERVER)
-  add_subdirectory(server)
 endif()
 
 if(TD_BUILD_TESTS)

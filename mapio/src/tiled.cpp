@@ -84,7 +84,10 @@ std::expected<MapData, std::string> parse(const json& root) {
                 Vec2 p{obj.value("x", 0.0f), obj.value("y", 0.0f)};
                 if (!obj.value("point", false)) p += Vec2{obj.value("width", 0.0f), obj.value("height", 0.0f)} * 0.5f;
                 const std::string kind = objectKind(obj);
-                if (kind == "player_spawn") out.tilemap.setSpawnPoint(p);
+                if (kind == "player_spawn") {
+                    if (out.tilemap.playerSpawns().empty()) out.tilemap.setSpawnPoint(p);
+                    out.tilemap.addPlayerSpawn(p);
+                }
                 else if (kind == "enemy_spawn") out.tilemap.addEnemySpawn(p);
             }
         }

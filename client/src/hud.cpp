@@ -17,6 +17,7 @@ constexpr gpu::Color kTextDim{150, 148, 138, 255};
 constexpr gpu::Color kAccent{226, 190, 96, 255};
 constexpr gpu::Color kDanger{214, 62, 52, 255};
 constexpr gpu::Color kHealth{186, 196, 170, 255};
+constexpr float kKillFeedSeconds = 6.0f;
 
 // Formats into a stack buffer; std::format_to_n never allocates for these types.
 template <std::size_t N, class... Args>
@@ -29,54 +30,98 @@ std::uint8_t alpha(float t) noexcept {
     return static_cast<std::uint8_t>(std::lround(std::clamp(t, 0.0f, 1.0f) * 255.0f));
 }
 
+gpu::Color withAlpha(gpu::Color c, float a) noexcept { return {c.r, c.g, c.b, alpha(a)}; }
+
+std::string_view nameOf(const netclient::ViewState& v, std::uint8_t slot) noexcept {
+    if (slot >= v.names.size()) return "?";
+    const std::string_view n = v.names[slot].view();
+    return n.empty() ? std::string_view{"?"} : n;
+}
+
+std::uint32_t secondsCeil(std::uint32_t ticks) noexcept { return (ticks + kTickRate - 1) / kTickRate; }
+
+// Active players sorted by score (kills desc, deaths asc, slot). Returns the count.
+std::size_t ranking(const netclient::ViewState& v, std::array<std::uint8_t, World::kMaxPlayers>& out) noexcept {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < v.players.size(); ++i)
+        if (v.players[i].active) out[n++] = static_cast<std::uint8_t>(i);
+    std::sort(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(n), [&](std::uint8_t a, std::uint8_t b) {
+        const Player& pa = v.players[a];
+        const Player& pb = v.players[b];
+        if (pa.kills != pb.kills) return pa.kills > pb.kills;
+        if (pa.deaths != pb.deaths) return pa.deaths < pb.deaths;
+        return a < b;
+    });
+    return n;
+}
+
 } // namespace
 
 void Hud::reset() noexcept { *this = Hud{}; }
 
-void Hud::showBanner(const char* text, std::uint32_t number, float seconds) noexcept {
-    const std::size_t n = banner_.size() - 1;
-    const auto res = number > 0 ? std::format_to_n(banner_.data(), n, "{} {}", text, number)
-                                : std::format_to_n(banner_.data(), n, "{}", text);
-    *res.out = '\0';
+void Hud::showBanner(std::string_view text, float seconds) noexcept {
+    const std::size_t n = std::min(text.size(), banner_.size() - 1);
+    std::copy_n(text.data(), n, banner_.data());
+    banner_[n] = '\0';
     bannerTime_ = bannerDuration_ = seconds;
 }
 
-void Hud::onEvent(const Event& e, EntityId localPlayer) noexcept {
+void Hud::onEvent(const Event& e, std::uint8_t localSlot) noexcept {
+    const bool local = e.team == Team::Player && e.entity.index == localSlot;
+    std::array<char, 32> buf{};
     switch (e.type) {
     case EventType::WaveStarted:
-        showBanner("WAVE", static_cast<std::uint32_t>(e.value), 2.0f);
+        showBanner(fmt(buf, "WAVE {}", e.value), 2.0f);
         break;
     case EventType::WaveCleared:
-        showBanner("WAVE CLEARED", 0, 2.0f);
+        showBanner("WAVE CLEARED", 2.0f);
+        break;
+    case EventType::RoundStarted:
+        showBanner("FIGHT", 1.5f);
+        kills_ = {};
+        killCount_ = 0;
         break;
     case EventType::PlayerHurt:
-        if (e.entity == localPlayer) {
+        if (local) {
             damageFlash_ = 1.0f;
             hpPulse_ = 1.0f;
         }
         break;
-    case EventType::PlayerDied:
-        if (e.entity == localPlayer) {
-            localDead_ = true;
-            gameOverTime_ = 0.0f;
-        }
+    case EventType::PlayerKilled: {
+        if (local) killedBy_ = static_cast<std::uint8_t>(e.value);
+        std::move_backward(kills_.begin(), kills_.end() - 1, kills_.end());
+        kills_[0] = {static_cast<std::uint8_t>(e.value), static_cast<std::uint8_t>(e.entity.index), 0.0f};
+        killCount_ = std::min(killCount_ + 1, kKillFeed);
         break;
+    }
     default:
         break;
     }
 }
 
-void Hud::update(float dt) noexcept {
+void Hud::update(float dt, const netclient::ViewState& view) noexcept {
+    time_ += dt;
     bannerTime_ = std::max(0.0f, bannerTime_ - dt);
     damageFlash_ = std::max(0.0f, damageFlash_ - dt * 3.0f);
     hpPulse_ = std::max(0.0f, hpPulse_ - dt * 4.0f);
-    if (localDead_) gameOverTime_ += dt;
+    for (std::size_t i = 0; i < killCount_; ++i) kills_[i].age += dt;
+    while (killCount_ > 0 && kills_[killCount_ - 1].age > kKillFeedSeconds) --killCount_;
+
+    const Player* p = view.local();
+    const bool dead = p && p->active && !p->alive;
+    if (dead && !localDead_) deadTime_ = 0.0f;
+    localDead_ = dead;
+    if (localDead_) deadTime_ += dt;
 }
 
-void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const World& world, EntityId localPlayer,
-               Vec2 view, bool paused) const {
+void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v,
+               const Options& opt) const {
+    const Vec2 view = opt.viewSize;
+    const Player* lp = v.local();
+    if (!lp) return;
+    const Player& p = *lp;
+    const bool dm = v.rules.mode == GameMode::Deathmatch;
     std::array<char, 48> buf{};
-    const Player& p = world.players()[localPlayer.index];
     const WeaponDef& wd = weaponDef(p.weapon);
 
     // Damage flash: red tint over the whole view.
@@ -86,80 +131,190 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const World& worl
 
     const float bottom = view.y - 6.0f;
 
-    // Health, bottom-left: number + bar. Low health turns the bar red.
-    {
-        const int maxHp = world.playerTuning().maxHp;
-        const int hp = std::max(0, p.hp);
-        const float frac = static_cast<float>(hp) / static_cast<float>(maxHp);
-        const gpu::Color barColor = frac <= 0.3f ? kDanger : kHealth;
-        const float bump = std::round(hpPulse_ * -2.0f);
-        constexpr float kBarW = 64.0f;
-        ui::drawText(batch, atlas, fmt(buf, "{}", hp), {6.0f, bottom - 16.0f + bump}, frac <= 0.3f ? kDanger : kText, 2);
-        ui::drawText(batch, atlas, "HP", {6.0f + ui::textWidth(fmt(buf, "{}", hp), 2) + 3.0f, bottom - 11.0f},
-                     kTextDim);
-        batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
-        batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {std::round(kBarW * frac), 3.0f}, barColor);
+    if (p.alive) {
+        // Health, bottom-left: number + bar. Low health turns the bar red.
+        {
+            const int maxHp = opt.tuning.maxHp;
+            const int hp = std::max(0, p.hp);
+            const float frac = static_cast<float>(hp) / static_cast<float>(maxHp);
+            const gpu::Color barColor = frac <= 0.3f ? kDanger : kHealth;
+            const float bump = std::round(hpPulse_ * -2.0f);
+            constexpr float kBarW = 64.0f;
+            ui::drawText(batch, atlas, fmt(buf, "{}", hp), {6.0f, bottom - 16.0f + bump}, frac <= 0.3f ? kDanger : kText, 2);
+            ui::drawText(batch, atlas, "HP", {6.0f + ui::textWidth(fmt(buf, "{}", hp), 2) + 3.0f, bottom - 11.0f},
+                         kTextDim);
+            batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
+            batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {std::round(kBarW * frac), 3.0f}, barColor);
+        }
+
+        // Weapon + ammo, bottom-right: rounds in the magazine large, capacity small.
+        {
+            const float right = view.x - 6.0f;
+            ui::drawText(batch, atlas, wd.name, {right - ui::textWidth(wd.name), bottom - 26.0f}, kTextDim);
+            if (p.reloadTicks > 0) {
+                const float total = static_cast<float>(std::max<std::uint16_t>(p.reloadTotal, 1));
+                const float t = 1.0f - static_cast<float>(p.reloadTicks) / total;
+                constexpr float kBarW = 48.0f;
+                ui::drawText(batch, atlas, "RELOADING", {right - ui::textWidth("RELOADING"), bottom - 14.0f}, kAccent);
+                batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
+                batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {std::round(kBarW * t), 3.0f},
+                               kAccent);
+            } else {
+                const std::string_view cap = fmt(buf, "/{}", wd.magazine);
+                const float capW = ui::textWidth(cap);
+                ui::drawText(batch, atlas, cap, {right - capW, bottom - 5.0f}, kTextDim);
+                const gpu::Color c = p.ammo == 0 ? kDanger : (p.ammo <= wd.magazine / 4 ? kAccent : kText);
+                const std::string_view s = fmt(buf, "{}", p.ammo);
+                ui::drawText(batch, atlas, s, {right - capW - 2.0f - ui::textWidth(s, 2), bottom - 10.0f}, c, 2);
+            }
+        }
     }
 
-    // Wave + enemies, top-left.
-    if (world.wave() > 0) {
-        ui::drawText(batch, atlas, fmt(buf, "WAVE {}", world.wave()), {6, 6}, kAccent);
-        const std::uint32_t remaining = world.enemiesAlive() + world.enemiesPendingSpawn();
-        ui::drawText(batch, atlas, fmt(buf, "HOSTILES {}", remaining), {6, 14}, kTextDim);
-    }
-
-    // Kills, top-right.
-    {
+    if (dm) {
+        drawDeathmatch(batch, atlas, v, view);
+    } else {
+        // Wave + enemies, top-left; kills, top-right.
+        if (v.wave > 0) {
+            ui::drawText(batch, atlas, fmt(buf, "WAVE {}", v.wave), {6, 6}, kAccent);
+            ui::drawText(batch, atlas, fmt(buf, "HOSTILES {}", v.enemiesRemaining), {6, 14}, kTextDim);
+        }
         const std::string_view s = fmt(buf, "KILLS {}", p.kills);
         ui::drawText(batch, atlas, s, {view.x - 6.0f - ui::textWidth(s), 6.0f}, kTextDim);
     }
 
-    // Weapon + ammo, bottom-right: rounds in the magazine large, capacity small.
-    {
-        const float right = view.x - 6.0f;
-        ui::drawText(batch, atlas, wd.name, {right - ui::textWidth(wd.name), bottom - 26.0f}, kTextDim);
-        if (p.reloadTicks > 0) {
-            const float total = static_cast<float>(std::max<std::uint16_t>(p.reloadTotal, 1));
-            const float t = 1.0f - static_cast<float>(p.reloadTicks) / total;
-            constexpr float kBarW = 48.0f;
-            ui::drawText(batch, atlas, "RELOADING", {right - ui::textWidth("RELOADING"), bottom - 14.0f}, kAccent);
-            batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
-            batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {std::round(kBarW * t), 3.0f},
-                           kAccent);
-        } else {
-            const std::string_view cap = fmt(buf, "/{}", wd.magazine);
-            const float capW = ui::textWidth(cap);
-            ui::drawText(batch, atlas, cap, {right - capW, bottom - 5.0f}, kTextDim);
-            const gpu::Color c = p.ammo == 0 ? kDanger : (p.ammo <= wd.magazine / 4 ? kAccent : kText);
-            const std::string_view s = fmt(buf, "{}", p.ammo);
-            ui::drawText(batch, atlas, s, {right - capW - 2.0f - ui::textWidth(s, 2), bottom - 10.0f}, c, 2);
-        }
-    }
-
     // Centre banner: quick fade in, hold, fade out.
-    if (bannerTime_ > 0.0f && !localDead_) {
+    if (bannerTime_ > 0.0f && !localDead_ && v.phase == MatchPhase::Playing) {
         const float elapsed = bannerDuration_ - bannerTime_;
         const float a = std::min({elapsed * 6.0f, bannerTime_ * 2.0f, 1.0f});
         ui::drawTextCentered(batch, atlas, banner_.data(), view.x * 0.5f, std::round(view.y * 0.28f),
                              {255, 255, 255, alpha(a)}, 3);
     }
 
-    if (localDead_) {
-        const float t = std::min(1.0f, gameOverTime_ * 1.5f);
+    const float cx = view.x * 0.5f;
+    const float cy = std::round(view.y * 0.5f);
+    if (dm && v.phase == MatchPhase::Intermission) {
+        batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 170});
+        std::array<std::uint8_t, World::kMaxPlayers> order{};
+        const std::size_t n = ranking(v, order);
+        const bool draw = n == 0 || (n > 1 && v.players[order[0]].kills == v.players[order[1]].kills);
+        const std::string_view title = draw ? std::string_view{"DRAW"} : fmt(buf, "{} WINS", nameOf(v, order[0]));
+        ui::drawTextCentered(batch, atlas, title, cx, 28.0f, n > 0 && order[0] == v.localSlot && !draw ? kAccent : gpu::kWhite, 3);
+        drawScoreboard(batch, atlas, v, view, 56.0f);
+        // phaseTicks counts down during intermission.
+        ui::drawTextCentered(batch, atlas, fmt(buf, "NEXT ROUND IN {}", secondsCeil(v.phaseTicks)), cx, view.y - 20.0f,
+                             kTextDim);
+    } else if (localDead_ && dm) {
+        const float t = std::min(1.0f, deadTime_ * 2.0f);
+        batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, alpha(t * 0.35f)});
+        const std::string_view by = killedBy_ == kNoSlot || killedBy_ == v.localSlot
+                                        ? std::string_view{"YOU DIED"}
+                                        : fmt(buf, "KILLED BY {}", nameOf(v, killedBy_));
+        ui::drawTextCentered(batch, atlas, by, cx, cy - 28.0f, withAlpha(kDanger, t), 2);
+        std::array<char, 32> b2{};
+        ui::drawTextCentered(batch, atlas, fmt(b2, "RESPAWN IN {}", secondsCeil(p.respawnTicks)), cx, cy - 8.0f,
+                             withAlpha(kText, t));
+    } else if (localDead_) {
+        const float t = std::min(1.0f, deadTime_ * 1.5f);
         batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, alpha(t * 0.6f)});
-        const float cy = std::round(view.y * 0.5f);
-        ui::drawTextCentered(batch, atlas, "GAME OVER", view.x * 0.5f, cy - 30.0f, {kDanger.r, kDanger.g, kDanger.b, alpha(t)}, 4);
-        ui::drawTextCentered(batch, atlas, fmt(buf, "WAVE {}   KILLS {}", world.wave(), p.kills), view.x * 0.5f,
-                             cy + 2.0f, {255, 255, 255, alpha(t)}, 2);
-        if (gameOverTime_ > 1.0f && std::fmod(gameOverTime_, 1.0f) < 0.7f) {
-            ui::drawTextCentered(batch, atlas, "PRESS R TO RESTART", view.x * 0.5f, cy + 24.0f, kAccent);
+        ui::drawTextCentered(batch, atlas, "GAME OVER", cx, cy - 30.0f, withAlpha(kDanger, t), 4);
+        ui::drawTextCentered(batch, atlas, fmt(buf, "WAVE {}   KILLS {}", v.wave, p.kills), cx, cy + 2.0f,
+                             {255, 255, 255, alpha(t)}, 2);
+        if (deadTime_ > 1.0f && v.gameOver && std::fmod(deadTime_, 1.0f) < 0.7f) {
+            ui::drawTextCentered(batch, atlas, "PRESS R TO RESTART", cx, cy + 24.0f, kAccent);
         }
-    } else if (paused) {
-        batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 150});
-        const float cy = std::round(view.y * 0.5f);
-        ui::drawTextCentered(batch, atlas, "PAUSED", view.x * 0.5f, cy - 16.0f, gpu::kWhite, 3);
-        ui::drawTextCentered(batch, atlas, "ESC RESUME    Q QUIT", view.x * 0.5f, cy + 6.0f, kTextDim);
     }
+
+    if (dm && opt.showScores && v.phase == MatchPhase::Playing) {
+        batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 120});
+        drawScoreboard(batch, atlas, v, view, 40.0f);
+    }
+
+    if (opt.paused) {
+        batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 150});
+        ui::drawTextCentered(batch, atlas, opt.online ? "MENU" : "PAUSED", cx, cy - 16.0f, gpu::kWhite, 3);
+        ui::drawTextCentered(batch, atlas, opt.online ? "ESC RESUME    Q DISCONNECT" : "ESC RESUME    Q QUIT", cx,
+                             cy + 6.0f, kTextDim);
+    }
+}
+
+void Hud::drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v,
+                         Vec2 view) const {
+    std::array<char, 48> buf{};
+    const Player& p = v.players[v.localSlot];
+
+    // Top-left: frags, rank.
+    std::array<std::uint8_t, World::kMaxPlayers> order{};
+    const std::size_t n = ranking(v, order);
+    std::size_t rank = 1;
+    for (std::size_t i = 0; i < n; ++i)
+        if (order[i] == v.localSlot) rank = i + 1;
+    if (v.rules.fragLimit > 0)
+        ui::drawText(batch, atlas, fmt(buf, "FRAGS {}/{}", p.kills, v.rules.fragLimit), {6, 6}, kAccent);
+    else
+        ui::drawText(batch, atlas, fmt(buf, "FRAGS {}", p.kills), {6, 6}, kAccent);
+    ui::drawText(batch, atlas, fmt(buf, "RANK {}/{}  DEATHS {}", rank, n, p.deaths), {6, 14}, kTextDim);
+
+    // Top-centre: round clock.
+    if (v.rules.timeLimitTicks > 0 && v.phase == MatchPhase::Playing) {
+        const std::uint32_t s = secondsCeil(v.roundTicksLeft());
+        const gpu::Color c = s <= 30 ? kDanger : kText;
+        ui::drawTextCentered(batch, atlas, fmt(buf, "{}:{:02}", s / 60, s % 60), view.x * 0.5f, 6.0f, c);
+    }
+
+    // Top-right: kill feed, newest on top.
+    float y = 6.0f;
+    for (std::size_t i = 0; i < killCount_; ++i) {
+        const Kill& k = kills_[i];
+        const float a = std::min(1.0f, (kKillFeedSeconds - k.age) * 2.0f);
+        const bool involvesMe = k.killer == v.localSlot || k.victim == v.localSlot;
+        const gpu::Color c = withAlpha(involvesMe ? kAccent : kText, a);
+        const std::string_view s = k.killer == kNoSlot || k.killer == k.victim
+                                       ? fmt(buf, "{} DIED", nameOf(v, k.victim))
+                                       : fmt(buf, "{} > {}", nameOf(v, k.killer), nameOf(v, k.victim));
+        ui::drawText(batch, atlas, s, {view.x - 6.0f - ui::textWidth(s), y}, c);
+        y += 8.0f;
+    }
+}
+
+void Hud::drawScoreboard(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v, Vec2 view,
+                         float top) const {
+    std::array<char, 24> buf{};
+    std::array<std::uint8_t, World::kMaxPlayers> order{};
+    const std::size_t n = ranking(v, order);
+    constexpr float kWidth = 200.0f;
+    constexpr float kRow = 9.0f;
+    const float left = std::round((view.x - kWidth) * 0.5f);
+    const float colKills = left + 140.0f;
+    const float colDeaths = left + 175.0f;
+
+    batch.drawRect(gpu::Layer::Ui, atlas, {left - 6.0f, top - 4.0f},
+                   {kWidth + 12.0f, kRow * static_cast<float>(n + 1) + 8.0f}, {0, 0, 0, 140});
+    ui::drawText(batch, atlas, "PLAYER", {left, top}, kTextDim);
+    ui::drawText(batch, atlas, "K", {colKills, top}, kTextDim);
+    ui::drawText(batch, atlas, "D", {colDeaths, top}, kTextDim);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::uint8_t slot = order[i];
+        const Player& p = v.players[slot];
+        const float y = top + kRow * static_cast<float>(i + 1);
+        const gpu::Color c = slot == v.localSlot ? kAccent : kText;
+        ui::drawText(batch, atlas, fmt(buf, "{}. {}", i + 1, nameOf(v, slot)), {left, y}, c);
+        ui::drawText(batch, atlas, fmt(buf, "{}", p.kills), {colKills, y}, c);
+        ui::drawText(batch, atlas, fmt(buf, "{}", p.deaths), {colDeaths, y}, c);
+    }
+}
+
+void Hud::drawConnection(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, std::string_view title,
+                         std::string_view detail, bool canQuit) const {
+    batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 255});
+    const float cx = view.x * 0.5f;
+    const float cy = std::round(view.y * 0.5f);
+    // Animated dots while waiting.
+    std::array<char, 48> buf{};
+    const int dots = canQuit ? 0 : static_cast<int>(time_ * 3.0f) % 4;
+    const std::string_view t = fmt(buf, "{}{}", title, std::string_view{"..."}.substr(0, static_cast<std::size_t>(dots)));
+    ui::drawTextCentered(batch, atlas, t, cx, cy - 20.0f, canQuit ? kDanger : gpu::kWhite, 2);
+    ui::drawTextCentered(batch, atlas, detail, cx, cy, kTextDim);
+    ui::drawTextCentered(batch, atlas, canQuit ? "Q QUIT" : "ESC CANCEL", cx, cy + 20.0f, kTextDim);
 }
 
 } // namespace td

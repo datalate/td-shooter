@@ -6,10 +6,10 @@
 
 #include "app.hpp"
 
-SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
+SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     auto* app = new td::App();
     *appstate = app;
-    return app->init() ? SDL_APP_CONTINUE : SDL_APP_FAILURE;
+    return app->init(argc, argv) ? SDL_APP_CONTINUE : SDL_APP_FAILURE;
 }
 
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {

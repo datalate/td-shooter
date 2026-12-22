@@ -39,3 +39,15 @@ FetchContent_Declare(nlohmann_json
   URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
   FIND_PACKAGE_ARGS 3.11 CONFIG)
 FetchContent_MakeAvailable(nlohmann_json)
+
+# ENet: UDP transport for multiplayer. Only net/src/enet_transport.cpp sees it.
+# Built with its own flags (not our strict warning set).
+FetchContent_Declare(enet
+  GIT_REPOSITORY https://github.com/lsalzman/enet.git
+  GIT_TAG        v1.3.18
+  GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(enet)
+target_include_directories(enet SYSTEM INTERFACE "${enet_SOURCE_DIR}/include")
+if(WIN32)
+  target_link_libraries(enet INTERFACE ws2_32 winmm)
+endif()

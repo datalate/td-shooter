@@ -17,6 +17,18 @@ int Tilemap::toTile(float worldCoord) noexcept {
     return static_cast<int>(std::floor(worldCoord / kTileSize));
 }
 
+std::uint64_t Tilemap::contentHash() const noexcept {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    const auto mix = [&h](std::uint64_t byte) {
+        h ^= byte;
+        h *= 0x100000001b3ULL;
+    };
+    for (int i = 0; i < 4; ++i) mix((static_cast<std::uint32_t>(width_) >> (i * 8)) & 0xffu);
+    for (int i = 0; i < 4; ++i) mix((static_cast<std::uint32_t>(height_) >> (i * 8)) & 0xffu);
+    for (const Tile t : tiles_) mix(static_cast<std::uint64_t>(t));
+    return h;
+}
+
 bool overlapsSolid(const Tilemap& map, const Aabb& box) noexcept {
     const int x0 = Tilemap::toTile(box.minX());
     const int x1 = Tilemap::toTile(box.maxX() - kSkin);

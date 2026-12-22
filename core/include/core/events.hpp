@@ -9,12 +9,14 @@ namespace td {
 
 enum class Team : std::uint8_t { Player, Enemy };
 
+inline constexpr std::uint8_t kNoSlot = 0xff; // "no player" (AI, the world)
+
 enum class EventType : std::uint8_t {
     Shot,              // pos = muzzle, dir = shot direction, value = owner slot (0xff = enemy)
     DryFire,           // tried to shoot with an empty magazine
     ReloadStarted,     // value = 1 for an empty reload (bolt release at the end)
     ReloadFinished,    // value = 1 for an empty reload
-    ProjectileHitWall, // pos = impact, dir = surface normal
+    ProjectileHitWall, // pos = impact, dir = surface normal, value = owner slot (kNoSlot = enemy)
     EnemyHurt,         // pos = enemy, dir = hit direction, value = remaining hp
     EnemyDied,         // value = EnemyType
     EnemySpawned,      // value = EnemyType
@@ -22,6 +24,10 @@ enum class EventType : std::uint8_t {
     PlayerDied,
     WaveStarted,       // value = wave number
     WaveCleared,       // value = wave number
+    PlayerKilled,      // entity = victim, value = killer slot (kNoSlot = AI / world)
+    PlayerSpawned,     // entity = player, pos = spawn point
+    RoundStarted,
+    RoundEnded,        // value = winner slot (kNoSlot = nobody)
 };
 
 // Something that happened during a tick. The client consumes these for audio,

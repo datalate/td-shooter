@@ -77,7 +77,11 @@ rect(30, 35, 32, 35, False)
 rect(10, 19, 10, 26)
 rect(53, 18, 53, 25)
 
-player_spawn = (31.5, 21.5)  # tile coords (centre of the plaza)
+player_spawn = (31.5, 21.5)  # tile coords (centre of the plaza); the single-player spawn
+# Extra player spawns for deathmatch, spread around the map (the server picks the
+# one farthest from living opponents).
+dm_spawns = [(11.5, 7.5), (50.5, 9.5), (8.5, 33.5), (52.5, 36.5), (31.5, 12.5), (31.5, 31.5),
+             (5.5, 22.5), (58.5, 22.5), (20.5, 2.5), (43.5, 41.5), (22.5, 21.5), (41.5, 21.5)]
 enemy_spawns = [(2.5, 2.5), (31.5, 2.5), (61.5, 2.5), (2.5, 21.5), (61.5, 21.5),
                 (2.5, 41.5), (31.5, 41.5), (61.5, 41.5), (11.5, 9.5), (48.5, 37.5)]
 
@@ -95,9 +99,10 @@ def reachable_from(sx, sy):
 
 
 reach = reachable_from(int(player_spawn[0]), int(player_spawn[1]))
-for sx, sy in enemy_spawns:
-    if (int(sx), int(sy)) not in reach:
-        sys.exit(f"enemy spawn {sx},{sy} is unreachable or inside a wall")
+for kind, spawns in (("enemy", enemy_spawns), ("player", dm_spawns)):
+    for sx, sy in spawns:
+        if (int(sx), int(sy)) not in reach:
+            sys.exit(f"{kind} spawn {sx},{sy} is unreachable or inside a wall")
 
 def pick(table):
     """Weighted choice from [(weight, value), ...]."""
@@ -187,8 +192,10 @@ def point(obj_id, kind, tx, ty):
             "visible": True, "x": tx * 16, "y": ty * 16, "width": 0, "height": 0}
 
 
+# The first player_spawn is the single-player spawn; all of them are used in deathmatch.
 objects = [point(1, "player_spawn", *player_spawn)]
-objects += [point(i + 2, "enemy_spawn", *p) for i, p in enumerate(enemy_spawns)]
+objects += [point(len(objects) + 1, "enemy_spawn", *p) for p in enemy_spawns]
+objects += [point(len(objects) + i + 1, "player_spawn", *p) for i, p in enumerate(dm_spawns)]
 
 def tile_layer(layer_id, name, data):
     return {"id": layer_id, "name": name, "type": "tilelayer", "x": 0, "y": 0, "width": W,
@@ -218,4 +225,4 @@ tmj = {
 
 out = Path(__file__).resolve().parent.parent / "assets" / "maps" / "arena.tmj"
 out.write_text(json.dumps(tmj, separators=(",", ":")) + "\n")
-print(f"wrote {out} ({W}x{H}, {len(enemy_spawns)} enemy spawns)")
+print(f"wrote {out} ({W}x{H}, {len(enemy_spawns)} enemy spawns, {1 + len(dm_spawns)} player spawns)")

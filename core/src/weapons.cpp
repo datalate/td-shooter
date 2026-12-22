@@ -9,87 +9,56 @@
 
 namespace td {
 
-using detail::approach;
-using detail::decrement;
 
 void World::stepPlayer(Player& p, const PlayerInput& in) {
-    const PlayerTuning& t = playerTuning_;
-    decrement(p.invulnTicks);
-
-    // Clamp analog input to the unit circle (no faster diagonals).
-    Vec2 dir{std::clamp(in.moveX, -1.0f, 1.0f), std::clamp(in.moveY, -1.0f, 1.0f)};
-    if (lengthSq(dir) > 1.0f) dir = normalizeOrZero(dir);
-
-    const bool moving = lengthSq(dir) > 0.0f;
-    const bool overspeed = lengthSq(p.vel) > t.maxSpeed * t.maxSpeed * 1.01f; // knockback
-    const float rate = (moving && !overspeed) ? t.acceleration : t.friction;
-    const float maxSpeed = t.maxSpeed * (in.has(InputButton::Walk) ? t.walkFactor : 1.0f);
-    p.vel = approach(p.vel, dir * maxSpeed, rate * kTickDt);
-
-    const Vec2 expected = p.pos + p.vel * kTickDt;
-    const Vec2 newPos = moveAndCollide(map_, p.bounds(t), p.vel * kTickDt);
-    // Kill velocity on blocked axes so we don't "stick" pressing into walls.
-    if (newPos.x != expected.x) p.vel.x = 0.0f;
-    if (newPos.y != expected.y) p.vel.y = 0.0f;
-    p.pos = newPos;
-    p.aim = in.aimAngle;
-
-    stepWeapon(p, in);
-}
-
-void World::stepWeapon(Player& p, const PlayerInput& in) {
-    const WeaponDef& w = weaponDef(p.weapon);
-    decrement(p.fireCooldown);
-    if (p.ticksSinceShot < 0xffff) ++p.ticksSinceShot;
-    if (p.ticksSinceShot > w.fireInterval + 1) p.bloom = std::max(0.0f, p.bloom - w.spreadRecovery);
-
-    if (p.reloadTicks > 0) {
-        if (--p.reloadTicks == 0) {
-            // Tactical reload keeps the chambered round: magazine + 1.
-            const bool empty = p.ammo == 0;
-            p.ammo = empty ? w.magazine : w.magazine + 1;
-            emit({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, empty ? 1 : 0});
-        }
-        return;
-    }
-
-    const bool wantsReload = in.has(InputButton::Reload) && p.ammo <= w.magazine;
-    if (wantsReload || (in.has(InputButton::Fire) && p.ammo <= 0 && p.fireCooldown == 0)) {
-        const bool empty = p.ammo == 0;
-        p.reloadTicks = p.reloadTotal = empty ? w.emptyReloadTicks : w.reloadTicks;
-        emit({EventType::ReloadStarted, Team::Player, p.id, p.pos, {}, empty ? 1 : 0});
-        return;
-    }
-
-    if (in.has(InputButton::Fire) && p.fireCooldown == 0 && p.ammo > 0) {
-        const float speedFraction = length(p.vel) / playerTuning_.maxSpeed;
-        const float spread = currentSpread(w, p.bloom, speedFraction);
-        // Triangular distribution: most shots land near the centre of the cone.
-        const float offset = spread * (rng_.nextFloat() + rng_.nextFloat() - 1.0f);
-        const Vec2 muzzle = p.pos + fromAngle(in.aimAngle) * w.muzzleOffset;
-        spawnProjectile(Team::Player, static_cast<std::uint8_t>(p.id.index), p.pos, muzzle, in.aimAngle + offset,
-                        w.bulletSpeed, w.bulletLifetime, w.damage, w.knockback);
-        --p.ammo;
+    PlayerSimOutput out;
+    simulatePlayer(p, in, tick_, seed_, map_, playerTuning_, out);
+    for (std::uint8_t i = 0; i < out.eventCount; ++i) emit(out.events[i]);
+    if (out.fired) {
+        const WeaponDef& w = weaponDef(p.weapon);
+        // This step produces state tick_+1; the shooter was looking at state viewTick.
+        std::uint8_t rewind = 0;
+        if (in.viewTick != 0 && in.viewTick <= tick_ + 1)
+            rewind = static_cast<std::uint8_t>(std::min<Tick>(tick_ + 1 - in.viewTick, kMaxRewindTicks));
+        spawnProjectile(Team::Player, static_cast<std::uint8_t>(p.id.index), out.shot.origin, out.shot.muzzle,
+                        out.shot.angle, w.bulletSpeed, w.bulletLifetime, w.damage, w.knockback, rewind);
         // Gunfire is loud: everyone nearby comes to look, walls muffle it somewhat.
         makeNoise(p.pos, w.noiseRadius, w.noiseRadius * 0.6f);
-        p.fireCooldown = w.fireInterval;
-        p.ticksSinceShot = 0;
-        p.bloom = std::min(w.spreadMax - w.spreadMin, p.bloom + w.spreadPerShot);
     }
 }
 
 void World::spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muzzle, float angle,
-                            float speed, std::uint16_t lifetime, std::int32_t damage, float knockback) {
+                            float speed, std::uint16_t lifetime, std::int32_t damage, float knockback,
+                            std::uint8_t rewind) {
     const Vec2 dir = fromAngle(angle);
     emit({EventType::Shot, team, {}, muzzle, dir, owner});
 
     // Muzzle inside a wall (hugging it): impact right there, no projectile.
     if (const auto hit = raycastTiles(map_, origin, muzzle)) {
-        emit({EventType::ProjectileHitWall, team, {}, hit->point, hit->normal});
+        emit({EventType::ProjectileHitWall, team, {}, hit->point, hit->normal, team == Team::Player ? owner : kNoSlot});
         return;
     }
     if (projectiles_.size() >= kMaxProjectiles) return;
-    projectiles_.push_back(Projectile{muzzle, muzzle, muzzle, dir * speed, team, owner, lifetime, damage, knockback});
+    projectiles_.push_back(
+        Projectile{muzzle, muzzle, muzzle, dir * speed, team, owner, lifetime, nextProjectileId_++, rewind, damage,
+                   knockback});
+}
+
+Vec2 World::rewoundPlayerPos(std::uint32_t slot, std::uint8_t rewind) const noexcept {
+    // Called mid-step: players have already moved to state tick_+1.
+    if (rewind == 0 || rewind > kMaxRewindTicks) return players_[slot].pos;
+    const PlayerHistory& h = history_[(tick_ + 1 - rewind) % history_.size()];
+    return (h.aliveMask >> slot) & 1u ? h.pos[slot] : players_[slot].pos;
+}
+
+void World::recordPlayerHistory() noexcept {
+    PlayerHistory& h = history_[tick_ % history_.size()];
+    h.aliveMask = 0;
+    for (std::uint32_t i = 0; i < players_.size(); ++i) {
+        const Player& p = players_[i];
+        h.pos[i] = p.pos;
+        if (p.active && p.alive) h.aliveMask |= 1u << i;
+    }
 }
 
 void World::stepProjectiles() {
@@ -103,8 +72,22 @@ void World::stepProjectiles() {
 
         const auto wallHit = raycastTiles(map_, from, to);
         float bestT = wallHit ? wallHit->t : std::numeric_limits<float>::max();
-        bool hitEntity = false;
+        enum class Hit : std::uint8_t { None, Enemy, Player } hit = Hit::None;
         std::uint32_t hitIndex = 0;
+        // Players are tested where the shooter saw them (lag compensation);
+        // walls and enemies stay current.
+        const auto testPlayers = [&](std::uint32_t skipSlot, std::uint8_t rewind) {
+            for (std::uint32_t idx = 0; idx < players_.size(); ++idx) {
+                const Player& p = players_[idx];
+                if (!p.active || !p.alive || idx == skipSlot) continue;
+                const Aabb box{rewoundPlayerPos(idx, rewind), playerTuning_.halfExtents};
+                if (const auto t = segmentVsAabb(from, to, box); t && *t <= bestT) {
+                    bestT = *t;
+                    hit = Hit::Player;
+                    hitIndex = idx;
+                }
+            }
+        };
 
         if (pr.team == Team::Player) {
             const Aabb area{(from + to) * 0.5f,
@@ -115,33 +98,29 @@ void World::stepProjectiles() {
                 if (!e.alive) return;
                 if (const auto t = segmentVsAabb(from, to, e.bounds()); t && *t <= bestT) {
                     bestT = *t;
-                    hitEntity = true;
+                    hit = Hit::Enemy;
                     hitIndex = idx;
                 }
             });
+            // Deathmatch: everyone but the shooter is fair game.
+            if (rules_.mode == GameMode::Deathmatch) testPlayers(pr.ownerSlot, pr.rewind);
         } else {
-            for (std::uint32_t idx = 0; idx < players_.size(); ++idx) {
-                const Player& p = players_[idx];
-                if (!p.active || !p.alive) continue;
-                if (const auto t = segmentVsAabb(from, to, p.bounds(playerTuning_)); t && *t <= bestT) {
-                    bestT = *t;
-                    hitEntity = true;
-                    hitIndex = idx;
-                }
-            }
+            testPlayers(kNoSlot, 0);
         }
 
         bool remove = false;
-        if (hitEntity) {
+        if (hit != Hit::None) {
             const Vec2 dir = normalizeOrZero(pr.vel);
-            if (pr.team == Team::Player) {
+            if (hit == Hit::Enemy) {
                 damageEnemy(enemies_[hitIndex], pr.damage, dir * pr.knockback, pr.ownerSlot, pr.origin);
             } else {
-                damagePlayer(players_[hitIndex], pr.damage, dir * pr.knockback);
+                const std::uint8_t attacker = pr.team == Team::Player ? pr.ownerSlot : kNoSlot;
+                damagePlayer(players_[hitIndex], pr.damage, dir * pr.knockback, attacker);
             }
             remove = true;
         } else if (wallHit) {
-            emit({EventType::ProjectileHitWall, pr.team, {}, wallHit->point, wallHit->normal});
+            emit({EventType::ProjectileHitWall, pr.team, {}, wallHit->point, wallHit->normal,
+                  pr.team == Team::Player ? pr.ownerSlot : kNoSlot});
             remove = true;
         } else {
             pr.pos = to;
@@ -157,8 +136,9 @@ void World::stepProjectiles() {
     }
 }
 
-bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback) {
-    if (!p.alive || p.invulnTicks > 0) return false;
+bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::uint8_t attackerSlot) {
+    if (!p.alive || p.invulnTicks > 0 || p.spawnProtectTicks > 0) return false;
+    if (phase_ != MatchPhase::Playing) return false;
     p.hp -= amount;
     p.invulnTicks = playerTuning_.invulnTicks;
     p.vel += knockback;
@@ -169,7 +149,15 @@ bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback) {
         p.vel = {};
         p.reloadTicks = 0;
         p.reloadTotal = 0;
+        ++p.deaths;
         emit({EventType::PlayerDied, Team::Player, p.id, p.pos, {}, 0});
+        const bool byPlayer = attackerSlot < players_.size() && attackerSlot != p.id.index;
+        if (byPlayer) ++players_[attackerSlot].kills;
+        emit({EventType::PlayerKilled, Team::Player, p.id, p.pos, {}, byPlayer ? attackerSlot : kNoSlot});
+        if (rules_.mode == GameMode::Deathmatch) {
+            p.respawnTicks = rules_.respawnTicks;
+            if (byPlayer && rules_.fragLimit > 0 && players_[attackerSlot].kills >= rules_.fragLimit) endRound();
+        }
     }
     return true;
 }

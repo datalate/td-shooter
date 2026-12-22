@@ -14,13 +14,16 @@ constexpr float textWidth(std::string_view text, int scale = 1) noexcept {
 }
 constexpr float textHeight(int scale = 1) noexcept { return static_cast<float>(sprites::kGlyphH * scale); }
 
-// Draws text on the UI layer with its top-left at `pos` (snapped to whole pixels).
+// Draws text with its top-left at `pos` (snapped to whole pixels), on the UI
+// layer by default (world-space layers work too, e.g. name tags on Actors).
 // A 1-pixel dark drop shadow keeps it readable over any background.
 void drawText(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, std::string_view text, Vec2 pos,
-              gpu::Color color = gpu::kWhite, int scale = 1, bool shadow = true);
+              gpu::Color color = gpu::kWhite, int scale = 1, bool shadow = true,
+              gpu::Layer layer = gpu::Layer::Ui);
 
 // Same, horizontally centred on `centerX`.
 void drawTextCentered(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, std::string_view text, float centerX,
-                      float y, gpu::Color color = gpu::kWhite, int scale = 1, bool shadow = true);
+                      float y, gpu::Color color = gpu::kWhite, int scale = 1, bool shadow = true,
+                      gpu::Layer layer = gpu::Layer::Ui);
 
 } // namespace td::ui

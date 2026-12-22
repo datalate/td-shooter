@@ -3,11 +3,15 @@
 #include "assets.hpp"
 #include "core/weapons.hpp"
 #include "sprites.hpp"
+#include "text.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <format>
+#include <string>
 #include <string_view>
 
 namespace td {
@@ -38,13 +42,22 @@ constexpr float kVisionFovHalf = 0.96f;   // radians: ~110 degree cone
 constexpr float kVisionRange = 400.0f;    // px, beyond any screen corner
 constexpr float kVisionNearRadius = 26.0f; // px: you always sense what's right around you
 
+// Deathmatch: each player slot gets its own tint.
+constexpr std::array<gpu::Color, World::kMaxPlayers> kSlotTints{{
+    {255, 255, 255, 255}, {255, 150, 140, 255}, {150, 200, 255, 255}, {170, 240, 150, 255},
+    {255, 220, 120, 255}, {220, 160, 255, 255}, {120, 240, 230, 255}, {255, 170, 210, 255},
+    {200, 200, 160, 255}, {255, 190, 150, 255}, {170, 170, 255, 255}, {210, 255, 190, 255},
+    {240, 240, 180, 255}, {200, 150, 200, 255}, {150, 220, 190, 255}, {230, 200, 200, 255},
+}};
+
 Vec2 roundVec(Vec2 v) noexcept { return {std::round(v.x), std::round(v.y)}; }
 
 float angleOf(Vec2 v) noexcept { return std::atan2(v.y, v.x); }
 
 } // namespace
 
-bool App::init() {
+bool App::init(int argc, char* argv[]) {
+    if (!parseArgs(argc, argv)) return false;
     SDL_SetAppMetadata("TD Shooter", "0.1.0", "td-shooter");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
@@ -59,13 +72,51 @@ bool App::init() {
     audio_.init(); // optional: the game runs silent without an audio device
     vfx_.init(4096);
     sorted_.reserve(World::kMaxPlayers + World::kMaxEnemies);
+    enemyAge_.fill(kEnemyFadeIn);
 
     loadMap();
-    gameSeed_ = SDL_GetPerformanceCounter();
-    startGame();
+    cameraBase_ = map_.tilemap.spawnPoint();
+    renderer_.camera().position = cameraBase_;
+    if (!online_) startLocalServer();
+    connect();
 
     perfFreq_ = static_cast<double>(SDL_GetPerformanceFrequency());
     lastCounter_ = SDL_GetPerformanceCounter();
+    return true;
+}
+
+bool App::parseArgs(int argc, char* argv[]) {
+    if (const char* user = SDL_getenv("USER")) playerName_ = user;
+    else if (const char* username = SDL_getenv("USERNAME")) playerName_ = username;
+    if (playerName_.empty()) playerName_ = "player";
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        const bool hasValue = i + 1 < argc;
+        if (arg == "--connect" && hasValue) {
+            const std::string_view v = argv[++i];
+            const auto colon = v.rfind(':');
+            host_ = std::string(v.substr(0, colon));
+            port_ = net::kDefaultPort;
+            if (colon != std::string_view::npos) {
+                const std::string portStr(v.substr(colon + 1));
+                char* endp = nullptr;
+                const unsigned long port = std::strtoul(portStr.c_str(), &endp, 10);
+                if (portStr.empty() || *endp != '\0' || port == 0 || port > 65535) {
+                    SDL_Log("bad port in --connect %s", argv[i]);
+                    return false;
+                }
+                port_ = static_cast<std::uint16_t>(port);
+            }
+            online_ = true;
+        } else if (arg == "--name" && hasValue) {
+            playerName_ = argv[++i];
+        } else if (arg.starts_with("-psn")) {
+            // macOS Finder launch argument.
+        } else {
+            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME]");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -83,37 +134,78 @@ void App::loadMap() {
     map_ = mapio::fromTilemap(makeTestArena());
 }
 
-void App::startGame() {
-    world_ = World{gameSeed_++};
-    world_.setMap(map_.tilemap);
-    localPlayer_ = world_.addPlayer();
+void App::startLocalServer() {
+    server::ServerConfig cfg;
+    cfg.rules.mode = GameMode::Waves;
+    cfg.seed = SDL_GetPerformanceCounter();
+    cfg.maxPlayers = 1;
+    cfg.snapshotInterval = 1; // free on loopback; minimal interpolation delay
+    cfg.allowRequests = true;
+    loopback_ = std::make_unique<net::LoopbackNetwork>();
+    serverTransport_ = loopback_->listen();
+    localServer_ = std::make_unique<server::GameServer>(*serverTransport_, map_.tilemap, std::move(cfg));
+    serverThread_ = std::jthread([server = localServer_.get()](std::stop_token stop) { server->run(stop); });
+}
+
+void App::connect() {
+    std::unique_ptr<net::Transport> transport;
+    if (online_) {
+        transport = net::connectEnet(host_, port_, &connectError_);
+        SDL_Log("Connecting to %s:%u as %s", host_.c_str(), port_, playerName_.c_str());
+    } else {
+        transport = loopback_->connect();
+    }
+    net_ = std::make_unique<netclient::NetClient>(std::move(transport), map_.tilemap, playerName_);
+}
+
+void App::onRestarted() {
     hud_.reset();
     vfx_.clear();
     enemyAge_.fill(kEnemyFadeIn);
-    paused_ = false;
-    accumulator_ = 0.0;
-    cameraBase_ = world_.map().spawnPoint();
-    renderer_.camera().position = cameraBase_;
+    hadLocal_ = false; // snap the camera to the new spawn
+}
+
+Vec2 App::listenerPos() const noexcept {
+    const Player* p = view_.local();
+    return p ? p->pos : cameraBase_;
 }
 
 SDL_AppResult App::handleEvent(const SDL_Event& event) {
+    const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
+    const bool gameOver = view_.gameOver;
     switch (event.type) {
     case SDL_EVENT_QUIT:
         return SDL_APP_SUCCESS;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-        if (!world_.gameOver()) paused_ = true;
+        if (!paused_ && !gameOver && !disconnected) {
+            paused_ = true;
+            if (!online_) net_->request(net::RequestKind::Pause);
+        }
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        // Latched until a sim tick consumes it: a quick click between ticks still fires.
+        if (event.button.button == SDL_BUTTON_LEFT && !paused_)
+            latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Fire);
         break;
     case SDL_EVENT_KEY_DOWN:
         if (event.key.repeat) break;
         switch (event.key.key) {
         case SDLK_ESCAPE:
-            if (!world_.gameOver()) paused_ = !paused_;
+            if (disconnected || (online_ && !net_->hasLocalPlayer())) return SDL_APP_SUCCESS; // cancel connecting
+            if (!gameOver) {
+                paused_ = !paused_;
+                if (!online_) net_->request(paused_ ? net::RequestKind::Pause : net::RequestKind::Resume);
+            }
             break;
         case SDLK_Q:
-            if (paused_ || world_.gameOver()) return SDL_APP_SUCCESS;
+            if (paused_ || gameOver || disconnected) {
+                net_->disconnect();
+                return SDL_APP_SUCCESS;
+            }
             break;
         case SDLK_R:
-            if (world_.gameOver()) startGame();
+            if (gameOver && !online_) net_->request(net::RequestKind::Restart);
+            else if (!paused_) latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Reload);
             break;
         case SDLK_F2:
             gpu_.setVsync(!gpu_.vsync());
@@ -143,8 +235,12 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
 
 SDL_AppResult App::iterate() {
     if (SDL_GetWindowFlags(gpu_.window()) & SDL_WINDOW_MINIMIZED) {
+        // Keep the connection alive (and the clocks running) while minimized.
+        const std::uint64_t now = SDL_GetPerformanceCounter();
+        const double dt = std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
+        lastCounter_ = now;
+        net_->update(dt, PlayerInput{});
         SDL_Delay(10);
-        lastCounter_ = SDL_GetPerformanceCounter();
         return SDL_APP_CONTINUE;
     }
 
@@ -157,8 +253,7 @@ SDL_AppResult App::iterate() {
         std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
     lastCounter_ = now;
 
-    const Player& player = world_.players()[localPlayer_.index];
-    SampledInput in = inputMapper_.sample(renderer_, player.pos);
+    SampledInput in = inputMapper_.sample(renderer_, listenerPos());
     // The view uses the live cursor for zero aim lag; while paused, hold the last
     // aim so the player sprite and vision cone don't keep turning with the mouse.
     if (paused_) {
@@ -169,30 +264,40 @@ SDL_AppResult App::iterate() {
     }
     audio_.beginFrame();
 
-    // Fixed-step simulation. Events are consumed after every step: they only
-    // live until the next one.
-    if (!paused_) {
-        accumulator_ += frameSeconds;
-        while (accumulator_ >= kTickDtSeconds) {
-            in.input.tick = world_.tick();
-            const std::array inputs{in.input};
-            world_.step(inputs);
-            for (const Event& e : world_.events()) handleSimEvent(e);
-            accumulator_ -= kTickDtSeconds;
-        }
+    // Network + prediction. The input is used for every sim tick this frame;
+    // events are consumed right after (they only live until the next update).
+    PlayerInput send = in.input;
+    if (paused_) {
+        send.moveX = send.moveY = 0.0f;
+        send.buttons = 0;
+    } else {
+        send.buttons |= latchedButtons_;
+    }
+    net_->update(frameSeconds, send);
+    if (net_->ticksSimulated() > 0) latchedButtons_ = 0;
+    for (const Event& e : net_->events()) handleSimEvent(e);
+    net_->buildView(view_);
+
+    if (wasGameOver_ && !view_.gameOver) onRestarted();
+    wasGameOver_ = view_.gameOver;
+    if (view_.gameOver && paused_ && !online_) paused_ = false; // can't pause a finished game
+    if (const Player* lp = view_.local(); !hadLocal_ && lp != nullptr && lp->alive) {
+        cameraBase_ = lp->pos; // first spawn: no pan from the map's corner
+        hadLocal_ = true;
     }
 
-    const float dt = paused_ ? 0.0f : static_cast<float>(frameSeconds);
+    // Single player pause freezes effects too; online the world keeps going.
+    const bool frozen = paused_ && !online_;
+    const float dt = frozen ? 0.0f : static_cast<float>(frameSeconds);
     vfx_.update(dt);
-    hud_.update(dt);
+    hud_.update(dt, view_);
     for (float& age : enemyAge_) age += dt;
     {
-        const Vec2 listener = world_.players()[localPlayer_.index].pos;
+        const Vec2 listener = listenerPos();
         for (const Vec2 pos : vfx_.casingLandings()) audio_.playAt(Sound::Casing, pos, listener, 0.3f);
     }
 
-    const auto alpha = static_cast<float>(accumulator_ / kTickDtSeconds);
-    buildFrame(in, alpha, dt);
+    buildFrame(in, net_->predictionAlpha(), dt);
     renderer_.render();
 
     const double cpuSeconds = static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_;
@@ -201,17 +306,17 @@ SDL_AppResult App::iterate() {
 }
 
 void App::handleSimEvent(const Event& e) {
-    hud_.onEvent(e, localPlayer_);
-    const Vec2 listener = world_.players()[localPlayer_.index].pos;
-    const bool local = e.entity == localPlayer_;
+    const std::uint8_t slot = net_->localSlot();
+    hud_.onEvent(e, slot);
+    const Vec2 listener = listenerPos();
+    const bool local = e.team == Team::Player && e.entity.index == slot;
 
     switch (e.type) {
     case EventType::Shot: {
         const bool enemy = e.team != Team::Player;
-        if (!enemy && static_cast<std::uint32_t>(e.value) == localPlayer_.index) {
-            const Player& p = world_.players()[localPlayer_.index];
+        if (!enemy && e.value == slot) {
             audio_.play(Sound::Shoot, 0.85f);
-            vfx_.addKick(e.dir, weaponDef(p.weapon).recoilKick);
+            if (const Player* p = view_.local()) vfx_.addKick(e.dir, weaponDef(p->weapon).recoilKick);
         } else {
             audio_.playAt(enemy ? Sound::EnemyShoot : Sound::Shoot, e.pos, listener, 0.8f);
         }
@@ -253,12 +358,23 @@ void App::handleSimEvent(const Event& e) {
         vfx_.bloodDeath(e.pos, e.dir);
         if (local) vfx_.addTrauma(0.5f);
         break;
+    case EventType::PlayerSpawned:
+        if (local) cameraBase_ = e.pos; // respawn: cut, don't pan across the map
+        break;
     case EventType::WaveStarted:
         audio_.play(Sound::WaveStart, 0.7f);
         break;
     case EventType::WaveCleared:
         audio_.play(Sound::WaveClear, 0.6f);
         break;
+    case EventType::RoundStarted:
+        audio_.play(Sound::WaveStart, 0.7f);
+        break;
+    case EventType::RoundEnded:
+        audio_.play(Sound::WaveClear, 0.6f);
+        break;
+    case EventType::PlayerKilled:
+        break; // HUD kill feed only
     }
 }
 
@@ -267,12 +383,13 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     SDL_GPUTexture* atlas = renderer_.atlas();
     batch.begin();
 
-    const Player& player = world_.players()[localPlayer_.index];
-    const Vec2 playerPos = lerp(player.prevPos, player.pos, alpha);
+    const Player* player = view_.local();
+    const bool alive = player && player->alive;
+    const Vec2 playerPos = player ? lerp(player->prevPos, player->pos, alpha) : cameraBase_;
 
     // Camera: follow the interpolated player, leaning toward the cursor. Shake is
     // applied on top so it never accumulates into the follow state.
-    if (player.alive) {
+    if (alive) {
         Vec2 lead = (in.mouseWorld - playerPos) * kCameraLookAhead;
         if (const float len = length(lead); len > kCameraMaxLead) lead = lead * (kCameraMaxLead / len);
         gpu::Camera follow{cameraBase_, renderer_.camera().viewSize};
@@ -280,7 +397,7 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
         cameraBase_ = follow.position;
     }
     renderer_.camera().position = cameraBase_ + vfx_.cameraOffset();
-    updateFog(in, playerPos, player.alive);
+    updateFog(in, playerPos, alive);
 
     drawTiles();
     vfx_.drawGround(batch, atlas);
@@ -288,9 +405,27 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     drawProjectiles(alpha);
     vfx_.drawAir(batch, atlas);
 
-    hud_.draw(batch, atlas, world_, localPlayer_, renderer_.virtualSize(), paused_);
-
-    if (player.alive && !paused_) drawCrosshair(in);
+    const Vec2 viewSize = renderer_.virtualSize();
+    const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
+    if (disconnected) {
+        const std::string_view reason = connectError_.empty() ? net_->disconnectReason() : std::string_view{connectError_};
+        hud_.drawConnection(batch, atlas, viewSize, "DISCONNECTED", reason, true);
+    } else if (online_ && !net_->hasLocalPlayer()) {
+        std::array<char, 96> buf{};
+        const auto res = std::format_to_n(buf.data(), buf.size(), "{}:{}", host_, port_);
+        hud_.drawConnection(batch, atlas, viewSize, "CONNECTING",
+                            {buf.data(), static_cast<std::size_t>(std::min<std::ptrdiff_t>(res.size, 96))}, false);
+    } else {
+        const bool* keys = SDL_GetKeyboardState(nullptr);
+        Hud::Options opt;
+        opt.viewSize = viewSize;
+        opt.paused = paused_;
+        opt.online = online_;
+        opt.showScores = keys[SDL_SCANCODE_TAB];
+        opt.tuning = net_->tuning();
+        hud_.draw(batch, atlas, view_, opt);
+        if (alive && !paused_) drawCrosshair(in);
+    }
 
     if (showDebug_) drawDebugOverlay();
 }
@@ -310,7 +445,7 @@ void App::updateFog(const SampledInput& in, Vec2 playerPos, bool alive) {
         cone.fovHalf = kVisionFovHalf;
         cone.nearRadius = kVisionNearRadius;
     }
-    visibility_.compute(world_.map(), playerPos, cone, tl, tl + cam.viewSize + Vec2{1.0f, 1.0f});
+    visibility_.compute(map_.tilemap, playerPos, cone, tl, tl + cam.viewSize + Vec2{1.0f, 1.0f});
     renderer_.visibility().begin();
     renderer_.visibility().add(visibility_.triangles());
 }
@@ -320,8 +455,10 @@ void App::drawCrosshair(const SampledInput& in) {
     // the cursor's distance: bloom and movement visibly open it up.
     auto& batch = renderer_.batch();
     SDL_GPUTexture* atlas = renderer_.atlas();
-    const Player& p = world_.players()[localPlayer_.index];
-    const float speedFrac = length(p.vel) / world_.playerTuning().maxSpeed;
+    const Player* lp = view_.local();
+    if (lp == nullptr) return;
+    const Player& p = *lp;
+    const float speedFrac = length(p.vel) / net_->tuning().maxSpeed;
     const float spread = currentSpread(weaponDef(p.weapon), p.bloom, speedFrac);
     const float dist = length(in.mouseWorld - p.pos);
     const float gap = std::clamp(std::round(dist * std::tan(spread)), 2.0f, 40.0f);
@@ -340,7 +477,7 @@ void App::drawCrosshair(const SampledInput& in) {
 }
 
 void App::drawTiles() {
-    const Tilemap& map = world_.map();
+    const Tilemap& map = map_.tilemap;
     const gpu::Camera& cam = renderer_.camera();
     const Vec2 tl = cam.snappedTopLeft();
 
@@ -378,26 +515,33 @@ void App::drawEntities(const SampledInput& in, float alpha) {
                    {sprites::kPuff, roundVec(pos + Vec2{0.0f, 5.0f}), 0.0f, {0, 0, 0, a}, {0.5f, 0.5f}, {2.2f, 1.0f}});
     };
 
-    for (const Player& p : world_.players()) {
+    const bool dm = view_.rules.mode == GameMode::Deathmatch;
+    const float time = static_cast<float>(SDL_GetTicks()) * 0.001f;
+    for (std::size_t slot = 0; slot < view_.players.size(); ++slot) {
+        const Player& p = view_.players[slot];
         if (!p.active || !p.alive) continue;
-        const bool local = p.id == localPlayer_;
+        const bool local = view_.hasLocal && slot == view_.localSlot;
+        // Remote players are already interpolated (prevPos == pos).
         const Vec2 pos = lerp(p.prevPos, p.pos, alpha);
         // Local player aims with the live cursor, not the last sim tick: zero aim lag.
-        gpu::SpriteDraw d{sprites::kPlayer, roundVec(pos), local ? in.input.aimAngle : p.aim};
+        gpu::SpriteDraw d{sprites::kPlayer, roundVec(pos), local && !paused_ ? in.input.aimAngle : p.aim};
+        if (dm) d.color = kSlotTints[slot];
         if (p.invulnTicks > 0) {
             d.color = {255, 90, 90, 255}; // brief red hit flash
             d.flash = 0.8f;
+        } else if (p.spawnProtectTicks > 0) {
+            // Spawn protection: soft pulsing shimmer.
+            d.flash = 0.25f + 0.2f * std::sin(time * 14.0f);
+            d.color.a = 190;
         }
         shadow(pos, 1.0f);
         sorted_.push_back({pos.y, order++, d});
     }
 
-    const auto enemies = world_.enemies();
-    for (std::size_t i = 0; i < enemies.size(); ++i) {
-        const Enemy& e = enemies[i];
-        if (!e.alive) continue;
+    const std::span<const Enemy> enemies = view_.enemies;
+    for (const Enemy& e : enemies) {
         const Vec2 pos = lerp(e.prevPos, e.pos, alpha);
-        const float opacity = std::min(1.0f, enemyAge_[i] / kEnemyFadeIn);
+        const float opacity = std::min(1.0f, enemyAge_[e.id.index] / kEnemyFadeIn);
         gpu::SpriteDraw d{e.type == EnemyType::Rusher ? sprites::kRusher : sprites::kEnemy, roundVec(pos), e.aim};
         if (e.flashTicks > 0) {
             d.color = gpu::kWhite;
@@ -413,10 +557,19 @@ void App::drawEntities(const SampledInput& in, float alpha) {
     });
     for (const SortedDraw& s : sorted_) batch.draw(gpu::Layer::Actors, atlas, s.draw);
 
+    // Name tags over other players (on the actors layer: hidden by the fog).
+    if (dm) {
+        for (std::size_t slot = 0; slot < view_.players.size(); ++slot) {
+            const Player& p = view_.players[slot];
+            if (!p.active || !p.alive || (view_.hasLocal && slot == view_.localSlot)) continue;
+            const gpu::Color tint = kSlotTints[slot];
+            ui::drawTextCentered(batch, atlas, view_.names[slot].view(), std::round(p.pos.x), std::round(p.pos.y) - 16.0f,
+                                 {tint.r, tint.g, tint.b, 210}, 1, true, gpu::Layer::Actors);
+        }
+    }
+
     // Awareness indicators: "?" while suspicious/searching, "!" right after being spotted.
-    for (std::size_t i = 0; i < enemies.size(); ++i) {
-        const Enemy& e = enemies[i];
-        if (!e.alive) continue;
+    for (const Enemy& e : enemies) {
         char glyph = 0;
         gpu::Color color{};
         if (e.state == AiState::Chase && e.stateTicks < kTickRate) {
@@ -436,7 +589,6 @@ void App::drawEntities(const SampledInput& in, float alpha) {
     // Debug: vision cones.
     if (showDebug_) {
         for (const Enemy& e : enemies) {
-            if (!e.alive) continue;
             const EnemyTuning& t = e.tuning();
             const gpu::Color c = e.state == AiState::Chase ? gpu::Color{255, 60, 60, 70} : gpu::Color{255, 255, 255, 45};
             for (const float side : {-1.0f, 1.0f}) {
@@ -450,7 +602,7 @@ void App::drawEntities(const SampledInput& in, float alpha) {
 void App::drawProjectiles(float alpha) {
     auto& batch = renderer_.batch();
     SDL_GPUTexture* atlas = renderer_.atlas();
-    for (const Projectile& pr : world_.projectiles()) {
+    for (const Projectile& pr : view_.projectiles) {
         const Vec2 head = lerp(pr.prevPos, pr.pos, alpha);
         const bool player = pr.team == Team::Player;
         const gpu::Color color = player ? kPlayerTracer : kEnemyTracer;
@@ -486,6 +638,21 @@ void App::drawDebugOverlay() {
     // 60 fps reference line.
     batch.drawRect(gpu::Layer::Ui, atlas, {4.0f, std::round(baseY - kTargetMs * kPxPerMs)},
                    {static_cast<float>(frameTimesMs_.size()), 1.0f}, {255, 255, 255, 120});
+
+    // Net stats.
+    const netclient::NetStats& ns = net_->stats();
+    std::array<char, 96> buf{};
+    const auto line = [&](float y, std::format_to_n_result<char*> res) {
+        const std::string_view text{buf.data(), static_cast<std::size_t>(std::min<std::ptrdiff_t>(res.size, 96))};
+        ui::drawText(batch, atlas, text, {4.0f, y}, {200, 230, 200, 255});
+    };
+    const float y0 = baseY - 70.0f - 26.0f;
+    line(y0, std::format_to_n(buf.data(), buf.size(), "RTT {:.0f}MS  LOSS {:.1f}%  SNAP {:.0f}/S", ns.rttMs,
+                              ns.lossPct, ns.snapshotsPerSec));
+    line(y0 + 8.0f, std::format_to_n(buf.data(), buf.size(), "INTERP {:.1f}T  SLACK {:.1f}T  RATE {:.3f}",
+                                     ns.interpDelayTicks, ns.inputSlack, ns.clockRate));
+    line(y0 + 16.0f, std::format_to_n(buf.data(), buf.size(), "CORRECTIONS {:.1f}/S  TOTAL {}", ns.correctionsPerSec,
+                                      net_->totalCorrections()));
 }
 
 void App::updateFrameStats(double frameSeconds, double cpuSeconds) {
@@ -498,11 +665,14 @@ void App::updateFrameStats(double frameSeconds, double cpuSeconds) {
     statsWorstFrame_ = std::max(statsWorstFrame_, frameSeconds);
     if (statsTimer_ < 1.0) return;
 
-    std::array<char, 160> title{};
-    std::snprintf(title.data(), title.size(),
+    std::array<char, 192> title{};
+    const int n = std::snprintf(title.data(), title.size(),
                   "TD Shooter | %u fps | avg %.2f ms | worst %.2f ms | cpu %.2f ms | %u sprites | vsync %s",
                   statsFrames_, 1000.0 * statsTimer_ / statsFrames_, 1000.0 * statsWorstFrame_,
                   1000.0 * statsCpu_ / statsFrames_, renderer_.batch().count(), gpu_.vsync() ? "on" : "off");
+    if (online_ && n > 0 && static_cast<std::size_t>(n) < title.size())
+        std::snprintf(title.data() + n, title.size() - static_cast<std::size_t>(n), " | ping %.0f ms",
+                      static_cast<double>(net_->stats().rttMs));
     SDL_SetWindowTitle(gpu_.window(), title.data());
 
     statsTimer_ = 0.0;

@@ -390,7 +390,7 @@ void World::stepEnemies() {
                 if (!p.active || !p.alive) continue;
                 if (overlaps(e.bounds(), p.bounds(playerTuning_))) {
                     const Vec2 dir = normalizeOrZero(p.pos - e.pos);
-                    if (damagePlayer(p, t.contactDamage, dir * 180.0f)) {
+                    if (damagePlayer(p, t.contactDamage, dir * 180.0f, kNoSlot)) {
                         e.vel = -dir * 80.0f;
                         e.attackCooldown = t.meleeCooldown;
                         setEnemyState(e, AiState::Chase);
