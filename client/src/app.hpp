@@ -17,6 +17,7 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -24,6 +25,31 @@
 #include <vector>
 
 namespace td {
+
+// Runs GameServer::run() on its own thread; stops and joins on destruction
+// (what std::jthread would do, but that is still experimental in Apple's libc++).
+class ServerThread {
+public:
+    ServerThread() = default;
+    ServerThread(const ServerThread&) = delete;
+    ServerThread& operator=(const ServerThread&) = delete;
+    ~ServerThread() { stop(); }
+
+    void start(server::GameServer& server) {
+        stop();
+        stop_.store(false, std::memory_order_relaxed);
+        thread_ = std::thread([&server, this] { server.run(stop_); });
+    }
+    void stop() {
+        if (!thread_.joinable()) return;
+        stop_.store(true, std::memory_order_relaxed);
+        thread_.join();
+    }
+
+private:
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+};
 
 // The game client. Always plays through the netcode: single player runs an
 // in-process GameServer (Waves) on its own thread over an in-memory loopback;
@@ -74,7 +100,7 @@ private:
     std::unique_ptr<net::LoopbackNetwork> loopback_;
     std::unique_ptr<net::Transport> serverTransport_;
     std::unique_ptr<server::GameServer> localServer_;
-    std::jthread serverThread_;
+    ServerThread serverThread_;
 
     std::unique_ptr<netclient::NetClient> net_;
     netclient::ViewState view_;

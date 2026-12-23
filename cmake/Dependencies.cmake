@@ -51,6 +51,8 @@ FetchContent_Declare(enet
   GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(enet)
 target_include_directories(enet SYSTEM INTERFACE "${enet_SOURCE_DIR}/include")
-if(WIN32)
-  target_link_libraries(enet INTERFACE ws2_32 winmm)
+# ENet's CMakeLists links these itself on MinGW, with the plain (keyword-less)
+# signature, so we must not use INTERFACE here; elsewhere on Windows (MSVC) add them.
+if(WIN32 AND NOT MINGW)
+  target_link_libraries(enet ws2_32 winmm)
 endif()

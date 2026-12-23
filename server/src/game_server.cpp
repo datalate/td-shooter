@@ -39,11 +39,11 @@ void GameServer::log(std::string_view msg) const {
     if (config_.log) config_.log(msg);
 }
 
-void GameServer::run(std::stop_token stop) {
+void GameServer::run(const std::atomic<bool>& stop) {
     using Clock = std::chrono::steady_clock;
     const auto dt = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(kTickDtSeconds));
     auto next = Clock::now();
-    while (!stop.stop_requested()) {
+    while (!stop.load(std::memory_order_relaxed)) {
         tick();
         next += dt;
         const auto now = Clock::now();

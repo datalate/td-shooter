@@ -144,7 +144,7 @@ void App::startLocalServer() {
     loopback_ = std::make_unique<net::LoopbackNetwork>();
     serverTransport_ = loopback_->listen();
     localServer_ = std::make_unique<server::GameServer>(*serverTransport_, map_.tilemap, std::move(cfg));
-    serverThread_ = std::jthread([server = localServer_.get()](std::stop_token stop) { server->run(stop); });
+    serverThread_.start(*localServer_);
 }
 
 void App::connect() {

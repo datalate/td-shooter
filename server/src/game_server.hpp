@@ -8,9 +8,9 @@
 #include "net/transport.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,8 +35,9 @@ public:
     // One fixed 60 Hz step: receive, simulate, send. Call at kTickRate
     // (run() does), or manually in tests.
     void tick();
-    // Real-time loop until stop is requested.
-    void run(std::stop_token stop);
+    // Real-time loop until `stop` becomes true. (Not std::stop_token: Apple's
+    // libc++ still hides it, and std::jthread, behind -fexperimental-library.)
+    void run(const std::atomic<bool>& stop);
 
     const World& world() const noexcept { return world_; }
     std::size_t playerCount() const noexcept;
