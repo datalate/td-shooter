@@ -28,18 +28,19 @@ void advanceReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept
         p.reloadEmpty = false;
         return;
     }
-    // Shell-fed. The step that just ended was the start, a shell, or the pump.
-    if (p.reloadEmpty && p.mag() == 1) {
-        // Pumped the first shell into the chamber; keep loading the tube.
+    // Shell-fed. The step that just ended is told apart by its length (all distinct).
+    if (p.reloadTotal == w.emptyReloadTicks && p.reloadEmpty) {
+        // Port load: one shell straight into the chamber, action closed. Ready to fire.
+        p.mag() = 1;
         p.reloadEmpty = false;
         out.push({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, 1, p.weapon});
     } else if (p.reloadTotal == w.shellTicks) {
         ++p.mag();
         out.push({EventType::ShellLoaded, Team::Player, p.id, p.pos, {}, p.mag(), p.weapon});
-        if (p.reloadEmpty) { // that was the first shell from empty: pump it in
-            p.reloadTicks = p.reloadTotal = w.emptyReloadTicks;
-            return;
-        }
+    } else if (p.reloadEmpty) {
+        // Start step finished on an empty gun: the port load comes first.
+        p.reloadTicks = p.reloadTotal = w.emptyReloadTicks;
+        return;
     }
     if (p.mag() < w.magazine) p.reloadTicks = p.reloadTotal = w.shellTicks;
     else p.reloadTotal = 0;

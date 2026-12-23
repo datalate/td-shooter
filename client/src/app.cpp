@@ -396,7 +396,7 @@ void App::handleSimEvent(const Event& e) {
         break;
     case EventType::ReloadFinished:
         if (!local) break;
-        if (weaponDef(e.weapon).shellFed()) audio_.play(Sound::ShotgunPump, 0.7f); // chambers the first shell
+        if (weaponDef(e.weapon).shellFed()) audio_.play(Sound::ShotgunPump, 0.7f); // port load: action racked open, shell dropped in, slammed shut
         else audio_.play(e.value == 1 ? Sound::ReloadEndEmpty : Sound::ReloadEnd, 0.75f, reloadPitch(e.weapon));
         break;
     case EventType::ShellLoaded:

@@ -24,7 +24,8 @@ struct WeaponDef {
     // chambered (magazine + 1); emptyReloadTicks also releases the bolt.
     // Shell-fed weapons (shellTicks > 0): reloadTicks is the time to start loading,
     // then shells go in one by one (shellTicks each, interruptible by firing). From
-    // empty, the first shell is followed by a pump stroke of emptyReloadTicks.
+    // empty, the first step instead drops a shell into the ejection port and slams
+    // the action shut (emptyReloadTicks), so the gun is ready after one shell.
     std::uint16_t reloadTicks;
     std::uint16_t emptyReloadTicks;
     std::uint16_t shellTicks;
@@ -109,7 +110,7 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .fireInterval = 50,
      .magazine = 7,
      .reloadTicks = 14,
-     .emptyReloadTicks = 24,
+     .emptyReloadTicks = 44,
      .shellTicks = 30,
      .drawTicks = 32,
      .pumpTicks = 20,

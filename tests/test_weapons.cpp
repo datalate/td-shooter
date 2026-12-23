@@ -148,7 +148,7 @@ TEST_CASE("Weapons: a shotgun blast is one Shot event and a spread of pellets, t
     CHECK(pumpTick == sg.pumpTicks);
 }
 
-TEST_CASE("Weapons: the shotgun reloads shell by shell; from empty it pumps after the first shell") {
+TEST_CASE("Weapons: the shotgun reloads shell by shell; from empty one port load readies it") {
     World w = makeWorld();
     const WeaponDef& sg = weaponDef(WeaponType::Shotgun);
     for (int t = 0; t < 40; ++t) step(w, WeaponType::Shotgun, false);
@@ -169,17 +169,18 @@ TEST_CASE("Weapons: the shotgun reloads shell by shell; from empty it pumps afte
         step(w, WeaponType::Shotgun, false);
         ++ticks;
         shells += count(w, EventType::ShellLoaded);
+        if (shells == 0) CHECK(me(w).mag() <= 1); // nothing reaches the tube before the port load
         if (count(w, EventType::ReloadFinished) > 0) {
             ++pumped;
             magAtPump = me(w).mag();
         }
     }
-    CHECK(shells == sg.magazine);
+    CHECK(shells == sg.magazine - 1); // the first shell goes in through the port, not the tube
     CHECK(pumped == 1);
     CHECK(magAtPump == 1);
     CHECK_FALSE(me(w).reloadEmpty);
-    // Start step + one shell per round + the pump (the trigger-pull tick only arms it).
-    CHECK(ticks == sg.reloadTicks + sg.magazine * sg.shellTicks + sg.emptyReloadTicks);
+    // Start step + the port load + one shell per remaining round (the trigger-pull tick only arms it).
+    CHECK(ticks == sg.reloadTicks + sg.emptyReloadTicks + (sg.magazine - 1) * sg.shellTicks);
     step(w, WeaponType::Shotgun, false);
     CHECK(me(w).reloadTicks == 0); // tube full: done, no extra shell
     CHECK(me(w).mag() == sg.magazine);
