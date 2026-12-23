@@ -281,7 +281,7 @@ struct Bot {
             targetLastPos = target->pos;
             const td::Vec2 d = target->pos - me.pos;
             if (burstTicks == 0 && pauseTicks == 0) {
-                const float moving = std::min(targetSpeed / 110.0f, 1.0f); // PlayerTuning::maxSpeed
+                const float moving = std::min(targetSpeed / td::PlayerTuning{}.maxSpeed, 1.0f);
                 const float spread = skill.aimError + skill.moveError * moving;
                 aimError = rng.range(-spread, spread);
             }

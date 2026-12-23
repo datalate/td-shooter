@@ -10,13 +10,13 @@
 namespace td {
 
 struct PlayerTuning {
-    float maxSpeed = 110.0f;
+    float maxSpeed = 95.0f;
     float acceleration = 1400.0f;
     float friction = 1600.0f;
     Vec2 halfExtents{5.0f, 5.0f};
     std::int32_t maxHp = 100;
     std::uint16_t invulnTicks = 6; // only prevents several hits landing in one instant
-    float walkFactor = 0.45f;      // speed multiplier while walking (quiet)
+    float walkFactor = 0.52f;      // speed multiplier while walking (quiet): ~49.5 px/s
 };
 
 struct Player {
