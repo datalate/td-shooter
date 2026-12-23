@@ -59,9 +59,11 @@ void writePlayerFull(ByteWriter& w, const Player& p) {
     w.f32(p.aim);
     w.u8(static_cast<std::uint8_t>((p.active ? 1u : 0u) | (p.alive ? 2u : 0u)));
     w.i32(p.hp);
-    w.i32(p.ammo);
+    for (const std::int32_t a : p.ammo) w.i32(a);
     w.u8(static_cast<std::uint8_t>(p.weapon));
+    w.u8(static_cast<std::uint8_t>((p.reloadEmpty ? 1u : 0u) | (p.triggerReleased ? 2u : 0u)));
     w.u16(p.fireCooldown);
+    w.u16(p.switchTicks);
     w.u16(p.reloadTicks);
     w.u16(p.reloadTotal);
     w.u16(p.ticksSinceShot);
@@ -84,11 +86,15 @@ void readPlayerFull(ByteReader& r, Player& p) noexcept {
     p.active = (flags & 1u) != 0;
     p.alive = (flags & 2u) != 0;
     p.hp = r.i32();
-    p.ammo = r.i32();
+    for (std::int32_t& a : p.ammo) a = r.i32();
     const std::uint8_t weapon = r.u8();
     if (!enumInRange(weapon, WeaponType::Count)) r.invalidate();
     p.weapon = static_cast<WeaponType>(weapon);
+    const std::uint8_t weaponFlags = r.u8();
+    p.reloadEmpty = (weaponFlags & 1u) != 0;
+    p.triggerReleased = (weaponFlags & 2u) != 0;
     p.fireCooldown = r.u16();
+    p.switchTicks = r.u16();
     p.reloadTicks = r.u16();
     p.reloadTotal = r.u16();
     p.ticksSinceShot = r.u16();
@@ -121,8 +127,6 @@ void readRules(ByteReader& r, MatchRules& m) noexcept {
     m.intermissionTicks = r.u16();
 }
 
-constexpr std::uint8_t kEventTypeCount = static_cast<std::uint8_t>(EventType::RoundEnded) + 1;
-
 } // namespace
 
 void Name::set(std::string_view s) noexcept {
@@ -151,6 +155,7 @@ void quantizeInput(PlayerInput& in) noexcept {
     in.aimAngle = dequantizeAngle(quantizeAngle(in.aimAngle));
     in.buttons &= static_cast<std::uint8_t>(InputButton::Fire) | static_cast<std::uint8_t>(InputButton::Reload) |
                   static_cast<std::uint8_t>(InputButton::Walk);
+    if (in.weapon >= kWeaponCount) in.weapon = 0;
 }
 
 void Snapshot::clear() noexcept {
@@ -298,6 +303,7 @@ void encode(const InputMsg& m, std::vector<std::byte>& out) {
         w.i8(quantizeAxis(in.moveY));
         w.u16(quantizeAngle(in.aimAngle));
         w.u8(in.buttons);
+        w.u8(in.weapon);
     }
 }
 
@@ -316,7 +322,8 @@ bool decode(std::span<const std::byte> data, InputMsg& out) noexcept {
         in.moveY = dequantizeAxis(r.i8());
         in.aimAngle = dequantizeAngle(r.u16());
         in.buttons = r.u8();
-        quantizeInput(in); // clamps -128 to -1 and masks unknown buttons
+        in.weapon = r.u8();
+        quantizeInput(in); // clamps -128 to -1, masks unknown buttons and weapons
     }
     return finish(MsgType::Input, r, type);
 }
@@ -440,6 +447,7 @@ void encode(const Snapshot& m, std::vector<std::byte>& out) {
         w.i16(quantizeDir(e.dir.x));
         w.i16(quantizeDir(e.dir.y));
         w.i16(clampI16(e.value));
+        w.u8(static_cast<std::uint8_t>(e.weapon));
     }
 }
 
@@ -521,7 +529,7 @@ bool decode(std::span<const std::byte> data, Snapshot& out) {
     }
 
     const std::uint8_t nEvents = r.u8();
-    if (static_cast<std::size_t>(nEvents) * 20 > r.remaining()) return false;
+    if (static_cast<std::size_t>(nEvents) * 21 > r.remaining()) return false;
     for (std::uint8_t i = 0; i < nEvents; ++i) {
         SnapEvent& se = out.events.emplace_back();
         const std::uint16_t age = r.u16();
@@ -540,6 +548,9 @@ bool decode(std::span<const std::byte> data, Snapshot& out) {
         const float dx = dequantizeDir(r.i16());
         e.dir = {dx, dequantizeDir(r.i16())};
         e.value = r.i16();
+        const std::uint8_t weapon = r.u8();
+        if (!enumInRange(weapon, WeaponType::Count)) return false;
+        e.weapon = static_cast<WeaponType>(weapon);
     }
     return r.ok() && r.atEnd();
 }

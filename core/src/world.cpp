@@ -80,7 +80,7 @@ void World::spawnPlayer(Player& p) {
     p.kills = kills;
     p.deaths = deaths;
     p.hp = playerTuning_.maxHp;
-    p.ammo = weaponDef(p.weapon).magazine;
+    for (std::size_t w = 0; w < kWeaponCount; ++w) p.ammo[w] = kWeapons[w].magazine;
     p.pos = p.prevPos = pickSpawn(id.index);
     p.aim = p.pos.x < map_.sizePixels().x * 0.5f ? 0.0f : 3.14159265f; // face into the map
     if (rules_.mode == GameMode::Deathmatch) p.spawnProtectTicks = rules_.spawnProtectTicks;
@@ -267,8 +267,11 @@ std::uint64_t World::stateHash() const noexcept {
         hashF(h, p.aim);
         hashI(h, p.alive);
         hashI(h, p.hp);
-        hashI(h, p.ammo);
+        for (const std::int32_t a : p.ammo) hashI(h, a);
         hashI(h, p.fireCooldown);
+        hashI(h, p.switchTicks);
+        hashI(h, p.reloadEmpty);
+        hashI(h, p.triggerReleased);
         hashI(h, p.reloadTicks);
         hashI(h, p.reloadTotal);
         hashI(h, p.ticksSinceShot);

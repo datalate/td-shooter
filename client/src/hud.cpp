@@ -87,6 +87,9 @@ void Hud::onEvent(const Event& e, std::uint8_t localSlot) noexcept {
             hpPulse_ = 1.0f;
         }
         break;
+    case EventType::WeaponSwitched:
+        if (local) weaponList_ = 2.0f;
+        break;
     case EventType::PlayerKilled: {
         if (local) killedBy_ = static_cast<std::uint8_t>(e.value);
         std::move_backward(kills_.begin(), kills_.end() - 1, kills_.end());
@@ -99,11 +102,59 @@ void Hud::onEvent(const Event& e, std::uint8_t localSlot) noexcept {
     }
 }
 
+void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Player& p, Vec2 view) const {
+    // Weapon + ammo, bottom-right: rounds loaded large, capacity small.
+    std::array<char, 48> buf{};
+    const WeaponDef& wd = weaponDef(p.weapon);
+    const float right = view.x - 6.0f;
+    const float bottom = view.y - 6.0f;
+    const bool drawing = p.switchTicks > 0;
+    ui::drawText(batch, atlas, wd.name, {right - ui::textWidth(wd.name), bottom - 26.0f}, drawing ? kAccent : kTextDim);
+
+    // After a switch, the whole list for a moment (slot numbers match keys 1..N).
+    if (weaponList_ > 0.0f) {
+        const float a = std::min(1.0f, weaponList_ * 2.0f);
+        float x = right;
+        for (std::size_t i = kWeaponCount; i-- > 0;) {
+            const std::string_view s = fmt(buf, "{} {}", i + 1, kWeapons[i].name);
+            x -= ui::textWidth(s);
+            const bool current = static_cast<std::size_t>(p.weapon) == i;
+            ui::drawText(batch, atlas, s, {x, bottom - 36.0f}, withAlpha(current ? kText : kTextDim, current ? a : a * 0.6f));
+            x -= 8.0f;
+        }
+    }
+
+    const auto reloadBar = [&](float t) {
+        constexpr float kBarW = 48.0f;
+        batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
+        batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {std::round(kBarW * t), 3.0f}, kAccent);
+    };
+    const float reloadT =
+        1.0f - static_cast<float>(p.reloadTicks) / static_cast<float>(std::max<std::uint16_t>(p.reloadTotal, 1));
+    if (p.reloadTicks > 0 && !wd.shellFed()) {
+        ui::drawText(batch, atlas, "RELOADING", {right - ui::textWidth("RELOADING"), bottom - 14.0f}, kAccent);
+        reloadBar(reloadT);
+        return;
+    }
+    // Shell-fed weapons show the count going up while loading, with a bar per shell.
+    const bool loading = p.reloadTicks > 0;
+    const float lift = loading ? 4.0f : 0.0f;
+    const std::int32_t ammo = p.mag();
+    const std::string_view cap = fmt(buf, "/{}", wd.magazine);
+    const float capW = ui::textWidth(cap);
+    ui::drawText(batch, atlas, cap, {right - capW, bottom - 5.0f - lift}, kTextDim);
+    const gpu::Color c = drawing ? kTextDim : ammo == 0 ? kDanger : (ammo <= wd.magazine / 4 ? kAccent : kText);
+    const std::string_view s = fmt(buf, "{}", ammo);
+    ui::drawText(batch, atlas, s, {right - capW - 2.0f - ui::textWidth(s, 2), bottom - 10.0f - lift}, c, 2);
+    if (loading) reloadBar(reloadT);
+}
+
 void Hud::update(float dt, const netclient::ViewState& view) noexcept {
     time_ += dt;
     bannerTime_ = std::max(0.0f, bannerTime_ - dt);
     damageFlash_ = std::max(0.0f, damageFlash_ - dt * 3.0f);
     hpPulse_ = std::max(0.0f, hpPulse_ - dt * 4.0f);
+    weaponList_ = std::max(0.0f, weaponList_ - dt);
     for (std::size_t i = 0; i < killCount_; ++i) kills_[i].age += dt;
     while (killCount_ > 0 && kills_[killCount_ - 1].age > kKillFeedSeconds) --killCount_;
 
@@ -122,7 +173,6 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
     const Player& p = *lp;
     const bool dm = v.rules.mode == GameMode::Deathmatch;
     std::array<char, 48> buf{};
-    const WeaponDef& wd = weaponDef(p.weapon);
 
     // Damage flash: red tint over the whole view.
     if (damageFlash_ > 0.0f) {
@@ -147,27 +197,7 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
             batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {std::round(kBarW * frac), 3.0f}, barColor);
         }
 
-        // Weapon + ammo, bottom-right: rounds in the magazine large, capacity small.
-        {
-            const float right = view.x - 6.0f;
-            ui::drawText(batch, atlas, wd.name, {right - ui::textWidth(wd.name), bottom - 26.0f}, kTextDim);
-            if (p.reloadTicks > 0) {
-                const float total = static_cast<float>(std::max<std::uint16_t>(p.reloadTotal, 1));
-                const float t = 1.0f - static_cast<float>(p.reloadTicks) / total;
-                constexpr float kBarW = 48.0f;
-                ui::drawText(batch, atlas, "RELOADING", {right - ui::textWidth("RELOADING"), bottom - 14.0f}, kAccent);
-                batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
-                batch.drawRect(gpu::Layer::Ui, atlas, {right - kBarW, bottom - 3.0f}, {std::round(kBarW * t), 3.0f},
-                               kAccent);
-            } else {
-                const std::string_view cap = fmt(buf, "/{}", wd.magazine);
-                const float capW = ui::textWidth(cap);
-                ui::drawText(batch, atlas, cap, {right - capW, bottom - 5.0f}, kTextDim);
-                const gpu::Color c = p.ammo == 0 ? kDanger : (p.ammo <= wd.magazine / 4 ? kAccent : kText);
-                const std::string_view s = fmt(buf, "{}", p.ammo);
-                ui::drawText(batch, atlas, s, {right - capW - 2.0f - ui::textWidth(s, 2), bottom - 10.0f}, c, 2);
-            }
-        }
+        drawWeapon(batch, atlas, p, view);
     }
 
     if (dm) {

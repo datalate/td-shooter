@@ -15,6 +15,12 @@ namespace td {
 // the oldest ground decal is recycled, otherwise new particles are dropped.
 class Vfx {
 public:
+    enum class Casing : std::uint8_t { None, Rifle, Pistol, Shell };
+    struct Landing {
+        Vec2 pos;
+        Casing kind;
+    };
+
     struct Particle {
         Vec2 pos;
         Vec2 vel;
@@ -32,7 +38,7 @@ public:
         float spin = 0.0f;       // rad/s
         float landAge = -1.0f;   // >=0: at this age the particle hits the floor and becomes a decal
         bool ground = false;     // drawn in the ground pass (under entities)
-        bool casing = false;     // reports its landing position (for the tinkle sound)
+        Casing casing = Casing::None; // reports its landing (for the tinkle/thud sound)
         bool lit = false;        // emits light: stays visible through the fog of war
         const SpriteRegion* region = &sprites::kWhite;
     };
@@ -48,7 +54,7 @@ public:
     void spawn(const Particle& p) noexcept;
 
     // Casings that hit the floor during the last update().
-    std::span<const Vec2> casingLandings() const noexcept { return landings_; }
+    std::span<const Landing> casingLandings() const noexcept { return landings_; }
 
     // Screen shake: trauma in [0,1], shake amplitude grows with trauma^2.
     void addTrauma(float amount) noexcept;
@@ -58,7 +64,7 @@ public:
 
     // Effect presets.
     void muzzleFlash(Vec2 pos, Vec2 dir, bool heavy);
-    void ejectCasing(Vec2 pos, Vec2 aimDir);
+    void ejectCasing(Vec2 pos, Vec2 aimDir, Casing kind);
     void wallImpact(Vec2 pos, Vec2 normal);
     void bloodHit(Vec2 pos, Vec2 dir, int count);
     void bloodDeath(Vec2 pos, Vec2 dir);
@@ -68,7 +74,7 @@ private:
     void drawPass(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, bool ground) const;
 
     std::vector<Particle> particles_;
-    std::vector<Vec2> landings_;
+    std::vector<Landing> landings_;
     std::size_t capacity_ = 0;
     Rng rng_{0xC0FFEEu};
     float trauma_ = 0.0f;

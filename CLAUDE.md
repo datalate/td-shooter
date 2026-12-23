@@ -52,7 +52,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 - **`core/` → `game_core`:** the simulation. No SDL, no I/O.
   - `world.hpp/.cpp`: World, entities, tuning structs (`PlayerTuning`, `EnemyTuning`) and `step()`.
   - `ai.cpp`: enemy perception and behaviour.
-  - `weapons.hpp/.cpp`: the `WeaponDef` table (M4 only so far; more guns planned), firing and damage.
+  - `weapons.hpp/.cpp`: the `WeaponDef` table (M4, Glock 17, Remington 870), `World::fireShot` (one Shot event, N pellet projectiles) and damage.
   - `collision`: tile AABB moves and `raycastTiles` (DDA).
   - `spatial_grid`: broad phase.
   - `rng`: PCG32.
@@ -104,22 +104,32 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 - **Clock sync:** the client runs ahead so its input for tick T arrives before the server steps T. The server reports `inputSlack`; the client nudges its rate by up to ±3% to hold ~2 ticks plus jitter, and hard-resyncs when off by more than 8. Stall recovery: the server counts late inputs for slack/ack; a snapshot newer than the client's clock jumps the clock forward immediately (ignoring the resync guard), and prediction skips the gap and fills it with the last input, as the server does. Covered by the "recovers from a long hitch" netloop test.
 - **Invariants (break these and prediction diverges):**
   - Inputs are quantized (`quantizeInput`) *before* prediction, so client and server consume identical values.
-  - Shot spread comes from `shotRandom(matchSeed, slot, tick)`, never from the World's RNG.
+  - Shot spread comes from `shotRandom(matchSeed, slot, tick)` and pellet offsets from `pelletRandom(..., i)`, never from the World's RNG.
+  - The input carries the absolute selected weapon (`PlayerInput::weapon`), not a "next weapon" press, so lost or repeated inputs can't desync the selection.
   - `game_core` is built with `-ffp-contract=off`.
   - Snapshot tick S = `world.tick()` after the step; the local player state in it is the result of input tick S−1.
   - While the server is paused (single player), snapshots repeat the same tick; the client replaces its newest ring entry.
-- **Events:** stamped with their snapshot tick and resent until acked; the client dedupes by tick. The client skips the server copies of events it already predicted (own Shot, ProjectileHitWall, Reload*, DryFire). Events about the local player are released immediately, the rest when `renderTime` reaches their tick.
+- **Events:** stamped with their snapshot tick and resent until acked; the client dedupes by tick. The client skips the server copies of events it already predicted (own Shot, ProjectileHitWall, Reload*, DryFire, WeaponSwitched, ShellLoaded, ActionCycled). Events about the local player are released immediately, the rest when `renderTime` reaches their tick.
 - **Own projectiles:** predicted locally (they stop at walls and at other players' boxes). The server's copies owned by the local slot are hidden.
 - **Lag compensation:** the World keeps a 33-state ring of alive player positions (`history_`, hashed). The server fills `PlayerInput::viewTick` from the client's render tick (sent as a lag behind its newest input). At fire time `Projectile::rewind = clamp(stateTick − viewTick, 0, 32)`, and PvP hits test players where they were `rewind` ticks ago. Walls and enemies stay current. A respawn clears that player's history.
 - **Modes:** `GameMode::Waves` (single player, AI) and `GameMode::Deathmatch` (players only; join anytime; 3 s respawn; spawn protection until the player fires; rounds end at the frag or time limit, followed by an intermission scoreboard). Pause/Restart requests are honoured only in Waves with one client.
+- **Protocol version:** `kProtocolVersion` is 2 (weapons: per-gun ammo, input weapon byte, event weapon byte). Bump it whenever the wire format changes.
 - **Map identity:** Welcome carries `Tilemap::contentHash()`. The client loads the map locally and refuses on mismatch.
 
 ## Gameplay systems (current state)
 - **Player:**
-  - WASD to move, mouse to aim, LMB to fire, R to reload, Shift to walk (quieter, slower, more accurate).
+  - WASD to move, mouse to aim, LMB to fire, R to reload, Shift to walk (quieter, slower, more accurate). The mouse wheel cycles weapons (down = next, wraps) and 1–3 select one directly.
   - Esc pauses in single player; online it opens a menu while the game keeps running. Q quits/disconnects from the menu, R restarts after a single-player game over. Tab shows the scoreboard (it is also shown during the DM intermission).
   - CLI: `td_client --connect host[:port] --name Foo`; with no args it runs single player. The name defaults to `$USER`.
   - F2 toggles vsync, F3 shows the debug frame graph and enemy vision cones, F4 cycles the fog mode, F11 toggles fullscreen.
+- **Weapons (`core/weapons.hpp`):**
+  - M4 (auto, 30-round mag), Glock 17 (semi-auto, 17) and Remington M870 (semi, pump, 7-shell tube, 8 pellets). Everyone carries all three, each with its own magazine (`Player::ammo[weapon]`, `mag()`); reserve ammo is infinite for now.
+  - Switching takes `drawTicks` and cancels a reload. Semi-auto needs the trigger released between shots (`Player::triggerReleased`).
+  - Magazine guns: a tactical reload keeps the chambered round (mag + 1); an empty reload is slower.
+  - Shell-fed (`shellTicks > 0`): a start step, then one shell per `shellTicks` (ShellLoaded). From empty, the first shell is pumped in (ReloadFinished value 1) before the rest. Firing interrupts the reload once a round is chambered and the fire cooldown is over.
+  - The pump emits `ActionCycled` `pumpTicks` after a shot; the client ejects the hull and plays the rack then. Guns with `pumpTicks == 0` eject on the Shot.
+  - Bullets and pellets ignore `invulnTicks` (it only spaces out melee); otherwise it swallowed every other M4 round and all but one pellet.
+  - Client side: per-weapon player sprite (`sprites::kPlayerByWeapon`, atlas row 6), shot sound, casing type (rifle/pistol brass, red shotgun hull) and HUD (weapon name, slot list on switch, shell bars for the shotgun). The crosshair adds `pelletSpread` for shotguns.
 - **Enemy AI:**
   - Stealth-style. States are `Idle`, `Investigate`, `Search` and `Chase`.
   - Vision is a cone (`sightRange`, `fovHalf`) plus short peripheral vision. An awareness meter fills faster when the player is close or moving.
@@ -143,7 +153,8 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - fog of war with the vision cone.
   - networked Deathmatch with a dedicated server (ENet), tested by the user on the Mac (netcode and bots work; bots were too hard, so `--skill` was added).
 - **Deferred or possible next steps:**
-  - grittier world pass done (worn tiles, decor/shadow layers, persistent bullet holes and blood), awaiting the user's review. Possible follow-up: a vignette or film grain in `present.frag` (needs `spirv-cross` for the MSL, which this machine lacks);
-  - more weapons;
+  - grittier world pass (worn tiles, decor/shadow layers, persistent bullet holes and blood) approved by the user ("spot on"). Possible follow-up: a vignette or film grain in `present.frag` (`spirv-cross` is now installed here, so shader edits can regenerate both SPIR-V and MSL);
+  - **item pickups (planned, agreed with the user):** weapons and ammo will become limited, found as pickups on the map. Today everyone spawns with every gun and reserve ammo is infinite; when pickups land, add a per-weapon `owned` flag and a reserve count to `Player` (hashed, in the full-player snapshot), let reloads draw from the reserve, make wheel cycling skip unowned guns, and add a replicated pickup entity with respawn timers;
+  - more weapons (the `WeaponDef` table, `kPlayerByWeapon`, the sounds and casings are all indexed by `WeaponType`);
   - real art to replace the placeholder atlas;
   - networking follow-ups: an in-game server browser or menu, `--host` listen server, delta-compressed snapshots, server-side fog culling (anti-wallhack), chat.

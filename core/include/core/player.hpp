@@ -4,6 +4,7 @@
 #include "core/math.hpp"
 #include "core/weapons.hpp"
 
+#include <array>
 #include <cstdint>
 
 namespace td {
@@ -27,11 +28,14 @@ struct Player {
     bool active = false; // slot in use
     bool alive = false;
     std::int32_t hp = 0;
-    std::int32_t ammo = 0;
+    std::array<std::int32_t, kWeaponCount> ammo{}; // rounds loaded in each weapon
     WeaponType weapon = WeaponType::AssaultRifle;
     std::uint16_t fireCooldown = 0;
-    std::uint16_t reloadTicks = 0;    // >0 while reloading (counts down)
-    std::uint16_t reloadTotal = 0;    // length of the current reload, for progress display
+    std::uint16_t switchTicks = 0;    // >0 while drawing the current weapon (counts down)
+    std::uint16_t reloadTicks = 0;    // >0 while reloading (counts down; shell-fed: the current step)
+    std::uint16_t reloadTotal = 0;    // length of the current reload step, for progress display
+    bool reloadEmpty = false;         // the reload started from empty (bolt release / pump to come)
+    bool triggerReleased = true;      // semi-auto: the trigger has been let go since the last shot
     std::uint16_t ticksSinceShot = 0xffff;
     float bloom = 0.0f;               // extra spread from sustained fire (radians)
     std::uint16_t invulnTicks = 0;
@@ -41,6 +45,9 @@ struct Player {
     std::uint32_t deaths = 0;
 
     Aabb bounds(const PlayerTuning& t) const noexcept { return {pos, t.halfExtents}; }
+    // Rounds in the current weapon.
+    std::int32_t& mag() noexcept { return ammo[static_cast<std::size_t>(weapon)]; }
+    std::int32_t mag() const noexcept { return ammo[static_cast<std::size_t>(weapon)]; }
 };
 
 } // namespace td

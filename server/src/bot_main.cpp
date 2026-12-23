@@ -310,7 +310,7 @@ struct Bot {
             }
         }
         in.aimAngle = facing;
-        if (me.ammo == 0 && me.reloadTicks == 0) in.set(td::InputButton::Reload);
+        if (me.mag() == 0 && me.reloadTicks == 0) in.set(td::InputButton::Reload);
         return in;
     }
 };

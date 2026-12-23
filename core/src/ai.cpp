@@ -377,8 +377,17 @@ void World::stepEnemies() {
             const Vec2 muzzle = e.pos + fromAngle(e.aim) * 8.0f;
             const float offset = t.bulletSpread * (rng_.nextFloat() + rng_.nextFloat() - 1.0f);
             const auto lifetime = static_cast<std::uint16_t>(t.shootRange * 1.8f / t.bulletSpeed * static_cast<float>(kTickRate));
-            spawnProjectile(Team::Enemy, 0xff, e.pos, muzzle, e.aim + offset, t.bulletSpeed, lifetime,
-                            t.bulletDamage, 40.0f);
+            const float angle = e.aim + offset;
+            fireShot({.team = Team::Enemy,
+                      .owner = kNoSlot,
+                      .origin = e.pos,
+                      .muzzle = muzzle,
+                      .angle = angle,
+                      .speed = t.bulletSpeed,
+                      .lifetime = lifetime,
+                      .damage = t.bulletDamage,
+                      .knockback = 40.0f},
+                     std::span<const float>(&angle, 1));
             --e.burstLeft;
             e.attackCooldown = e.burstLeft > 0 ? t.burstInterval
                                                : static_cast<std::uint16_t>(t.shootCooldown + rng_.next() % 40);

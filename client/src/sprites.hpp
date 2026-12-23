@@ -2,6 +2,7 @@
 
 // Regions in assets/sprites/atlas.png (see tools/gen_placeholder_atlas.py).
 
+#include <array>
 #include <cstdint>
 
 namespace td {
@@ -45,6 +46,10 @@ inline constexpr SpriteRegion kEnemyBullet = cell(3, 1);
 inline constexpr SpriteRegion kCrosshair = cell(4, 1);
 inline constexpr SpriteRegion kMuzzleFlash = cell(5, 1);
 inline constexpr SpriteRegion kRusher = cell(6, 1);
+// The player holding each weapon (indexed by WeaponType).
+inline constexpr SpriteRegion kPlayerPistol = cell(0, 6);
+inline constexpr SpriteRegion kPlayerShotgun = cell(1, 6);
+inline constexpr std::array<SpriteRegion, 3> kPlayerByWeapon{kPlayer, kPlayerPistol, kPlayerShotgun};
 
 inline constexpr SpriteRegion kHeartFull = rect(0, 48, 7, 6);
 inline constexpr SpriteRegion kHeartEmpty = rect(8, 48, 7, 6);

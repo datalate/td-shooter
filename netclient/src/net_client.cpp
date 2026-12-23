@@ -312,21 +312,23 @@ void NetClient::predictTicks(const PlayerInput& rawInput) {
         ++ticksThisUpdate_;
         for (std::uint8_t i = 0; i < out.eventCount; ++i) events_.push_back(out.events[i]);
         if (out.fired) {
-            // Same as World::spawnProjectile, but local and instant.
-            const Player& p = prediction_.current();
-            const WeaponDef& w = weaponDef(p.weapon);
-            const Vec2 dir = fromAngle(out.shot.angle);
-            events_.push_back({EventType::Shot, Team::Player, {}, out.shot.muzzle, dir, welcome_.slot});
-            if (const auto hit = raycastTiles(map_, out.shot.origin, out.shot.muzzle)) {
+            // Same as World::fireShot, but local and instant.
+            const PlayerSimOutput::Shot& shot = out.shot;
+            const WeaponDef& w = weaponDef(shot.weapon);
+            events_.push_back({EventType::Shot, Team::Player, {}, shot.muzzle, fromAngle(shot.angle), welcome_.slot,
+                               shot.weapon});
+            if (const auto hit = raycastTiles(map_, shot.origin, shot.muzzle)) {
                 events_.push_back({EventType::ProjectileHitWall, Team::Player, {}, hit->point, hit->normal, welcome_.slot});
-            } else if (ownProjectiles_.size() < ownProjectiles_.capacity()) {
-                Projectile pr;
-                pr.pos = pr.prevPos = pr.origin = out.shot.muzzle;
-                pr.vel = dir * w.bulletSpeed;
-                pr.team = Team::Player;
-                pr.ownerSlot = welcome_.slot;
-                pr.ticksLeft = w.bulletLifetime;
-                ownProjectiles_.push_back(pr);
+            } else {
+                for (std::uint8_t i = 0; i < shot.pellets && ownProjectiles_.size() < ownProjectiles_.capacity(); ++i) {
+                    Projectile pr;
+                    pr.pos = pr.prevPos = pr.origin = shot.muzzle;
+                    pr.vel = fromAngle(shot.pelletAngles[i]) * w.bulletSpeed;
+                    pr.team = Team::Player;
+                    pr.ownerSlot = welcome_.slot;
+                    pr.ticksLeft = w.bulletLifetime;
+                    ownProjectiles_.push_back(pr);
+                }
             }
         }
         stepOwnProjectiles(); // the server moves new bullets in their spawn tick too
@@ -414,6 +416,9 @@ bool NetClient::isPredictedEvent(const Event& e) const noexcept {
     case EventType::ProjectileHitWall: return e.team == Team::Player && e.value == slot;
     case EventType::ReloadStarted:
     case EventType::ReloadFinished:
+    case EventType::WeaponSwitched:
+    case EventType::ShellLoaded:
+    case EventType::ActionCycled:
     case EventType::DryFire: return e.team == Team::Player && e.entity.index == slot;
     default: return false;
     }

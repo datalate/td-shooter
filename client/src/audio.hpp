@@ -25,6 +25,12 @@ enum class Sound : std::uint8_t {
     DryFire,
     WaveStart,
     WaveClear,
+    PistolShoot,
+    ShotgunShoot,
+    ShotgunPump,
+    ShellLoad,
+    ShellCasing,
+    WeaponDraw,
     Count,
 };
 

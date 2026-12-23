@@ -9,6 +9,7 @@ Layout (cell = 16x16 px, atlas = 128x128):
          broken indoor tiles (7,1)
   row 4: wall shadows (N, W, NW, corner), cracks x2, rubble, rubble pile
   row 5: oil stain, trash, scorch, dried blood, dirt, puddle, wall, patched wall
+  row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle)
   (32,48): 3x3 bullet hole decal
   y=32..43: 3x5 bitmap font, ASCII 32..95 in 4x6 cells, 32 glyphs per row
   y=48: HUD icons (heart full/empty 7x6, ammo pip full/empty 2x4, puff 5x5)
@@ -268,13 +269,27 @@ def disc(cx, cy, r, fill, outline, ox=7.5, oy=7.5):
                 put(cx, cy, x, y, outline)
 
 
-def character(cx, cy, body, dark, gun):
+def character(cx, cy, body, dark, gun, kind="rifle"):
     disc(cx, cy, 5.5, body, dark)
-    for x in range(9, 15):  # gun barrel pointing +X
-        put(cx, cy, x, 7, gun)
-        put(cx, cy, x, 8, gun)
-    put(cx, cy, 15, 7, dark)
-    put(cx, cy, 15, 8, dark)
+    if kind == "pistol":  # short, held out in both hands
+        for x in range(10, 14):
+            put(cx, cy, x, 7, gun)
+            put(cx, cy, x, 8, gun)
+        put(cx, cy, 13, 7, dark)
+        put(cx, cy, 13, 8, dark)
+    elif kind == "shotgun":  # long dark barrel over a wooden pump
+        for x in range(9, 16):
+            put(cx, cy, x, 7, gun)
+            put(cx, cy, x, 8, gun)
+        for x in range(11, 14):
+            put(cx, cy, x, 8, (112, 74, 44, 255))
+        put(cx, cy, 15, 7, (16, 16, 16, 255))
+    else:
+        for x in range(9, 15):  # gun barrel pointing +X
+            put(cx, cy, x, 7, gun)
+            put(cx, cy, x, 8, gun)
+        put(cx, cy, 15, 7, dark)
+        put(cx, cy, 15, 8, dark)
     put(cx, cy, 9, 6, (255, 255, 255, 255))  # eyes, facing +X
     put(cx, cy, 9, 9, (255, 255, 255, 255))
 
@@ -334,6 +349,11 @@ for (x, y), c in {(1, 1): (12, 10, 9, 255), (0, 1): (40, 36, 34, 230), (2, 1): (
 
 character(0, 1, (84, 118, 150, 255), (30, 46, 62, 255), (150, 150, 150, 255))
 character(1, 1, (168, 62, 52, 255), (70, 22, 20, 255), (70, 70, 70, 255))
+# Row 6: the player with the other guns (sprites::kPlayerByWeapon).
+for cx in (0, 1):
+    assert all(img[96 + y][cx * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 6 is taken"
+character(0, 6, (84, 118, 150, 255), (30, 46, 62, 255), (40, 40, 42, 255), kind="pistol")
+character(1, 6, (84, 118, 150, 255), (30, 46, 62, 255), (58, 58, 60, 255), kind="shotgun")
 bullet(2, 1, (255, 240, 150, 255), (255, 170, 40, 160))
 bullet(3, 1, (255, 150, 220, 255), (220, 40, 140, 160))
 W = (255, 255, 255, 255)

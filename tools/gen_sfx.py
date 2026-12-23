@@ -296,6 +296,46 @@ def main():
         mix_into(radio, metal_click(rng, [2500, 3700], 0.002), at + sec, 0.4)
     write("wave_clear", fade_out(radio, 0.03), 0.4)
 
+    # ---- added with the pistol and shotgun (appended so earlier clips keep their RNG stream) ----
+    for i in range(1, 5):  # 9 mm pistol: snappy, less low end, slide cycles fast
+        write(f"pistol_shoot_{i}", gunshot(rng, body_fc=3400, thump=(230, 80), blast_tau=0.012,
+                                            crack_amt=0.55, wet=0.28, tail=0.45, bright=1.2), 0.9)
+    for i in range(1, 4):  # 12 gauge: big low boom, long blast, no action (the pump is its own sound)
+        blast = gunshot(rng, body_fc=1500, thump=(120, 38), blast_tau=0.034,
+                        crack_amt=0.35, wet=0.45, tail=0.9, action=False, bright=0.8)
+        mix_into(blast, env(lowpass(noise(rng, 0.3), 220), 0.09, 0.002), 0.0, 0.9)  # extra chest punch
+        write(f"shotgun_shoot_{i}", fade_out(blast, 0.1), 0.95)
+
+    # Pump: fore-end racked back (click + slide), then slammed forward.
+    pump = silence(0.36)
+    mix_into(pump, metal_click(rng, [1500, 2600, 3900], 0.008), 0.0, 0.7)
+    mix_into(pump, scrape(rng, 0.09, 1500), 0.005, 0.45)
+    mix_into(pump, metal_click(rng, [1100, 2100, 3300, 4700], 0.012), 0.13, 1.0)
+    mix_into(pump, scrape(rng, 0.07, 1700), 0.17, 0.35)
+    mix_into(pump, metal_click(rng, [1300, 2400, 3600, 5000], 0.014), 0.25, 1.2)
+    mix_into(pump, env(lowpass(noise(rng, 0.05), 500), 0.012, 0.0003), 0.25, 0.7)
+    write("shotgun_pump", fade_out(pump, 0.04), 0.65)
+
+    # One shell thumbed into the tube: plastic/brass slide, spring, latch click.
+    shell = silence(0.2)
+    mix_into(shell, scrape(rng, 0.05, 1200), 0.0, 0.4)
+    mix_into(shell, env(partials(0.1, [620, 1050], rng, 0.03), 0.02, 0.001), 0.03, 0.25)
+    mix_into(shell, metal_click(rng, [2300, 3900, 5600], 0.005), 0.055, 0.8)
+    write("shell_load", fade_out(shell, 0.03), 0.5)
+
+    # Spent hull hitting the floor: dull plastic with a small brass head ping.
+    hull = silence(0.3)
+    for at, g in ((0.0, 1.0), (rng.uniform(0.08, 0.11), 0.4), (rng.uniform(0.15, 0.19), 0.15)):
+        mix_into(hull, env(biquad(noise(rng, 0.05), "bp", rng.uniform(900, 1300), 1.5), 0.012, 0.0003), at, g)
+        mix_into(hull, env(partials(0.08, [2900, 4600], rng, 0.05), 0.015, 0.0002), at, g * 0.25)
+    write("shell_casing", fade_out(hull, 0.05), 0.45)
+
+    # Weapon draw: gear rustle and a light metallic handling click.
+    draw = silence(0.3)
+    mix_into(draw, env(biquad(noise(rng, 0.2), "bp", 900, 0.8), 0.05, 0.03), 0.0, 0.5)
+    mix_into(draw, metal_click(rng, [2600, 4200, 6100], 0.006), 0.14, 0.6)
+    write("weapon_draw", fade_out(draw, 0.04), 0.45)
+
     print(f"wrote sounds to {OUT}")
 
 

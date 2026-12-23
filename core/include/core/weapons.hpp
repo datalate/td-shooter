@@ -1,20 +1,35 @@
 #pragma once
 
+#include "core/rng.hpp"
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace td {
 
 // Weapon definitions. Units: pixels, ticks (60 Hz), radians. 1 px ~ 1.5 cm, but
 // bullet speeds are scaled down from reality so tracers stay visible.
-enum class WeaponType : std::uint8_t { AssaultRifle, Count };
+// The order is the mouse-wheel cycle order and the number-key binding (1, 2, 3...).
+enum class WeaponType : std::uint8_t { AssaultRifle, Pistol, Shotgun, Count };
+inline constexpr std::size_t kWeaponCount = static_cast<std::size_t>(WeaponType::Count);
+inline constexpr std::size_t kMaxPellets = 8;
 
 struct WeaponDef {
     const char* name;
-    std::uint16_t fireInterval;     // ticks between shots (5 = 720 RPM)
-    std::int32_t magazine;          // rounds per magazine
-    std::uint16_t reloadTicks;      // tactical reload: round stays chambered (magazine + 1)
-    std::uint16_t emptyReloadTicks; // empty reload: also releases the bolt
+    bool automatic;                 // false: one shot per trigger pull
+    std::uint16_t fireInterval;     // ticks between shots (5 = 720 RPM; includes the pump stroke)
+    std::int32_t magazine;          // rounds per magazine (shell-fed: total capacity)
+    // Magazine weapons: reloadTicks is a tactical reload, where a round stays
+    // chambered (magazine + 1); emptyReloadTicks also releases the bolt.
+    // Shell-fed weapons (shellTicks > 0): reloadTicks is the time to start loading,
+    // then shells go in one by one (shellTicks each, interruptible by firing). From
+    // empty, the first shell is followed by a pump stroke of emptyReloadTicks.
+    std::uint16_t reloadTicks;
+    std::uint16_t emptyReloadTicks;
+    std::uint16_t shellTicks;
+    std::uint16_t drawTicks;        // switching to this weapon: ticks before it can fire
+    std::uint16_t pumpTicks;        // >0: manual action; ticks after a shot when the action is cycled (casing ejected)
     // Accuracy: the cone half-angle is spreadMin + bloom + spreadMoving * speed fraction,
     // capped at spreadMax. Each shot adds spreadPerShot bloom; bloom recovers at
     // spreadRecovery per tick once the trigger has been off for a moment.
@@ -23,27 +38,39 @@ struct WeaponDef {
     float spreadMax;
     float spreadRecovery;
     float spreadMoving;
+    std::uint8_t pellets;           // projectiles per shot
+    float pelletSpread;             // extra cone half-angle of each pellet around the shot direction
     float bulletSpeed;              // px/s
     std::uint16_t bulletLifetime;   // ticks
-    std::int32_t damage;
+    std::int32_t damage;            // per pellet
     float muzzleOffset;             // px from the shooter's centre
-    float knockback;                // px/s added to the target
+    float knockback;                // px/s added to the target, per pellet
     float recoilKick;               // px of camera kick per shot (client-side feel)
     float noiseRadius;              // px: enemies within this hear the shot (less through walls)
+
+    constexpr bool shellFed() const noexcept { return shellTicks > 0; }
+    // Most rounds the weapon can hold (a chambered round on top of a full magazine).
+    constexpr std::int32_t capacity() const noexcept { return shellFed() ? magazine : magazine + 1; }
 };
 
-inline constexpr std::array<WeaponDef, static_cast<std::size_t>(WeaponType::Count)> kWeapons{{
-    // M4-style 5.56 carbine.
+inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
+    // M4-style 5.56 carbine, full auto.
     {.name = "M4",
+     .automatic = true,
      .fireInterval = 5,
      .magazine = 30,
      .reloadTicks = 126,
      .emptyReloadTicks = 156,
+     .shellTicks = 0,
+     .drawTicks = 30,
+     .pumpTicks = 0,
      .spreadMin = 0.010f,
      .spreadPerShot = 0.011f,
      .spreadMax = 0.085f,
      .spreadRecovery = 0.004f,
      .spreadMoving = 0.035f,
+     .pellets = 1,
+     .pelletSpread = 0.0f,
      .bulletSpeed = 1500.0f,
      .bulletLifetime = 30,
      .damage = 34,
@@ -51,7 +78,67 @@ inline constexpr std::array<WeaponDef, static_cast<std::size_t>(WeaponType::Coun
      .knockback = 25.0f,
      .recoilKick = 1.6f,
      .noiseRadius = 360.0f},
+    // Glock 17, 9 mm, semi-auto. Quick to draw and steady on the move, but weaker
+    // and slower rounds.
+    {.name = "GLOCK 17",
+     .automatic = false,
+     .fireInterval = 7,
+     .magazine = 17,
+     .reloadTicks = 90,
+     .emptyReloadTicks = 108,
+     .shellTicks = 0,
+     .drawTicks = 18,
+     .pumpTicks = 0,
+     .spreadMin = 0.014f,
+     .spreadPerShot = 0.020f,
+     .spreadMax = 0.100f,
+     .spreadRecovery = 0.006f,
+     .spreadMoving = 0.022f,
+     .pellets = 1,
+     .pelletSpread = 0.0f,
+     .bulletSpeed = 1150.0f,
+     .bulletLifetime = 26,
+     .damage = 22,
+     .muzzleOffset = 8.0f,
+     .knockback = 15.0f,
+     .recoilKick = 1.1f,
+     .noiseRadius = 280.0f},
+    // Remington 870, 12 gauge 00 buckshot, pump action, 6+1 shells.
+    {.name = "M870",
+     .automatic = false,
+     .fireInterval = 50,
+     .magazine = 7,
+     .reloadTicks = 14,
+     .emptyReloadTicks = 24,
+     .shellTicks = 30,
+     .drawTicks = 32,
+     .pumpTicks = 20,
+     .spreadMin = 0.020f,
+     .spreadPerShot = 0.030f,
+     .spreadMax = 0.100f,
+     .spreadRecovery = 0.004f,
+     .spreadMoving = 0.030f,
+     .pellets = 8,
+     .pelletSpread = 0.075f,
+     .bulletSpeed = 1100.0f,
+     .bulletLifetime = 15,
+     .damage = 14,
+     .muzzleOffset = 12.0f,
+     .knockback = 12.0f,
+     .recoilKick = 3.2f,
+     .noiseRadius = 420.0f},
 }};
+
+static_assert([] {
+    for (const WeaponDef& w : kWeapons) {
+        if (w.pellets == 0 || w.pellets > kMaxPellets) return false;
+        // A shell-fed reload tells its steps apart by their length.
+        if (w.shellFed() && (w.reloadTicks == w.shellTicks || w.emptyReloadTicks == w.shellTicks ||
+                             w.reloadTicks == w.emptyReloadTicks))
+            return false;
+    }
+    return true;
+}());
 
 constexpr const WeaponDef& weaponDef(WeaponType t) noexcept { return kWeapons[static_cast<std::size_t>(t)]; }
 
@@ -60,6 +147,12 @@ constexpr const WeaponDef& weaponDef(WeaponType t) noexcept { return kWeapons[st
 constexpr float currentSpread(const WeaponDef& w, float bloom, float speedFraction) noexcept {
     const float s = w.spreadMin + bloom + w.spreadMoving * (speedFraction > 1.0f ? 1.0f : speedFraction);
     return s < w.spreadMax ? s : w.spreadMax;
+}
+
+// Offset of pellet `i` from the shot direction, in units of pelletSpread.
+// Pellet 0 uses the same stream as the shot itself, so the numbers differ.
+constexpr float pelletRandom(std::uint64_t seed, std::uint32_t slot, std::uint32_t tick, std::uint32_t i) noexcept {
+    return shotRandom(seed + 0xd1b54a32d192ed03ULL * (static_cast<std::uint64_t>(i) + 1u), slot, tick);
 }
 
 } // namespace td

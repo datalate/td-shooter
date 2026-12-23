@@ -18,11 +18,14 @@ struct PlayerSimOutput {
     struct Shot {
         Vec2 origin; // shooter centre (the muzzle ray starts here)
         Vec2 muzzle;
-        float angle;
+        float angle; // shot direction (with spread); pellets scatter around it
+        WeaponType weapon;
+        std::uint8_t pellets;
+        std::array<float, kMaxPellets> pelletAngles;
     };
     bool fired = false;
     Shot shot{};
-    std::array<Event, 2> events{};
+    std::array<Event, 4> events{};
     std::uint8_t eventCount = 0;
 
     void push(const Event& e) noexcept {

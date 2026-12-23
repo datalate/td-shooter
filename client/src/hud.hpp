@@ -37,6 +37,7 @@ private:
     void showBanner(std::string_view text, float seconds) noexcept;
     void drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
                         Vec2 size) const;
+    void drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Player& p, Vec2 view) const;
     void drawScoreboard(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
                         Vec2 size, float top) const;
 
@@ -53,6 +54,7 @@ private:
     float damageFlash_ = 0.0f;    // 0..1, red screen tint after taking damage
     float hpPulse_ = 0.0f;        // 0..1, HP display bump after taking damage
     float deadTime_ = 0.0f;       // seconds since the local player died (or the game ended)
+    float weaponList_ = 0.0f;     // seconds left showing the weapon list (after a switch)
     bool localDead_ = false;
     std::uint8_t killedBy_ = kNoSlot;
     std::array<Kill, kKillFeed> kills_{}; // newest first

@@ -15,33 +15,42 @@ void World::stepPlayer(Player& p, const PlayerInput& in) {
     simulatePlayer(p, in, tick_, seed_, map_, playerTuning_, out);
     for (std::uint8_t i = 0; i < out.eventCount; ++i) emit(out.events[i]);
     if (out.fired) {
-        const WeaponDef& w = weaponDef(p.weapon);
+        const WeaponDef& w = weaponDef(out.shot.weapon);
         // This step produces state tick_+1; the shooter was looking at state viewTick.
         std::uint8_t rewind = 0;
         if (in.viewTick != 0 && in.viewTick <= tick_ + 1)
             rewind = static_cast<std::uint8_t>(std::min<Tick>(tick_ + 1 - in.viewTick, kMaxRewindTicks));
-        spawnProjectile(Team::Player, static_cast<std::uint8_t>(p.id.index), out.shot.origin, out.shot.muzzle,
-                        out.shot.angle, w.bulletSpeed, w.bulletLifetime, w.damage, w.knockback, rewind);
+        fireShot({.team = Team::Player,
+                  .owner = static_cast<std::uint8_t>(p.id.index),
+                  .weapon = out.shot.weapon,
+                  .origin = out.shot.origin,
+                  .muzzle = out.shot.muzzle,
+                  .angle = out.shot.angle,
+                  .speed = w.bulletSpeed,
+                  .lifetime = w.bulletLifetime,
+                  .damage = w.damage,
+                  .knockback = w.knockback,
+                  .rewind = rewind},
+                 std::span<const float>(out.shot.pelletAngles.data(), out.shot.pellets));
         // Gunfire is loud: everyone nearby comes to look, walls muffle it somewhat.
         makeNoise(p.pos, w.noiseRadius, w.noiseRadius * 0.6f);
     }
 }
 
-void World::spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muzzle, float angle,
-                            float speed, std::uint16_t lifetime, std::int32_t damage, float knockback,
-                            std::uint8_t rewind) {
-    const Vec2 dir = fromAngle(angle);
-    emit({EventType::Shot, team, {}, muzzle, dir, owner});
+void World::fireShot(const ShotParams& s, std::span<const float> pelletAngles) {
+    const std::uint8_t wallOwner = s.team == Team::Player ? s.owner : kNoSlot;
+    emit({EventType::Shot, s.team, {}, s.muzzle, fromAngle(s.angle), s.owner, s.weapon});
 
-    // Muzzle inside a wall (hugging it): impact right there, no projectile.
-    if (const auto hit = raycastTiles(map_, origin, muzzle)) {
-        emit({EventType::ProjectileHitWall, team, {}, hit->point, hit->normal, team == Team::Player ? owner : kNoSlot});
+    // Muzzle inside a wall (hugging it): impact right there, no projectiles.
+    if (const auto hit = raycastTiles(map_, s.origin, s.muzzle)) {
+        emit({EventType::ProjectileHitWall, s.team, {}, hit->point, hit->normal, wallOwner});
         return;
     }
-    if (projectiles_.size() >= kMaxProjectiles) return;
-    projectiles_.push_back(
-        Projectile{muzzle, muzzle, muzzle, dir * speed, team, owner, lifetime, nextProjectileId_++, rewind, damage,
-                   knockback});
+    for (const float angle : pelletAngles) {
+        if (projectiles_.size() >= kMaxProjectiles) return;
+        projectiles_.push_back(Projectile{s.muzzle, s.muzzle, s.muzzle, fromAngle(angle) * s.speed, s.team, s.owner,
+                                          s.lifetime, nextProjectileId_++, s.rewind, s.damage, s.knockback});
+    }
 }
 
 Vec2 World::rewoundPlayerPos(std::uint32_t slot, std::uint8_t rewind) const noexcept {
@@ -115,7 +124,7 @@ void World::stepProjectiles() {
                 damageEnemy(enemies_[hitIndex], pr.damage, dir * pr.knockback, pr.ownerSlot, pr.origin);
             } else {
                 const std::uint8_t attacker = pr.team == Team::Player ? pr.ownerSlot : kNoSlot;
-                damagePlayer(players_[hitIndex], pr.damage, dir * pr.knockback, attacker);
+                damagePlayer(players_[hitIndex], pr.damage, dir * pr.knockback, attacker, true);
             }
             remove = true;
         } else if (wallHit) {
@@ -136,8 +145,9 @@ void World::stepProjectiles() {
     }
 }
 
-bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::uint8_t attackerSlot) {
-    if (!p.alive || p.invulnTicks > 0 || p.spawnProtectTicks > 0) return false;
+bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::uint8_t attackerSlot, bool projectile) {
+    // The brief invulnerability only spaces out melee hits; every bullet or pellet counts.
+    if (!p.alive || (!projectile && p.invulnTicks > 0) || p.spawnProtectTicks > 0) return false;
     if (phase_ != MatchPhase::Playing) return false;
     p.hp -= amount;
     p.invulnTicks = playerTuning_.invulnTicks;
@@ -149,6 +159,7 @@ bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::ui
         p.vel = {};
         p.reloadTicks = 0;
         p.reloadTotal = 0;
+        p.reloadEmpty = false;
         ++p.deaths;
         emit({EventType::PlayerDied, Team::Player, p.id, p.pos, {}, 0});
         const bool byPlayer = attackerSlot < players_.size() && attackerSlot != p.id.index;

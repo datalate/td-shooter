@@ -35,7 +35,11 @@ Snapshot sampleSnapshot() {
     s.local.active = true;
     s.local.alive = true;
     s.local.hp = 73;
-    s.local.ammo = 17;
+    s.local.ammo = {17, 9, 4};
+    s.local.weapon = WeaponType::Shotgun;
+    s.local.switchTicks = 11;
+    s.local.reloadEmpty = true;
+    s.local.triggerReleased = false;
     s.local.fireCooldown = 3;
     s.local.reloadTicks = 40;
     s.local.reloadTotal = 120;
@@ -89,7 +93,7 @@ Snapshot sampleSnapshot() {
     ev.event = {EventType::PlayerKilled, Team::Player, {2, 5}, {100.0f, 50.0f}, {0.6f, -0.8f}, kNoSlot};
     s.events.push_back(ev);
     ev.tick = 1234;
-    ev.event = {EventType::RoundEnded, Team::Player, {}, {}, {}, 3};
+    ev.event = {EventType::ActionCycled, Team::Player, {}, {}, {}, 3, WeaponType::Shotgun};
     s.events.push_back(ev);
     return s;
 }
@@ -170,6 +174,12 @@ TEST_CASE("protocol: quantizeInput is idempotent and matches the wire") {
     CHECK(again.aimAngle == in.aimAngle);
     CHECK(in.buttons == 0x07);
 
+    PlayerInput bad;
+    bad.weapon = 200; // out of range from a hostile client: falls back to the rifle
+    quantizeInput(bad);
+    CHECK(bad.weapon == 0);
+    in.weapon = static_cast<std::uint8_t>(WeaponType::Pistol);
+
     InputMsg m;
     m.ackSnapshotTick = 10;
     m.viewTick = 8;
@@ -191,6 +201,7 @@ TEST_CASE("protocol: quantizeInput is idempotent and matches the wire") {
     CHECK(d.inputs[0].moveY == in.moveY);
     CHECK(d.inputs[0].aimAngle == in.aimAngle);
     CHECK(d.inputs[1].has(InputButton::Fire));
+    CHECK(d.inputs[0].weapon == static_cast<std::uint8_t>(WeaponType::Pistol));
 }
 
 TEST_CASE("protocol: small messages round-trip") {
@@ -288,7 +299,12 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.local.active);
     CHECK(d.local.alive);
     CHECK(d.local.hp == 73);
-    CHECK(d.local.ammo == 17);
+    CHECK(d.local.ammo == s.local.ammo);
+    CHECK(d.local.mag() == 4);
+    CHECK(d.local.weapon == WeaponType::Shotgun);
+    CHECK(d.local.switchTicks == 11);
+    CHECK(d.local.reloadEmpty);
+    CHECK_FALSE(d.local.triggerReleased);
     CHECK(d.local.fireCooldown == 3);
     CHECK(d.local.reloadTicks == 40);
     CHECK(d.local.reloadTotal == 120);
@@ -335,6 +351,9 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.events[1].tick == 1234);
     CHECK_FALSE(d.events[1].event.entity.valid());
     CHECK(d.events[1].event.value == 3);
+    CHECK(d.events[0].event.weapon == WeaponType::AssaultRifle);
+    CHECK(d.events[1].event.type == EventType::ActionCycled);
+    CHECK(d.events[1].event.weapon == WeaponType::Shotgun);
 
     // Decoding into a used snapshot replaces its contents.
     REQUIRE(decode(asBytes(buf), d));

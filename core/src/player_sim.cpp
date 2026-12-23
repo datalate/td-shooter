@@ -13,40 +13,101 @@ using detail::decrement;
 
 namespace {
 
+void startReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept {
+    p.reloadEmpty = p.mag() == 0;
+    p.reloadTicks = p.reloadTotal = (p.reloadEmpty && !w.shellFed()) ? w.emptyReloadTicks : w.reloadTicks;
+    out.push({EventType::ReloadStarted, Team::Player, p.id, p.pos, {}, p.reloadEmpty ? 1 : 0, p.weapon});
+}
+
+// One reload step finished.
+void advanceReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept {
+    if (!w.shellFed()) {
+        // Tactical reload keeps the chambered round: magazine + 1.
+        p.mag() = p.reloadEmpty ? w.magazine : w.magazine + 1;
+        out.push({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, p.reloadEmpty ? 1 : 0, p.weapon});
+        p.reloadEmpty = false;
+        return;
+    }
+    // Shell-fed. The step that just ended was the start, a shell, or the pump.
+    if (p.reloadEmpty && p.mag() == 1) {
+        // Pumped the first shell into the chamber; keep loading the tube.
+        p.reloadEmpty = false;
+        out.push({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, 1, p.weapon});
+    } else if (p.reloadTotal == w.shellTicks) {
+        ++p.mag();
+        out.push({EventType::ShellLoaded, Team::Player, p.id, p.pos, {}, p.mag(), p.weapon});
+        if (p.reloadEmpty) { // that was the first shell from empty: pump it in
+            p.reloadTicks = p.reloadTotal = w.emptyReloadTicks;
+            return;
+        }
+    }
+    if (p.mag() < w.magazine) p.reloadTicks = p.reloadTotal = w.shellTicks;
+    else p.reloadTotal = 0;
+}
+
 void stepWeapon(Player& p, const PlayerInput& in, Tick tick, std::uint64_t seed, const PlayerTuning& t,
                 PlayerSimOutput& out) noexcept {
+    const bool trigger = in.has(InputButton::Fire);
+    if (!trigger) p.triggerReleased = true;
+
+    // Weapon switch: drops any reload in progress, then the new weapon has to be drawn.
+    if (in.weapon < kWeaponCount && in.weapon != static_cast<std::uint8_t>(p.weapon)) {
+        p.weapon = static_cast<WeaponType>(in.weapon);
+        p.switchTicks = weaponDef(p.weapon).drawTicks;
+        p.reloadTicks = p.reloadTotal = 0;
+        p.reloadEmpty = false;
+        p.fireCooldown = 0;
+        p.bloom = 0.0f;
+        p.ticksSinceShot = 0xffff;
+        out.push({EventType::WeaponSwitched, Team::Player, p.id, p.pos, {}, 0, p.weapon});
+    }
+
     const WeaponDef& w = weaponDef(p.weapon);
     decrement(p.fireCooldown);
     if (p.ticksSinceShot < 0xffff) ++p.ticksSinceShot;
     if (p.ticksSinceShot > w.fireInterval + 1) p.bloom = std::max(0.0f, p.bloom - w.spreadRecovery);
+    if (w.pumpTicks > 0 && p.ticksSinceShot == w.pumpTicks)
+        out.push({EventType::ActionCycled, Team::Player, p.id, p.pos, fromAngle(p.aim), 0, p.weapon});
 
+    if (p.switchTicks > 0) {
+        --p.switchTicks;
+        return;
+    }
+
+    const bool pull = trigger && (w.automatic || p.triggerReleased);
     if (p.reloadTicks > 0) {
-        if (--p.reloadTicks == 0) {
-            // Tactical reload keeps the chambered round: magazine + 1.
-            const bool empty = p.ammo == 0;
-            p.ammo = empty ? w.magazine : w.magazine + 1;
-            out.push({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, empty ? 1 : 0});
+        // Shell-fed weapons can stop loading and fire whenever a round is chambered.
+        const bool interrupt = w.shellFed() && pull && p.mag() > 0 && !p.reloadEmpty && p.fireCooldown == 0;
+        if (!interrupt) {
+            if (--p.reloadTicks == 0) advanceReload(p, w, out);
+            return;
         }
+        p.reloadTicks = p.reloadTotal = 0;
+    }
+
+    const bool wantsReload = in.has(InputButton::Reload) && p.mag() < w.capacity();
+    if (wantsReload || (trigger && p.mag() <= 0 && p.fireCooldown == 0)) {
+        startReload(p, w, out);
         return;
     }
 
-    const bool wantsReload = in.has(InputButton::Reload) && p.ammo <= w.magazine;
-    if (wantsReload || (in.has(InputButton::Fire) && p.ammo <= 0 && p.fireCooldown == 0)) {
-        const bool empty = p.ammo == 0;
-        p.reloadTicks = p.reloadTotal = empty ? w.emptyReloadTicks : w.reloadTicks;
-        out.push({EventType::ReloadStarted, Team::Player, p.id, p.pos, {}, empty ? 1 : 0});
-        return;
-    }
-
-    if (in.has(InputButton::Fire) && p.fireCooldown == 0 && p.ammo > 0) {
+    if (pull && p.fireCooldown == 0 && p.mag() > 0) {
         const float speedFraction = length(p.vel) / t.maxSpeed;
         const float spread = currentSpread(w, p.bloom, speedFraction);
         const float angle = in.aimAngle + spread * shotRandom(seed, p.id.index, tick);
         out.fired = true;
-        out.shot = {p.pos, p.pos + fromAngle(in.aimAngle) * w.muzzleOffset, angle};
-        --p.ammo;
+        out.shot.origin = p.pos;
+        out.shot.muzzle = p.pos + fromAngle(in.aimAngle) * w.muzzleOffset;
+        out.shot.angle = angle;
+        out.shot.weapon = p.weapon;
+        out.shot.pellets = w.pellets;
+        for (std::uint8_t i = 0; i < w.pellets; ++i)
+            out.shot.pelletAngles[i] =
+                w.pellets == 1 ? angle : angle + w.pelletSpread * pelletRandom(seed, p.id.index, tick, i);
+        --p.mag();
         p.fireCooldown = w.fireInterval;
         p.ticksSinceShot = 0;
+        p.triggerReleased = false;
         p.bloom = std::min(w.spreadMax - w.spreadMin, p.bloom + w.spreadPerShot);
         p.spawnProtectTicks = 0; // shooting gives up spawn protection
     }

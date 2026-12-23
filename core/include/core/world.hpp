@@ -186,15 +186,29 @@ public:
 private:
     // weapons.cpp
     void stepPlayer(Player& p, const PlayerInput& in);
-    void spawnProjectile(Team team, std::uint8_t owner, Vec2 origin, Vec2 muzzle, float angle,
-                         float speed, std::uint16_t lifetime, std::int32_t damage, float knockback,
-                         std::uint8_t rewind = 0);
+    struct ShotParams {
+        Team team;
+        std::uint8_t owner; // player slot, kNoSlot for AI
+        WeaponType weapon = WeaponType::AssaultRifle;
+        Vec2 origin;        // shooter centre: the muzzle ray starts here
+        Vec2 muzzle;
+        float angle;        // shot direction (for the event)
+        float speed;
+        std::uint16_t lifetime;
+        std::int32_t damage;
+        float knockback;
+        std::uint8_t rewind = 0;
+    };
+    // One trigger pull: a single Shot event and a projectile per pellet angle.
+    void fireShot(const ShotParams& s, std::span<const float> pelletAngles);
     // Player `slot` as seen `rewind` ticks ago (current state if no history).
     Vec2 rewoundPlayerPos(std::uint32_t slot, std::uint8_t rewind) const noexcept;
     void recordPlayerHistory() noexcept;
     void stepProjectiles();
     // attackerSlot: the shooting player's slot, or kNoSlot for AI.
-    bool damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::uint8_t attackerSlot);
+    // projectile: bullets ignore the post-hit invulnerability (it only spaces out melee).
+    bool damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::uint8_t attackerSlot,
+                      bool projectile = false);
     void damageEnemy(Enemy& e, std::int32_t amount, Vec2 knockback, std::uint8_t killerSlot, Vec2 sourcePos);
 
     // world.cpp: match flow

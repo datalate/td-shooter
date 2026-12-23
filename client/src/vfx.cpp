@@ -17,6 +17,7 @@ constexpr float kPi = std::numbers::pi_v<float>;
 constexpr gpu::Color kBlood{112, 14, 16, 255};
 constexpr gpu::Color kBloodDark{72, 8, 10, 255};
 constexpr gpu::Color kBrass{196, 158, 82, 255};
+constexpr gpu::Color kShellHull{168, 40, 32, 255};
 constexpr gpu::Color kDust{126, 118, 104, 120};
 constexpr gpu::Color kDebris{88, 84, 78, 255};
 constexpr gpu::Color kSmoke{150, 146, 138, 60};
@@ -98,7 +99,8 @@ void Vfx::update(float dt) noexcept {
             p.vel = p.vel * 0.3f;
             p.spin *= 0.3f;
             p.drag = 12.0f;
-            if (p.casing && landings_.size() < landings_.capacity()) landings_.push_back(p.pos);
+            if (p.casing != Casing::None && landings_.size() < landings_.capacity())
+                landings_.push_back({p.pos, p.casing});
         }
         const float damp = std::max(0.0f, 1.0f - p.drag * dt);
         p.vel = p.vel * damp;
@@ -147,14 +149,22 @@ void Vfx::muzzleFlash(Vec2 pos, Vec2 dir, bool heavy) {
            .region = &sprites::kPuff});
 }
 
-void Vfx::ejectCasing(Vec2 pos, Vec2 aimDir) {
-    const Vec2 right{-aimDir.y, aimDir.x}; // ejection port is on the right of the rifle (y-down)
+void Vfx::ejectCasing(Vec2 pos, Vec2 aimDir, Casing kind) {
+    const Vec2 right{-aimDir.y, aimDir.x}; // ejection port is on the right of the gun (y-down)
     const float land = randRange(0.22f, 0.32f);
-    spawn({.pos = pos, .vel = right * randRange(55.0f, 85.0f) + aimDir * randRange(-25.0f, 5.0f),
-           .life = randRange(12.0f, 18.0f), .shape = {2.0f, 1.0f}, .color0 = kBrass,
-           .color1 = withAlpha({120, 98, 56, 255}, 0), .fadeStart = 0.85f, .drag = 1.5f,
-           .rotation = randRange(0.0f, kPi), .spin = randRange(18.0f, 32.0f) * (rng_.next() & 1u ? 1.0f : -1.0f),
-           .landAge = land, .casing = true});
+    // Brass from the rifle; a smaller 9 mm case; a red plastic shotgun hull, kicked
+    // out harder by the pump stroke.
+    const bool shell = kind == Casing::Shell;
+    const float speed = shell ? randRange(70.0f, 100.0f) : kind == Casing::Pistol ? randRange(45.0f, 70.0f)
+                                                                                  : randRange(55.0f, 85.0f);
+    const Vec2 shape = shell ? Vec2{3.0f, 1.5f} : kind == Casing::Pistol ? Vec2{1.5f, 1.0f} : Vec2{2.0f, 1.0f};
+    const gpu::Color c0 = shell ? kShellHull : kBrass;
+    const gpu::Color c1 = shell ? gpu::Color{90, 24, 20, 255} : gpu::Color{120, 98, 56, 255};
+    spawn({.pos = pos, .vel = right * speed + aimDir * randRange(-25.0f, 5.0f), .life = randRange(12.0f, 18.0f),
+           .shape = shape, .color0 = c0, .color1 = withAlpha(c1, 0), .fadeStart = 0.85f,
+           .drag = shell ? 2.5f : 1.5f, .rotation = randRange(0.0f, kPi),
+           .spin = randRange(shell ? 10.0f : 18.0f, shell ? 20.0f : 32.0f) * (rng_.next() & 1u ? 1.0f : -1.0f),
+           .landAge = land, .casing = kind});
 }
 
 void Vfx::wallImpact(Vec2 pos, Vec2 normal) {

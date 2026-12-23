@@ -67,6 +67,7 @@ private:
     void connect();
     void onRestarted();
     void handleSimEvent(const Event& e);
+    void cycleWeapon(int step) noexcept;
     Vec2 listenerPos() const noexcept;
 
     void buildFrame(const SampledInput& in, float alpha, float frameDt);
@@ -105,6 +106,8 @@ private:
     std::unique_ptr<netclient::NetClient> net_;
     netclient::ViewState view_;
     std::uint8_t latchedButtons_ = 0; // presses not yet consumed by a sim tick
+    std::uint8_t selectedWeapon_ = 0; // WeaponType sent with every input (wheel / number keys)
+    float wheelAccum_ = 0.0f;         // fractional wheel motion not yet turned into a switch
     bool hadLocal_ = false;
     bool wasGameOver_ = false;
     bool paused_ = false; // single player: game paused; online: menu open (game keeps running)

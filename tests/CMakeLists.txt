@@ -6,6 +6,7 @@ add_executable(td_tests
   test_netloop.cpp
   test_collision.cpp
   test_combat.cpp
+  test_weapons.cpp
   test_deathmatch.cpp
   test_tilemap.cpp
   test_world.cpp

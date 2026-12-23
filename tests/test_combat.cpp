@@ -53,7 +53,7 @@ TEST_CASE("Firing spends ammo, respects fire rate and auto-reloads") {
         shots += countEvents(w, EventType::Shot);
     }
     CHECK(shots == 3);
-    CHECK(w.players()[0].ammo == wt.magazine - 3);
+    CHECK(w.players()[0].mag() == wt.magazine - 3);
 
     // Empty the magazine, then keep holding fire: a reload starts and completes.
     bool reloadStarted = false, reloadFinished = false;
@@ -63,7 +63,7 @@ TEST_CASE("Firing spends ammo, respects fire rate and auto-reloads") {
         reloadStarted |= countEvents(w, EventType::ReloadStarted) > 0;
         if (countEvents(w, EventType::ReloadFinished) > 0) {
             reloadFinished = true;
-            CHECK(w.players()[0].ammo == wt.magazine); // empty reload: nothing chambered
+            CHECK(w.players()[0].mag() == wt.magazine); // empty reload: nothing chambered
             break;
         }
     }
@@ -84,7 +84,7 @@ TEST_CASE("Tactical reload keeps a round chambered") {
     w.step(in);
     CHECK(w.players()[0].reloadTicks == wt.reloadTicks);
     for (int t = 0; t < wt.reloadTicks + 2; ++t) w.step({});
-    CHECK(w.players()[0].ammo == wt.magazine + 1);
+    CHECK(w.players()[0].mag() == wt.magazine + 1);
 }
 
 TEST_CASE("Sustained fire blooms the spread, which recovers after releasing") {

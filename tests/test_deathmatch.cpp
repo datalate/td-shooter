@@ -111,7 +111,7 @@ TEST_CASE("Deathmatch: dead players respawn after the delay, away from the kille
     CHECK(spawned);
     CHECK(ticks == dmRules().respawnTicks);
     CHECK(d.pb().hp == 100);
-    CHECK(d.pb().ammo == weaponDef(d.pb().weapon).magazine);
+    CHECK(d.pb().mag() == weaponDef(d.pb().weapon).magazine);
     CHECK(length(d.pb().pos - d.pa().pos) > 300.0f);
     CHECK(d.pb().deaths == 1); // scores survive respawn
 }
@@ -143,10 +143,10 @@ TEST_CASE("Deathmatch: frag limit ends the round; intermission freezes; new roun
     CHECK(d.pa().kills == 3);
 
     // Frozen: firing does nothing.
-    const std::int32_t ammo = d.pa().ammo;
+    const std::int32_t ammo = d.pa().mag();
     d.step(true);
     CHECK(d.count(EventType::Shot) == 0);
-    CHECK(d.pa().ammo == ammo);
+    CHECK(d.pa().mag() == ammo);
 
     bool started = false;
     for (int t = 0; t < 100 && !started; ++t) {

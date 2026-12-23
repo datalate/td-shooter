@@ -13,6 +13,7 @@ namespace {
 constexpr std::array<const char*, static_cast<std::size_t>(Sound::Count)> kSoundFiles{
     "shoot",       "enemy_shoot", "impact_wall", "impact_flesh",     "casing",   "enemy_die",  "player_hurt",
     "player_die",  "reload_start", "reload_end", "reload_end_empty", "dry_fire", "wave_start", "wave_clear",
+    "pistol_shoot", "shotgun_shoot", "shotgun_pump", "shell_load", "shell_casing", "weapon_draw",
 };
 
 // Same sound triggered several times in one frame (e.g. a shotgun-like burst of

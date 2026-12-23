@@ -2,6 +2,7 @@
 
 #include "core/entity.hpp"
 #include "core/math.hpp"
+#include "core/weapons.hpp"
 
 #include <cstdint>
 
@@ -12,10 +13,10 @@ enum class Team : std::uint8_t { Player, Enemy };
 inline constexpr std::uint8_t kNoSlot = 0xff; // "no player" (AI, the world)
 
 enum class EventType : std::uint8_t {
-    Shot,              // pos = muzzle, dir = shot direction, value = owner slot (0xff = enemy)
+    Shot,              // pos = muzzle, dir = shot direction, value = owner slot (0xff = enemy), weapon
     DryFire,           // tried to shoot with an empty magazine
-    ReloadStarted,     // value = 1 for an empty reload (bolt release at the end)
-    ReloadFinished,    // value = 1 for an empty reload
+    ReloadStarted,     // value = 1 for an empty reload (bolt release at the end), weapon
+    ReloadFinished,    // value = 1 for an empty reload (shell-fed: the pump stroke after the first shell), weapon
     ProjectileHitWall, // pos = impact, dir = surface normal, value = owner slot (kNoSlot = enemy)
     EnemyHurt,         // pos = enemy, dir = hit direction, value = remaining hp
     EnemyDied,         // value = EnemyType
@@ -28,7 +29,11 @@ enum class EventType : std::uint8_t {
     PlayerSpawned,     // entity = player, pos = spawn point
     RoundStarted,
     RoundEnded,        // value = winner slot (kNoSlot = nobody)
+    WeaponSwitched,    // entity = player, weapon = the one being drawn
+    ShellLoaded,       // entity = player, value = rounds now loaded, weapon
+    ActionCycled,      // manual action worked after a shot (pump): entity = player, pos, dir = aim, weapon
 };
+inline constexpr std::uint8_t kEventTypeCount = static_cast<std::uint8_t>(EventType::ActionCycled) + 1;
 
 // Something that happened during a tick. The client consumes these for audio,
 // VFX and HUD; the simulation never depends on them being read.
@@ -39,6 +44,7 @@ struct Event {
     Vec2 pos;
     Vec2 dir;
     std::int32_t value = 0;
+    WeaponType weapon = WeaponType::AssaultRifle; // Shot, Reload*, WeaponSwitched, ShellLoaded, ActionCycled
 };
 
 } // namespace td

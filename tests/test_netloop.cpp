@@ -220,6 +220,48 @@ TEST_CASE("Netloop: clients connect, see each other and predict without correcti
     CHECK(length(a.view.players[b.net->localSlot()].pos - serverB.pos) < 40.0f);
 }
 
+TEST_CASE("Netloop: switching guns and firing over a lossy link predicts without corrections") {
+    Harness h(kBadLink, duelRules());
+    auto& a = h.connect("alice", 144.0);
+    auto& b = h.connect("bob", 60.0);
+    h.run(1500.0);
+    REQUIRE(a.net->hasLocalPlayer());
+    const std::uint8_t sa = a.net->localSlot();
+    const std::uint8_t sb = b.net->localSlot();
+
+    // A fires into the wall away from B (nothing pushes A), cycling all guns with reloads.
+    const std::uint64_t corr = a.net->totalCorrections();
+    for (int f = 0; f < 60 * 12; ++f) {
+        const Player& me = a.net->localPlayer();
+        const Vec2 away = me.pos - a.view.players[sb].pos;
+        a.input = {};
+        a.input.aimAngle = std::atan2(away.y, away.x);
+        a.input.weapon = static_cast<std::uint8_t>(f / 240);
+        if (f % 6 < 3) a.input.set(InputButton::Fire);
+        if (f % 240 == 200) a.input.set(InputButton::Reload);
+        h.run(1000.0 / 60.0);
+    }
+    h.run(500.0);
+    CHECK(a.net->totalCorrections() - corr <= 1);
+
+    const Player& server = h.server->world().players()[sa];
+    CHECK(server.weapon == WeaponType::Shotgun);
+    CHECK(a.net->localPlayer().weapon == WeaponType::Shotgun);
+    CHECK(a.net->localPlayer().ammo == server.ammo);
+    // Every gun was fired, and the shotgun pump was predicted locally.
+    for (std::size_t i = 0; i < kWeaponCount; ++i) {
+        bool fired = false;
+        for (const Event& e : a.events)
+            fired |= e.type == EventType::Shot && e.value == sa && e.weapon == static_cast<WeaponType>(i);
+        CHECK(fired);
+    }
+    CHECK(Harness::count(a, EventType::ActionCycled) > 0);
+    // B heard A's shotgun with the right weapon tag.
+    bool heard = false;
+    for (const Event& e : b.events) heard |= e.type == EventType::Shot && e.value == sa && e.weapon == WeaponType::Shotgun;
+    CHECK(heard);
+}
+
 TEST_CASE("Netloop: a kill shows up on both clients, the round ends at the frag limit") {
     Harness h(kBadLink, duelRules());
     auto& a = h.connect("alice", 120.0);
@@ -240,7 +282,7 @@ TEST_CASE("Netloop: a kill shows up on both clients, the round ends at the frag 
             a.input.aimAngle = std::atan2(d.y, d.x);
             if (f % 2 == 0) a.input.set(InputButton::Fire);
         }
-        if (me.ammo == 0) a.input.set(InputButton::Reload);
+        if (me.mag() == 0) a.input.set(InputButton::Reload);
         h.run(1000.0 / 60.0);
     }
     h.run(500.0); // let the last events arrive

@@ -50,6 +50,27 @@ constexpr std::array<gpu::Color, World::kMaxPlayers> kSlotTints{{
     {240, 240, 180, 255}, {200, 150, 200, 255}, {150, 220, 190, 255}, {230, 200, 200, 255},
 }};
 
+static_assert(sprites::kPlayerByWeapon.size() == kWeaponCount);
+
+Sound shootSound(WeaponType w) noexcept {
+    switch (w) {
+    case WeaponType::Pistol: return Sound::PistolShoot;
+    case WeaponType::Shotgun: return Sound::ShotgunShoot;
+    default: return Sound::Shoot;
+    }
+}
+
+Vfx::Casing casingOf(WeaponType w) noexcept {
+    switch (w) {
+    case WeaponType::Pistol: return Vfx::Casing::Pistol;
+    case WeaponType::Shotgun: return Vfx::Casing::Shell;
+    default: return Vfx::Casing::Rifle;
+    }
+}
+
+// Reload foley is shared; the pistol's lighter parts play it higher.
+float reloadPitch(WeaponType w) noexcept { return w == WeaponType::Pistol ? 1.2f : 1.0f; }
+
 Vec2 roundVec(Vec2 v) noexcept { return {std::round(v.x), std::round(v.y)}; }
 
 float angleOf(Vec2 v) noexcept { return std::atan2(v.y, v.x); }
@@ -182,6 +203,21 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
             if (!online_) net_->request(net::RequestKind::Pause);
         }
         break;
+    case SDL_EVENT_MOUSE_WHEEL: {
+        if (paused_) break;
+        // Accumulate: trackpads send many small deltas. Wheel down = next weapon.
+        const float dy = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+        wheelAccum_ += dy;
+        while (wheelAccum_ >= 1.0f) {
+            wheelAccum_ -= 1.0f;
+            cycleWeapon(-1);
+        }
+        while (wheelAccum_ <= -1.0f) {
+            wheelAccum_ += 1.0f;
+            cycleWeapon(+1);
+        }
+        break;
+    }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         // Latched until a sim tick consumes it: a quick click between ticks still fires.
         if (event.button.button == SDL_BUTTON_LEFT && !paused_)
@@ -206,6 +242,11 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
         case SDLK_R:
             if (gameOver && !online_) net_->request(net::RequestKind::Restart);
             else if (!paused_) latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Reload);
+            break;
+        case SDLK_1:
+        case SDLK_2:
+        case SDLK_3:
+            if (!paused_) selectedWeapon_ = static_cast<std::uint8_t>(event.key.key - SDLK_1);
             break;
         case SDLK_F2:
             gpu_.setVsync(!gpu_.vsync());
@@ -233,13 +274,20 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
     return SDL_APP_CONTINUE;
 }
 
+void App::cycleWeapon(int step) noexcept {
+    constexpr int n = static_cast<int>(kWeaponCount);
+    selectedWeapon_ = static_cast<std::uint8_t>(((selectedWeapon_ + step) % n + n) % n);
+}
+
 SDL_AppResult App::iterate() {
     if (SDL_GetWindowFlags(gpu_.window()) & SDL_WINDOW_MINIMIZED) {
         // Keep the connection alive (and the clocks running) while minimized.
         const std::uint64_t now = SDL_GetPerformanceCounter();
         const double dt = std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
         lastCounter_ = now;
-        net_->update(dt, PlayerInput{});
+        PlayerInput idle;
+        idle.weapon = selectedWeapon_;
+        net_->update(dt, idle);
         SDL_Delay(10);
         return SDL_APP_CONTINUE;
     }
@@ -267,6 +315,7 @@ SDL_AppResult App::iterate() {
     // Network + prediction. The input is used for every sim tick this frame;
     // events are consumed right after (they only live until the next update).
     PlayerInput send = in.input;
+    send.weapon = selectedWeapon_;
     if (paused_) {
         send.moveX = send.moveY = 0.0f;
         send.buttons = 0;
@@ -294,7 +343,10 @@ SDL_AppResult App::iterate() {
     for (float& age : enemyAge_) age += dt;
     {
         const Vec2 listener = listenerPos();
-        for (const Vec2 pos : vfx_.casingLandings()) audio_.playAt(Sound::Casing, pos, listener, 0.3f);
+        for (const Vfx::Landing& l : vfx_.casingLandings()) {
+            if (l.kind == Vfx::Casing::Shell) audio_.playAt(Sound::ShellCasing, l.pos, listener, 0.35f);
+            else audio_.playAt(Sound::Casing, l.pos, listener, 0.3f, l.kind == Vfx::Casing::Pistol ? 1.25f : 1.0f);
+        }
     }
 
     buildFrame(in, net_->predictionAlpha(), dt);
@@ -314,24 +366,44 @@ void App::handleSimEvent(const Event& e) {
     switch (e.type) {
     case EventType::Shot: {
         const bool enemy = e.team != Team::Player;
+        const WeaponDef& w = weaponDef(e.weapon);
         if (!enemy && e.value == slot) {
-            audio_.play(Sound::Shoot, 0.85f);
-            if (const Player* p = view_.local()) vfx_.addKick(e.dir, weaponDef(p->weapon).recoilKick);
+            audio_.play(shootSound(e.weapon), 0.85f);
+            vfx_.addKick(e.dir, w.recoilKick);
         } else {
-            audio_.playAt(enemy ? Sound::EnemyShoot : Sound::Shoot, e.pos, listener, 0.8f);
+            audio_.playAt(enemy ? Sound::EnemyShoot : shootSound(e.weapon), e.pos, listener, 0.8f);
         }
-        vfx_.muzzleFlash(e.pos, e.dir, enemy);
-        vfx_.ejectCasing(e.pos - e.dir * kMuzzleToPort, e.dir);
+        vfx_.muzzleFlash(e.pos, e.dir, enemy || w.pellets > 1);
+        // Manual actions eject when cycled (ActionCycled), not on the shot.
+        if (enemy || w.pumpTicks == 0) vfx_.ejectCasing(e.pos - e.dir * kMuzzleToPort, e.dir, casingOf(e.weapon));
+        break;
+    }
+    case EventType::ActionCycled: {
+        // Pump stroke: rack sound, the spent hull flies out of the port.
+        if (local) audio_.play(Sound::ShotgunPump, 0.7f);
+        else audio_.playAt(Sound::ShotgunPump, e.pos, listener, 0.5f);
+        const float port = std::max(0.0f, weaponDef(e.weapon).muzzleOffset - kMuzzleToPort);
+        vfx_.ejectCasing(e.pos + e.dir * port, e.dir, casingOf(e.weapon));
         break;
     }
     case EventType::DryFire:
         if (local) audio_.play(Sound::DryFire, 0.8f);
         break;
     case EventType::ReloadStarted:
-        if (local) audio_.play(Sound::ReloadStart, 0.7f);
+        if (!local) break;
+        if (weaponDef(e.weapon).shellFed()) audio_.play(Sound::WeaponDraw, 0.4f, 0.9f);
+        else audio_.play(Sound::ReloadStart, 0.7f, reloadPitch(e.weapon));
         break;
     case EventType::ReloadFinished:
-        if (local) audio_.play(e.value == 1 ? Sound::ReloadEndEmpty : Sound::ReloadEnd, 0.75f);
+        if (!local) break;
+        if (weaponDef(e.weapon).shellFed()) audio_.play(Sound::ShotgunPump, 0.7f); // chambers the first shell
+        else audio_.play(e.value == 1 ? Sound::ReloadEndEmpty : Sound::ReloadEnd, 0.75f, reloadPitch(e.weapon));
+        break;
+    case EventType::ShellLoaded:
+        if (local) audio_.play(Sound::ShellLoad, 0.6f);
+        break;
+    case EventType::WeaponSwitched:
+        if (local) audio_.play(Sound::WeaponDraw, 0.6f);
         break;
     case EventType::ProjectileHitWall:
         audio_.playAt(Sound::ImpactWall, e.pos, listener, 0.45f);
@@ -463,7 +535,9 @@ void App::drawCrosshair(const SampledInput& in) {
     if (lp == nullptr) return;
     const Player& p = *lp;
     const float speedFrac = length(p.vel) / net_->tuning().maxSpeed;
-    const float spread = currentSpread(weaponDef(p.weapon), p.bloom, speedFrac);
+    const WeaponDef& w = weaponDef(p.weapon);
+    // Shotguns: the pellet pattern widens the cone the crosshair shows.
+    const float spread = currentSpread(w, p.bloom, speedFrac) + (w.pellets > 1 ? w.pelletSpread : 0.0f);
     const float dist = length(in.mouseWorld - p.pos);
     const float gap = std::clamp(std::round(dist * std::tan(spread)), 2.0f, 40.0f);
     constexpr float kTick = 3.0f;
@@ -528,7 +602,8 @@ void App::drawEntities(const SampledInput& in, float alpha) {
         // Remote players are already interpolated (prevPos == pos).
         const Vec2 pos = lerp(p.prevPos, p.pos, alpha);
         // Local player aims with the live cursor, not the last sim tick: zero aim lag.
-        gpu::SpriteDraw d{sprites::kPlayer, roundVec(pos), local && !paused_ ? in.input.aimAngle : p.aim};
+        const SpriteRegion& sprite = sprites::kPlayerByWeapon[static_cast<std::size_t>(p.weapon)];
+        gpu::SpriteDraw d{sprite, roundVec(pos), local && !paused_ ? in.input.aimAngle : p.aim};
         if (dm) d.color = kSlotTints[slot];
         if (p.invulnTicks > 0) {
             d.color = {255, 90, 90, 255}; // brief red hit flash

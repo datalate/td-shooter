@@ -21,6 +21,9 @@ struct PlayerInput {
     float moveY = 0.0f;   // [-1, 1]
     float aimAngle = 0.0f; // radians, world space
     std::uint8_t buttons = 0;
+    // Selected weapon (a WeaponType). Absolute rather than "next/previous", so a
+    // lost or repeated input can never skip or double a switch.
+    std::uint8_t weapon = 0;
     // Lag compensation, filled in by the server (never sent or predicted): the
     // tick the client was rendering other players at when it produced this input.
     // 0 = unknown, no rewind.
