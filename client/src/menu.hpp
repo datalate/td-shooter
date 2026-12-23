@@ -1,0 +1,91 @@
+#pragma once
+
+#include "address.hpp"
+#include "core/math.hpp"
+#include "gpu/sprite_batch.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace td {
+
+// Main menu: single player, or multiplayer with an address (host[:port]) and
+// name field. Event-driven; draws on the UI layer in virtual pixels. Remembers
+// the last address and name in a small prefs file.
+class Menu {
+public:
+    enum class Action : std::uint8_t { None, SinglePlayer, Connect, Quit };
+    enum class Screen : std::uint8_t { Main, Multiplayer };
+
+    // Loads the prefs file. The name comes from (in order) `cliName` (--name),
+    // the prefs file, then `defaultName`.
+    void init(std::string_view defaultName, std::string_view cliName);
+
+    // Shows `screen`; text input is on while the multiplayer screen is open.
+    void open(SDL_Window* window, Screen screen);
+    // Leaving the menu (a game starts): stops text input.
+    void close(SDL_Window* window);
+
+    // `mouseVirtual` is the cursor in virtual pixels for mouse events.
+    Action handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 view);
+    void update(float dt) noexcept { time_ += dt; }
+    void draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 mouseVirtual) const;
+
+    void setError(std::string_view text);
+    // Valid after Action::Connect.
+    const Endpoint& endpoint() const noexcept { return endpoint_; }
+    std::string_view name() const noexcept { return name_.view(); }
+
+    // Writes the current address and name to the prefs file.
+    void savePrefs() const;
+
+private:
+    template <std::size_t N>
+    struct Field {
+        std::array<char, N> chars{};
+        std::size_t len = 0;
+        std::string_view view() const noexcept { return {chars.data(), len}; }
+        void set(std::string_view s) noexcept;
+        bool push(char c) noexcept;
+        void pop() noexcept { if (len > 0) --len; }
+    };
+
+    struct Rect {
+        Vec2 pos;
+        Vec2 size;
+        bool contains(Vec2 p) const noexcept {
+            return p.x >= pos.x && p.y >= pos.y && p.x < pos.x + size.x && p.y < pos.y + size.y;
+        }
+    };
+    // Main: 0 single player, 1 multiplayer, 2 quit.
+    // Multiplayer: 0 address, 1 name, 2 connect, 3 back.
+    static constexpr std::size_t kMaxItems = 4;
+    std::size_t itemCount() const noexcept { return screen_ == Screen::Main ? 3 : 4; }
+    bool isField(std::size_t item) const noexcept { return screen_ == Screen::Multiplayer && item < 2; }
+    std::array<Rect, kMaxItems> layout(Vec2 view) const noexcept;
+    int hit(Vec2 mouse, Vec2 view) const noexcept;
+
+    Action activate(std::size_t item);
+    Action tryConnect();
+    void typeText(std::string_view text) noexcept;
+    void showScreen(Screen screen);
+
+    Screen screen_ = Screen::Main;
+    std::size_t focus_ = 0;
+    Field<64> address_;
+    Field<16> name_; // net::kMaxNameLen
+    bool nameFromCli_ = false;
+    bool nameEdited_ = false;
+    std::string savedName_; // the prefs file's name, kept when --name overrides it
+    std::string error_;
+    Endpoint endpoint_;
+    SDL_Window* window_ = nullptr;
+    float time_ = 0.0f;
+};
+
+} // namespace td

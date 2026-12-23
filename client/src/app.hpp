@@ -1,5 +1,6 @@
 #pragma once
 
+#include "address.hpp"
 #include "audio.hpp"
 #include "core/world.hpp"
 #include "game_server.hpp"
@@ -8,6 +9,7 @@
 #include "hud.hpp"
 #include "input_mapper.hpp"
 #include "mapio/tiled.hpp"
+#include "menu.hpp"
 #include "net/transport.hpp"
 #include "netclient/net_client.hpp"
 #include "netclient/view_state.hpp"
@@ -21,6 +23,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -52,20 +55,57 @@ private:
     std::thread thread_;
 };
 
-// The game client. Always plays through the netcode: single player runs an
-// in-process GameServer (Waves) on its own thread over an in-memory loopback;
-// `--connect host[:port]` joins a dedicated server over ENet instead.
+// Resolves a host name and opens an ENet connection on a worker thread, so a
+// slow or failing DNS lookup never freezes the window.
+class ConnectJob {
+public:
+    explicit ConnectJob(Endpoint endpoint);
+    ConnectJob(const ConnectJob&) = delete;
+    ConnectJob& operator=(const ConnectJob&) = delete;
+    ~ConnectJob() { thread_.join(); }
+
+    const Endpoint& endpoint() const noexcept { return endpoint_; }
+    bool done() const noexcept { return done_.load(std::memory_order_acquire); }
+    // Valid once done(): the transport (null on failure) and the error.
+    std::unique_ptr<net::Transport> takeTransport() noexcept { return std::move(transport_); }
+    const std::string& error() const noexcept { return error_; }
+
+private:
+    Endpoint endpoint_;
+    std::unique_ptr<net::Transport> transport_;
+    std::string error_;
+    std::atomic<bool> done_{false};
+    std::thread thread_; // last: starts after the members it writes exist
+};
+
+// The game client. Opens on the main menu (single player or multiplayer).
+// Always plays through the netcode: single player runs an in-process GameServer
+// (Waves) on its own thread over an in-memory loopback; multiplayer (or
+// `--connect host[:port]`, which skips the menu) joins a server over ENet.
 class App {
 public:
+    ~App();
     bool init(int argc, char* argv[]);
     SDL_AppResult handleEvent(const SDL_Event& event);
     SDL_AppResult iterate();
 
 private:
+    // Menu: main menu over the panning map. Connecting: resolving the server's
+    // address (the ENet handshake itself is part of Game: "CONNECTING..." HUD).
+    enum class Mode : std::uint8_t { Menu, Connecting, Game };
+
     bool parseArgs(int argc, char* argv[]);
     void loadMap();
+    void startSinglePlayer();
+    void startOnline(const Endpoint& endpoint);
+    void pollConnect();
+    void enterGame(std::unique_ptr<net::Transport> transport);
+    void endSession();
+    void returnToMenu(Menu::Screen screen, std::string_view error = {});
+    SDL_AppResult handleGameEvent(const SDL_Event& event);
+    void iterateMenu(double frameSeconds);
+    void drawConnecting(Vec2 viewSize);
     void startLocalServer();
-    void connect();
     void onRestarted();
     void handleSimEvent(const Event& e);
     void cycleWeapon(int step) noexcept;
@@ -90,12 +130,20 @@ private:
 
     mapio::MapData map_; // must outlive net_ (prediction collides against it)
 
+    Mode mode_ = Mode::Menu;
+    Menu menu_;
+    float menuTime_ = 0.0f; // drives the background pan
+
     // Launch options.
+    std::optional<Endpoint> cliConnect_; // --connect: skip the menu
+    std::string cliName_;                // --name
+
+    // Current session.
     bool online_ = false;
-    std::string host_;
-    std::uint16_t port_ = 0;
-    std::string playerName_;
-    std::string connectError_;
+    Endpoint endpoint_;
+    std::unique_ptr<ConnectJob> connectJob_;
+    // Cancelled lookups still running; joined once done (or on exit).
+    std::vector<std::unique_ptr<ConnectJob>> abandonedJobs_;
 
     // Single player: in-process server. The thread is declared last of the
     // three so it is joined before the server and its transport go away.

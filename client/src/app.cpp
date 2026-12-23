@@ -26,6 +26,9 @@ constexpr float kCameraLookAhead = 0.3f;  // fraction of the cursor offset
 constexpr float kCameraMaxLead = 40.0f;   // px
 constexpr float kCameraSharpness = 10.0f; // higher = snappier
 constexpr const char* kMapFile = "maps/arena.tmj";
+// Main menu background: camera drift across the map (rad/s of the Lissajous path).
+constexpr float kMenuPanRateX = 0.045f;
+constexpr float kMenuPanRateY = 0.032f;
 
 // Tracers: thin streaks behind each bullet; the head is the bullet itself.
 constexpr gpu::Color kPlayerTracer{255, 246, 214, 255};
@@ -81,6 +84,15 @@ float angleOf(Vec2 v) noexcept { return std::atan2(v.y, v.x); }
 
 } // namespace
 
+ConnectJob::ConnectJob(Endpoint endpoint) : endpoint_(std::move(endpoint)) {
+    thread_ = std::thread([this] {
+        transport_ = net::connectEnet(endpoint_.host, endpoint_.port, &error_);
+        done_.store(true, std::memory_order_release);
+    });
+}
+
+App::~App() { endSession(); }
+
 bool App::init(int argc, char* argv[]) {
     if (!parseArgs(argc, argv)) return false;
     SDL_SetAppMetadata("TD Shooter", "0.1.0", "td-shooter");
@@ -92,7 +104,6 @@ bool App::init(int argc, char* argv[]) {
 
     if (!gpu_.init("TD Shooter", kVirtualW * 3, kVirtualH * 3)) return false;
     if (!renderer_.init(gpu_, kVirtualW, kVirtualH)) return false;
-    SDL_HideCursor(); // replaced by the in-game crosshair
 
     audio_.init(); // optional: the game runs silent without an audio device
     vfx_.init(4096);
@@ -102,8 +113,13 @@ bool App::init(int argc, char* argv[]) {
     loadMap();
     cameraBase_ = map_.tilemap.spawnPoint();
     renderer_.camera().position = cameraBase_;
-    if (!online_) startLocalServer();
-    connect();
+
+    std::string defaultName;
+    if (const char* user = SDL_getenv("USER")) defaultName = user;
+    else if (const char* username = SDL_getenv("USERNAME")) defaultName = username;
+    menu_.init(defaultName, cliName_);
+    if (cliConnect_) startOnline(*cliConnect_);
+    else returnToMenu(Menu::Screen::Main);
 
     perfFreq_ = static_cast<double>(SDL_GetPerformanceFrequency());
     lastCounter_ = SDL_GetPerformanceCounter();
@@ -111,30 +127,17 @@ bool App::init(int argc, char* argv[]) {
 }
 
 bool App::parseArgs(int argc, char* argv[]) {
-    if (const char* user = SDL_getenv("USER")) playerName_ = user;
-    else if (const char* username = SDL_getenv("USERNAME")) playerName_ = username;
-    if (playerName_.empty()) playerName_ = "player";
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         const bool hasValue = i + 1 < argc;
         if (arg == "--connect" && hasValue) {
-            const std::string_view v = argv[++i];
-            const auto colon = v.rfind(':');
-            host_ = std::string(v.substr(0, colon));
-            port_ = net::kDefaultPort;
-            if (colon != std::string_view::npos) {
-                const std::string portStr(v.substr(colon + 1));
-                char* endp = nullptr;
-                const unsigned long port = std::strtoul(portStr.c_str(), &endp, 10);
-                if (portStr.empty() || *endp != '\0' || port == 0 || port > 65535) {
-                    SDL_Log("bad port in --connect %s", argv[i]);
-                    return false;
-                }
-                port_ = static_cast<std::uint16_t>(port);
+            cliConnect_ = parseEndpoint(argv[++i], net::kDefaultPort);
+            if (!cliConnect_) {
+                SDL_Log("bad address in --connect %s (expected host or host:port)", argv[i]);
+                return false;
             }
-            online_ = true;
         } else if (arg == "--name" && hasValue) {
-            playerName_ = argv[++i];
+            cliName_ = argv[++i];
         } else if (arg.starts_with("-psn")) {
             // macOS Finder launch argument.
         } else {
@@ -172,15 +175,83 @@ void App::startLocalServer() {
     serverThread_.start(*localServer_);
 }
 
-void App::connect() {
-    std::unique_ptr<net::Transport> transport;
-    if (online_) {
-        transport = net::connectEnet(host_, port_, &connectError_);
-        SDL_Log("Connecting to %s:%u as %s", host_.c_str(), port_, playerName_.c_str());
+void App::startSinglePlayer() {
+    endSession();
+    online_ = false;
+    startLocalServer();
+    enterGame(loopback_->connect());
+}
+
+void App::startOnline(const Endpoint& endpoint) {
+    endSession();
+    online_ = true;
+    endpoint_ = endpoint;
+    menu_.close(gpu_.window());
+    const std::string_view name = menu_.name();
+    SDL_Log("Connecting to %s:%u as %.*s", endpoint_.host.c_str(), endpoint_.port, static_cast<int>(name.size()),
+            name.data());
+    connectJob_ = std::make_unique<ConnectJob>(endpoint_);
+    mode_ = Mode::Connecting;
+}
+
+void App::pollConnect() {
+    // Cancelled lookups: join them once their thread is done (the join is then instant).
+    std::erase_if(abandonedJobs_, [](const std::unique_ptr<ConnectJob>& job) { return job->done(); });
+    if (mode_ != Mode::Connecting || !connectJob_ || !connectJob_->done()) return;
+    const std::unique_ptr<ConnectJob> job = std::move(connectJob_);
+    if (std::unique_ptr<net::Transport> transport = job->takeTransport()) {
+        enterGame(std::move(transport));
     } else {
-        transport = loopback_->connect();
+        const std::string error = job->error().empty() ? std::string{"connection failed"} : job->error();
+        returnToMenu(Menu::Screen::Multiplayer, error);
     }
-    net_ = std::make_unique<netclient::NetClient>(std::move(transport), map_.tilemap, playerName_);
+}
+
+void App::enterGame(std::unique_ptr<net::Transport> transport) {
+    menu_.close(gpu_.window());
+    SDL_HideCursor(); // replaced by the in-game crosshair
+    net_ = std::make_unique<netclient::NetClient>(std::move(transport), map_.tilemap, menu_.name());
+    cameraBase_ = map_.tilemap.spawnPoint();
+    mode_ = Mode::Game;
+}
+
+void App::endSession() {
+    if (connectJob_) {
+        // A lookup can't be interrupted; let it finish in the background.
+        if (!connectJob_->done()) abandonedJobs_.push_back(std::move(connectJob_));
+        connectJob_.reset();
+    }
+    if (net_) {
+        net_->disconnect();
+        net_.reset();
+    }
+    // The server thread goes before the server and its transport.
+    serverThread_.stop();
+    localServer_.reset();
+    serverTransport_.reset();
+    loopback_.reset();
+
+    view_ = {};
+    hud_.reset();
+    vfx_.clear();
+    latchedButtons_ = 0;
+    selectedWeapon_ = 0;
+    hadLocal_ = false;
+    wasGameOver_ = false;
+    paused_ = false;
+    enemyAge_.fill(kEnemyFadeIn);
+    playerTagAlpha_.fill(0.0f);
+    enemyTagAlpha_.fill(0.0f);
+    online_ = false;
+}
+
+void App::returnToMenu(Menu::Screen screen, std::string_view error) {
+    const std::string message(error); // may point into the session being torn down
+    endSession();
+    mode_ = Mode::Menu;
+    SDL_ShowCursor();
+    menu_.open(gpu_.window(), screen);
+    if (!message.empty()) menu_.setError(message);
 }
 
 void App::onRestarted() {
@@ -196,11 +267,51 @@ Vec2 App::listenerPos() const noexcept {
 }
 
 SDL_AppResult App::handleEvent(const SDL_Event& event) {
+    if (event.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    // Global keys, in the menu and in game.
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        if (event.key.key == SDLK_F2) {
+            gpu_.setVsync(!gpu_.vsync());
+            return SDL_APP_CONTINUE;
+        }
+        if (event.key.key == SDLK_F11) {
+            const bool fs = (SDL_GetWindowFlags(gpu_.window()) & SDL_WINDOW_FULLSCREEN) != 0;
+            SDL_SetWindowFullscreen(gpu_.window(), !fs);
+            return SDL_APP_CONTINUE;
+        }
+    }
+
+    switch (mode_) {
+    case Mode::Menu: {
+        Vec2 mouse{};
+        if (event.type == SDL_EVENT_MOUSE_MOTION) mouse = renderer_.windowToVirtual({event.motion.x, event.motion.y});
+        else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+            mouse = renderer_.windowToVirtual({event.button.x, event.button.y});
+        switch (menu_.handleEvent(event, mouse, renderer_.virtualSize())) {
+        case Menu::Action::SinglePlayer: startSinglePlayer(); break;
+        case Menu::Action::Connect: startOnline(menu_.endpoint()); break;
+        case Menu::Action::Quit: return SDL_APP_SUCCESS;
+        case Menu::Action::None: break;
+        }
+        return SDL_APP_CONTINUE;
+    }
+    case Mode::Connecting:
+        if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+            (event.key.key == SDLK_ESCAPE || event.key.key == SDLK_Q))
+            returnToMenu(Menu::Screen::Multiplayer);
+        return SDL_APP_CONTINUE;
+    case Mode::Game:
+        return handleGameEvent(event);
+    }
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
     const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
     const bool gameOver = view_.gameOver;
+    // Leaving a game: online back to the multiplayer screen (to reconnect), else the main menu.
+    const Menu::Screen menuScreen = online_ ? Menu::Screen::Multiplayer : Menu::Screen::Main;
     switch (event.type) {
-    case SDL_EVENT_QUIT:
-        return SDL_APP_SUCCESS;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         if (!paused_ && !gameOver && !disconnected) {
             paused_ = true;
@@ -223,17 +334,18 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
         if (event.key.repeat) break;
         switch (event.key.key) {
         case SDLK_ESCAPE:
-            if (disconnected || (online_ && !net_->hasLocalPlayer())) return SDL_APP_SUCCESS; // cancel connecting
-            if (!gameOver) {
+            if (disconnected) {
+                returnToMenu(menuScreen, net_->disconnectReason());
+            } else if (online_ && !net_->hasLocalPlayer()) {
+                returnToMenu(menuScreen); // cancel connecting
+            } else if (!gameOver) {
                 paused_ = !paused_;
                 if (!online_) net_->request(paused_ ? net::RequestKind::Pause : net::RequestKind::Resume);
             }
             break;
         case SDLK_Q:
-            if (paused_ || gameOver || disconnected) {
-                net_->disconnect();
-                return SDL_APP_SUCCESS;
-            }
+            if (disconnected) returnToMenu(menuScreen, net_->disconnectReason());
+            else if (paused_ || gameOver) returnToMenu(menuScreen);
             break;
         case SDLK_R:
             if (gameOver && !online_) net_->request(net::RequestKind::Restart);
@@ -244,9 +356,6 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
         case SDLK_3:
             if (!paused_) selectedWeapon_ = static_cast<std::uint8_t>(event.key.key - SDLK_1);
             break;
-        case SDLK_F2:
-            gpu_.setVsync(!gpu_.vsync());
-            break;
         case SDLK_F3:
             showDebug_ = !showDebug_;
             break;
@@ -255,11 +364,6 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
                      : fogMode_ == FogMode::AllRound ? FogMode::Off
                                                      : FogMode::Cone;
             break;
-        case SDLK_F11: {
-            const bool fs = (SDL_GetWindowFlags(gpu_.window()) & SDL_WINDOW_FULLSCREEN) != 0;
-            SDL_SetWindowFullscreen(gpu_.window(), !fs);
-            break;
-        }
         default:
             break;
         }
@@ -276,26 +380,36 @@ void App::cycleWeapon(int step) noexcept {
 }
 
 SDL_AppResult App::iterate() {
+    pollConnect();
     if (SDL_GetWindowFlags(gpu_.window()) & SDL_WINDOW_MINIMIZED) {
         // Keep the connection alive (and the clocks running) while minimized.
         const std::uint64_t now = SDL_GetPerformanceCounter();
         const double dt = std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
         lastCounter_ = now;
-        PlayerInput idle;
-        idle.weapon = selectedWeapon_;
-        net_->update(dt, idle);
+        if (mode_ == Mode::Game) {
+            PlayerInput idle;
+            idle.weapon = selectedWeapon_;
+            net_->update(dt, idle);
+        }
         SDL_Delay(10);
         return SDL_APP_CONTINUE;
     }
 
     // Wait for the GPU first, then sample input: keeps input-to-photon latency low.
     renderer_.waitForFrame();
-    SDL_PumpEvents();
+    SDL_PumpEvents(); // may switch modes (event callbacks run in here)
 
     const std::uint64_t now = SDL_GetPerformanceCounter();
     const double frameSeconds =
         std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
     lastCounter_ = now;
+
+    if (mode_ != Mode::Game) {
+        iterateMenu(frameSeconds);
+        renderer_.render();
+        updateFrameStats(frameSeconds, static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_);
+        return SDL_APP_CONTINUE;
+    }
 
     SampledInput in = inputMapper_.sample(renderer_, listenerPos());
     // The view uses the live cursor for zero aim lag; while paused, hold the last
@@ -351,6 +465,41 @@ SDL_AppResult App::iterate() {
     const double cpuSeconds = static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_;
     updateFrameStats(frameSeconds, cpuSeconds);
     return SDL_APP_CONTINUE;
+}
+
+void App::iterateMenu(double frameSeconds) {
+    const auto dt = static_cast<float>(frameSeconds);
+    menuTime_ += dt;
+    menu_.update(dt);
+    hud_.update(dt, view_); // animates the "CONNECTING..." dots
+
+    // Background: the map, drifting slowly on a Lissajous path that stays inside it.
+    const Vec2 mapSize{static_cast<float>(map_.tilemap.width()) * kTileSize,
+                       static_cast<float>(map_.tilemap.height()) * kTileSize};
+    const Vec2 view = renderer_.virtualSize();
+    const Vec2 range{std::max(0.0f, (mapSize.x - view.x) * 0.5f), std::max(0.0f, (mapSize.y - view.y) * 0.5f)};
+    cameraBase_ = mapSize * 0.5f + Vec2{range.x * std::sin(menuTime_ * kMenuPanRateX),
+                                        range.y * std::sin(menuTime_ * kMenuPanRateY + 1.0f)};
+    renderer_.camera().position = cameraBase_;
+    renderer_.setFogEnabled(false);
+    renderer_.setFocus(cameraBase_);
+
+    renderer_.batch().begin();
+    drawTiles();
+    if (mode_ == Mode::Connecting) {
+        drawConnecting(view);
+    } else {
+        float mx = 0.0f, my = 0.0f;
+        SDL_GetMouseState(&mx, &my);
+        menu_.draw(renderer_.batch(), renderer_.atlas(), view, renderer_.windowToVirtual({mx, my}));
+    }
+}
+
+void App::drawConnecting(Vec2 viewSize) {
+    std::array<char, 96> buf{};
+    const auto res = std::format_to_n(buf.data(), buf.size(), "{}:{}", endpoint_.host, endpoint_.port);
+    hud_.drawConnection(renderer_.batch(), renderer_.atlas(), viewSize, "CONNECTING",
+                        {buf.data(), static_cast<std::size_t>(std::min<std::ptrdiff_t>(res.size, 96))}, false);
 }
 
 void App::handleSimEvent(const Event& e) {
@@ -483,13 +632,9 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     const Vec2 viewSize = renderer_.virtualSize();
     const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
     if (disconnected) {
-        const std::string_view reason = connectError_.empty() ? net_->disconnectReason() : std::string_view{connectError_};
-        hud_.drawConnection(batch, atlas, viewSize, "DISCONNECTED", reason, true);
+        hud_.drawConnection(batch, atlas, viewSize, "DISCONNECTED", net_->disconnectReason(), true);
     } else if (online_ && !net_->hasLocalPlayer()) {
-        std::array<char, 96> buf{};
-        const auto res = std::format_to_n(buf.data(), buf.size(), "{}:{}", host_, port_);
-        hud_.drawConnection(batch, atlas, viewSize, "CONNECTING",
-                            {buf.data(), static_cast<std::size_t>(std::min<std::ptrdiff_t>(res.size, 96))}, false);
+        drawConnecting(viewSize);
     } else {
         const bool* keys = SDL_GetKeyboardState(nullptr);
         Hud::Options opt;
@@ -774,7 +919,7 @@ void App::updateFrameStats(double frameSeconds, double cpuSeconds) {
                   "TD Shooter | %u fps | avg %.2f ms | worst %.2f ms | cpu %.2f ms | %u sprites | vsync %s",
                   statsFrames_, 1000.0 * statsTimer_ / statsFrames_, 1000.0 * statsWorstFrame_,
                   1000.0 * statsCpu_ / statsFrames_, renderer_.batch().count(), gpu_.vsync() ? "on" : "off");
-    if (online_ && n > 0 && static_cast<std::size_t>(n) < title.size())
+    if (online_ && net_ && n > 0 && static_cast<std::size_t>(n) < title.size())
         std::snprintf(title.data() + n, title.size() - static_cast<std::size_t>(n), " | ping %.0f ms",
                       static_cast<double>(net_->stats().rttMs));
     SDL_SetWindowTitle(gpu_.window(), title.data());

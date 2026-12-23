@@ -2,6 +2,7 @@
 
 #include "core/weapons.hpp"
 #include "text.hpp"
+#include "ui_style.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,11 +13,11 @@ namespace td {
 
 namespace {
 
-constexpr gpu::Color kText{222, 220, 210, 255};
-constexpr gpu::Color kTextDim{150, 148, 138, 255};
-constexpr gpu::Color kAccent{226, 190, 96, 255};
-constexpr gpu::Color kDanger{214, 62, 52, 255};
-constexpr gpu::Color kHealth{186, 196, 170, 255};
+using ui::kAccent;
+using ui::kDanger;
+using ui::kHealth;
+using ui::kText;
+using ui::kTextDim;
 constexpr float kKillFeedSeconds = 6.0f;
 
 // Formats into a stack buffer; std::format_to_n never allocates for these types.
@@ -250,7 +251,7 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
         ui::drawTextCentered(batch, atlas, fmt(buf, "WAVE {}   KILLS {}", v.wave, p.kills), cx, cy + 2.0f,
                              {255, 255, 255, alpha(t)}, 2);
         if (deadTime_ > 1.0f && v.gameOver && std::fmod(deadTime_, 1.0f) < 0.7f) {
-            ui::drawTextCentered(batch, atlas, "PRESS R TO RESTART", cx, cy + 24.0f, kAccent);
+            ui::drawTextCentered(batch, atlas, "R RESTART    Q MAIN MENU", cx, cy + 24.0f, kAccent);
         }
     }
 
@@ -262,8 +263,7 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
     if (opt.paused) {
         batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 150});
         ui::drawTextCentered(batch, atlas, opt.online ? "MENU" : "PAUSED", cx, cy - 16.0f, gpu::kWhite, 3);
-        ui::drawTextCentered(batch, atlas, opt.online ? "ESC RESUME    Q DISCONNECT" : "ESC RESUME    Q QUIT", cx,
-                             cy + 6.0f, kTextDim);
+        ui::drawTextCentered(batch, atlas, "ESC RESUME    Q MAIN MENU", cx, cy + 6.0f, kTextDim);
     }
 }
 
@@ -344,7 +344,7 @@ void Hud::drawConnection(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 vi
     const std::string_view t = fmt(buf, "{}{}", title, std::string_view{"..."}.substr(0, static_cast<std::size_t>(dots)));
     ui::drawTextCentered(batch, atlas, t, cx, cy - 20.0f, canQuit ? kDanger : gpu::kWhite, 2);
     ui::drawTextCentered(batch, atlas, detail, cx, cy, kTextDim);
-    ui::drawTextCentered(batch, atlas, canQuit ? "Q QUIT" : "ESC CANCEL", cx, cy + 20.0f, kTextDim);
+    ui::drawTextCentered(batch, atlas, canQuit ? "Q MAIN MENU" : "ESC CANCEL", cx, cy + 20.0f, kTextDim);
 }
 
 } // namespace td

@@ -1,0 +1,315 @@
+#include "menu.hpp"
+
+#include "net/protocol.hpp"
+#include "text.hpp"
+#include "ui_style.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace td {
+
+namespace {
+
+constexpr const char* kPrefsFile = "menu.txt";
+constexpr float kFieldW = 200.0f;
+constexpr float kFieldH = 13.0f;
+constexpr float kFieldPad = 4.0f;
+constexpr float kButtonH = 18.0f;
+constexpr gpu::Color kBackdrop{10, 6, 14, 150};
+constexpr gpu::Color kFieldBg{0, 0, 0, 150};
+constexpr gpu::Color kHighlight{226, 190, 96, 36};
+
+static_assert(net::kMaxNameLen == 16, "Menu::name_ capacity");
+
+std::string prefsPath() {
+    char* dir = SDL_GetPrefPath("td-shooter", "td-shooter");
+    if (dir == nullptr) return {};
+    std::string path = std::string(dir) + kPrefsFile;
+    SDL_free(dir);
+    return path;
+}
+
+// Characters the 3x5 font can draw (lowercase renders as uppercase).
+bool drawable(char c) noexcept { return (c >= ' ' && c <= '_') || (c >= 'a' && c <= 'z'); }
+
+void outline(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 pos, Vec2 size, gpu::Color c) {
+    batch.drawRect(gpu::Layer::Ui, atlas, pos, {size.x, 1.0f}, c);
+    batch.drawRect(gpu::Layer::Ui, atlas, {pos.x, pos.y + size.y - 1.0f}, {size.x, 1.0f}, c);
+    batch.drawRect(gpu::Layer::Ui, atlas, {pos.x, pos.y + 1.0f}, {1.0f, size.y - 2.0f}, c);
+    batch.drawRect(gpu::Layer::Ui, atlas, {pos.x + size.x - 1.0f, pos.y + 1.0f}, {1.0f, size.y - 2.0f}, c);
+}
+
+} // namespace
+
+template <std::size_t N>
+void Menu::Field<N>::set(std::string_view s) noexcept {
+    len = 0;
+    for (const char c : s) push(c);
+}
+
+template <std::size_t N>
+bool Menu::Field<N>::push(char c) noexcept {
+    if (len >= N || !drawable(c)) return false;
+    chars[len++] = c;
+    return true;
+}
+
+void Menu::init(std::string_view defaultName, std::string_view cliName) {
+    std::string address;
+    if (const std::string path = prefsPath(); !path.empty()) {
+        std::size_t size = 0;
+        if (void* data = SDL_LoadFile(path.c_str(), &size)) {
+            std::string_view text(static_cast<const char*>(data), size);
+            while (!text.empty()) {
+                const auto nl = text.find('\n');
+                std::string_view line = text.substr(0, nl);
+                text = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
+                if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+                if (line.starts_with("address=")) address = line.substr(8);
+                else if (line.starts_with("name=")) savedName_ = line.substr(5);
+            }
+            SDL_free(data);
+        }
+    }
+    address_.set(address);
+    nameFromCli_ = !cliName.empty();
+    name_.set(nameFromCli_ ? cliName : !savedName_.empty() ? std::string_view{savedName_} : defaultName);
+    if (name_.len == 0) name_.set("player");
+}
+
+void Menu::savePrefs() const {
+    const std::string path = prefsPath();
+    if (path.empty()) return;
+    const std::string_view name = nameFromCli_ && !nameEdited_ ? std::string_view{savedName_} : name_.view();
+    std::string text = "address=";
+    text += address_.view();
+    text += "\nname=";
+    text += name;
+    text += '\n';
+    if (!SDL_SaveFile(path.c_str(), text.data(), text.size()))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "saving %s: %s", path.c_str(), SDL_GetError());
+}
+
+void Menu::open(SDL_Window* window, Screen screen) {
+    window_ = window;
+    showScreen(screen);
+}
+
+void Menu::close(SDL_Window* window) {
+    if (window != nullptr && SDL_TextInputActive(window)) SDL_StopTextInput(window);
+}
+
+void Menu::showScreen(Screen screen) {
+    screen_ = screen;
+    focus_ = 0;
+    error_.clear();
+    if (window_ == nullptr) return;
+    if (screen == Screen::Multiplayer) SDL_StartTextInput(window_);
+    else if (SDL_TextInputActive(window_)) SDL_StopTextInput(window_);
+}
+
+void Menu::setError(std::string_view text) { error_.assign(text); }
+
+std::array<Menu::Rect, Menu::kMaxItems> Menu::layout(Vec2 view) const noexcept {
+    const float cx = std::floor(view.x * 0.5f);
+    std::array<Rect, kMaxItems> r{};
+    if (screen_ == Screen::Main) {
+        for (std::size_t i = 0; i < 3; ++i)
+            r[i] = {{cx - 80.0f, 112.0f + static_cast<float>(i) * 22.0f}, {160.0f, kButtonH}};
+    } else {
+        const float x = cx - kFieldW * 0.5f;
+        r[0] = {{x, 100.0f}, {kFieldW, kFieldH}};
+        r[1] = {{x, 132.0f}, {kFieldW, kFieldH}};
+        r[2] = {{cx - 60.0f, 160.0f}, {120.0f, kButtonH}};
+        r[3] = {{cx - 60.0f, 182.0f}, {120.0f, kButtonH}};
+    }
+    return r;
+}
+
+int Menu::hit(Vec2 mouse, Vec2 view) const noexcept {
+    const auto rects = layout(view);
+    for (std::size_t i = 0; i < itemCount(); ++i)
+        if (rects[i].contains(mouse)) return static_cast<int>(i);
+    return -1;
+}
+
+Menu::Action Menu::tryConnect() {
+    if (name_.len == 0) {
+        focus_ = 1;
+        setError("ENTER A NAME");
+        return Action::None;
+    }
+    const auto e = parseEndpoint(address_.view(), net::kDefaultPort);
+    if (!e) {
+        focus_ = 0;
+        setError(address_.len == 0 ? "ENTER A SERVER ADDRESS" : "BAD ADDRESS: USE HOST OR HOST:PORT");
+        return Action::None;
+    }
+    endpoint_ = *e;
+    error_.clear();
+    savePrefs();
+    return Action::Connect;
+}
+
+Menu::Action Menu::activate(std::size_t item) {
+    if (screen_ == Screen::Main) {
+        switch (item) {
+        case 0:
+            if (nameEdited_) savePrefs();
+            return Action::SinglePlayer;
+        case 1:
+            showScreen(Screen::Multiplayer);
+            return Action::None;
+        default:
+            return Action::Quit;
+        }
+    }
+    switch (item) {
+    case 0:
+    case 1:
+    case 2:
+        return tryConnect(); // Enter in a field connects too
+    default:
+        showScreen(Screen::Main);
+        focus_ = 1;
+        return Action::None;
+    }
+}
+
+void Menu::typeText(std::string_view text) noexcept {
+    if (!isField(focus_)) return;
+    for (const char c : text) {
+        if (c == '\n' || c == '\r' || c == '\t') continue;
+        if (focus_ == 0) {
+            if (c != ' ') address_.push(c);
+        } else if (name_.push(c)) {
+            nameEdited_ = true;
+        }
+    }
+}
+
+Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 view) {
+    const std::size_t n = itemCount();
+    switch (event.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        // Hovering a button takes the keyboard focus, unless a field is being typed in.
+        if (const int h = hit(mouseVirtual, view); h >= 0 && !isField(focus_) && !isField(static_cast<std::size_t>(h)))
+            focus_ = static_cast<std::size_t>(h);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (event.button.button != SDL_BUTTON_LEFT) break;
+        if (const int h = hit(mouseVirtual, view); h >= 0) {
+            const auto item = static_cast<std::size_t>(h);
+            if (isField(item)) focus_ = item;
+            else return activate(item);
+        }
+        break;
+    case SDL_EVENT_TEXT_INPUT:
+        if (event.text.text != nullptr) typeText(event.text.text);
+        break;
+    case SDL_EVENT_KEY_DOWN:
+        switch (event.key.key) {
+        case SDLK_ESCAPE:
+            if (event.key.repeat) break;
+            if (screen_ == Screen::Main) return Action::Quit;
+            showScreen(Screen::Main);
+            focus_ = 1;
+            break;
+        case SDLK_UP:
+            focus_ = (focus_ + n - 1) % n;
+            break;
+        case SDLK_DOWN:
+            focus_ = (focus_ + 1) % n;
+            break;
+        case SDLK_TAB:
+            focus_ = (event.key.mod & SDL_KMOD_SHIFT) ? (focus_ + n - 1) % n : (focus_ + 1) % n;
+            break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            if (event.key.repeat) break;
+            return activate(focus_);
+        case SDLK_BACKSPACE:
+            if (screen_ != Screen::Multiplayer) break;
+            if (focus_ == 0) {
+                address_.pop();
+            } else if (focus_ == 1) {
+                name_.pop();
+                nameEdited_ = true;
+            }
+            break;
+        case SDLK_V:
+            if ((event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && isField(focus_)) {
+                if (char* clip = SDL_GetClipboardText()) {
+                    typeText(clip);
+                    SDL_free(clip);
+                }
+            }
+            break;
+        default:
+            break;
+        }
+        break;
+    default:
+        break;
+    }
+    return Action::None;
+}
+
+void Menu::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 mouseVirtual) const {
+    batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, kBackdrop);
+    const float cx = std::floor(view.x * 0.5f);
+    ui::drawTextCentered(batch, atlas, "TD SHOOTER", cx, 44.0f, ui::kText, 4);
+
+    const auto rects = layout(view);
+    const int hovered = hit(mouseVirtual, view);
+    // Highlight the hovered button, else the keyboard focus.
+    const auto highlighted = [&](std::size_t i) {
+        if (isField(i)) return focus_ == i;
+        if (hovered >= 0 && !isField(static_cast<std::size_t>(hovered))) return static_cast<int>(i) == hovered;
+        return focus_ == i;
+    };
+    const auto button = [&](std::size_t i, std::string_view label) {
+        const Rect& r = rects[i];
+        const bool hl = highlighted(i);
+        if (hl) batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kHighlight);
+        ui::drawTextCentered(batch, atlas, label, cx, r.pos.y + 4.0f, hl ? ui::kAccent : ui::kText, 2);
+    };
+
+    if (screen_ == Screen::Main) {
+        button(0, "SINGLE PLAYER");
+        button(1, "MULTIPLAYER");
+        button(2, "QUIT");
+        ui::drawTextCentered(batch, atlas, "ENTER SELECT    ESC QUIT", cx, view.y - 14.0f, ui::kTextDim);
+    } else {
+        ui::drawTextCentered(batch, atlas, "MULTIPLAYER", cx, 78.0f, ui::kTextDim);
+        const auto field = [&](std::size_t i, std::string_view label, std::string_view text,
+                               std::string_view placeholder) {
+            const Rect& r = rects[i];
+            const bool focused = focus_ == i;
+            ui::drawText(batch, atlas, label, {r.pos.x, r.pos.y - 8.0f}, ui::kTextDim);
+            batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kFieldBg);
+            outline(batch, atlas, r.pos, r.size, focused ? ui::kAccent : ui::kTextDim);
+            // Long text scrolls: show the tail, where the caret is.
+            const auto fits = static_cast<std::size_t>((r.size.x - 2.0f * kFieldPad - 2.0f) / (sprites::kGlyphW + 1));
+            const std::string_view shown = text.size() > fits ? text.substr(text.size() - fits) : text;
+            const Vec2 textPos{r.pos.x + kFieldPad, r.pos.y + kFieldPad};
+            if (shown.empty() && !focused) ui::drawText(batch, atlas, placeholder, textPos, {90, 88, 82, 255}, 1, false);
+            else ui::drawText(batch, atlas, shown, textPos, ui::kText, 1, false);
+            if (focused && std::fmod(time_, 1.0f) < 0.6f) {
+                const float caretX = textPos.x + ui::textWidth(shown) + (shown.empty() ? 0.0f : 1.0f);
+                batch.drawRect(gpu::Layer::Ui, atlas, {caretX, textPos.y - 1.0f}, {1.0f, 7.0f}, ui::kAccent);
+            }
+        };
+        field(0, "SERVER ADDRESS", address_.view(), "HOST OR HOST:PORT");
+        field(1, "NAME", name_.view(), "");
+        button(2, "CONNECT");
+        button(3, "BACK");
+        ui::drawTextCentered(batch, atlas, "ENTER CONNECT    ESC BACK    CTRL/CMD+V PASTE", cx, view.y - 14.0f,
+                             ui::kTextDim);
+    }
+
+    if (!error_.empty()) ui::drawTextCentered(batch, atlas, error_, cx, 212.0f, ui::kDanger);
+}
+
+} // namespace td

@@ -22,7 +22,7 @@ cmake --preset debug && cmake --build --preset debug
 ctest --preset debug                 # or ./build/debug/tests/td_tests
 cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 ./build/debug/server/td_server                       # dedicated DM server, port 27015
-./build/debug/client/td_client --connect 127.0.0.1 --name A   # join it (no args = single player)
+./build/debug/client/td_client --connect 127.0.0.1 --name A   # join it (no args = main menu)
 ./build/debug/server/td_bots --connect 127.0.0.1 --count 3    # headless bot clients
 ```
 - `td_server [--port 27015] [--map path] [--mode dm|waves] [--frags 25] [--time 10] [--max-players 16] [--snapshot-hz 30] [--seed N] [--ticks N]`. `--ticks N` stops after N ticks (good for ASan soaks with `td_bots ... --seconds N`).
@@ -69,9 +69,10 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 - **`client/src/` → `td_client`:**
   - `app.cpp`: main loop, frame building, draw routing and tuning constants at the top.
   - `input_mapper`: SDL → `PlayerInput`.
+  - `menu`: main menu (single player; multiplayer with address and name fields, async connect via `ConnectJob` in `app.hpp`) and the prefs file. `address.hpp`: `parseEndpoint` (host[:port]), unit-tested in `test_address`.
   - `audio`: SFX voices and variants.
   - `vfx`: particles, decals, shake and recoil kick.
-  - `hud`, `text`: bitmap font.
+  - `hud`, `text`: bitmap font. `ui_style.hpp`: shared UI palette.
   - `visibility`: fog-of-war geometry.
   - `sprites.hpp`: atlas regions.
   - `gpu/`: device, renderer, sprite and triangle batches, camera, shaders and textures, RAII handles.
@@ -120,8 +121,9 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 ## Gameplay systems (current state)
 - **Player:**
   - WASD to move, mouse to aim, LMB to fire, R to reload, Shift to walk (quieter, slower, more accurate). The mouse wheel cycles weapons (down = next, wraps; one step per wheel event using SDL's whole-notch `integer_y`, so macOS scroll acceleration can't skip guns; see `client/src/weapon_wheel.hpp`; trackpads aren't a target) and 1–3 select one directly.
-  - Esc pauses in single player; online it opens a menu while the game keeps running. Q quits/disconnects from the menu, R restarts after a single-player game over. Tab shows the scoreboard (it is also shown during the DM intermission).
-  - CLI: `td_client --connect host[:port] --name Foo`; with no args it runs single player. The name defaults to `$USER`.
+  - Esc pauses in single player; online it opens a menu while the game keeps running. Q returns to the main menu (from the pause/online menu, game over or the disconnected screen), R restarts after a single-player game over. Tab shows the scoreboard (it is also shown during the DM intermission).
+  - Main menu (`App::Mode::Menu`, shown at launch, over a slow pan of the map): SINGLE PLAYER, MULTIPLAYER (address `host[:port]`, default port 27015, and name; DNS lookup runs on a worker thread, Esc cancels) and QUIT. The last address and name are saved to `menu.txt` in `SDL_GetPrefPath("td-shooter", "td-shooter")`. Leaving an online game lands on the multiplayer screen with the disconnect reason.
+  - CLI: `td_client --connect host[:port] --name Foo` skips the menu and connects. `--name` overrides the saved name (it is not saved unless edited in the menu); the name otherwise defaults to `$USER`.
   - F2 toggles vsync, F3 shows the debug frame graph and enemy vision cones, F4 cycles the fog mode, F11 toggles fullscreen.
 - **Weapons (`core/weapons.hpp`):**
   - M4 (auto, 30-round mag), Glock 17 (semi-auto, 17) and Remington M870 (semi, pump, 7-shell tube, 8 pellets). Everyone carries all three, each with its own magazine (`Player::ammo[weapon]`, `mag()`); reserve ammo is infinite for now.

@@ -19,7 +19,7 @@ public:
     struct Options {
         Vec2 viewSize;
         bool paused = false;     // pause / menu overlay open
-        bool online = false;     // menu says "disconnect" instead of "quit"
+        bool online = false;     // overlay says "MENU" (game keeps running) instead of "PAUSED"
         bool showScores = false; // Tab held
         PlayerTuning tuning;
     };

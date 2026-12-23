@@ -5,6 +5,7 @@ add_executable(td_client
   src/audio.cpp
   src/hud.cpp
   src/input_mapper.cpp
+  src/menu.cpp
   src/text.cpp
   src/vfx.cpp
   src/visibility.cpp
