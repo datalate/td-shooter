@@ -280,3 +280,14 @@ TEST_CASE("Weapons: prediction matches the World through switches, semi-auto, pu
         REQUIRE(predicted.bloom == real.bloom);
     }
 }
+
+// ---- client: mouse wheel -> weapon step ----------------------------------------
+#include "weapon_wheel.hpp"
+
+TEST_CASE("Weapon wheel: one step per wheel event, however many notches it reports") {
+    CHECK(weaponStepFromWheel(0) == 0);
+    CHECK(weaponStepFromWheel(-1) == +1); // down = next
+    CHECK(weaponStepFromWheel(1) == -1);
+    CHECK(weaponStepFromWheel(-5) == +1); // macOS acceleration: a fast spin is still one step
+    CHECK(weaponStepFromWheel(4) == -1);
+}

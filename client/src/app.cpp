@@ -205,17 +205,9 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
         break;
     case SDL_EVENT_MOUSE_WHEEL: {
         if (paused_) break;
-        // Accumulate: trackpads send many small deltas. Wheel down = next weapon.
-        const float dy = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
-        wheelAccum_ += dy;
-        while (wheelAccum_ >= 1.0f) {
-            wheelAccum_ -= 1.0f;
-            cycleWeapon(-1);
-        }
-        while (wheelAccum_ <= -1.0f) {
-            wheelAccum_ += 1.0f;
-            cycleWeapon(+1);
-        }
+        const int notches =
+            event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.integer_y : event.wheel.integer_y;
+        if (const int step = weaponStepFromWheel(notches); step != 0) cycleWeapon(step);
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:

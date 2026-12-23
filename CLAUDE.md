@@ -118,7 +118,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 
 ## Gameplay systems (current state)
 - **Player:**
-  - WASD to move, mouse to aim, LMB to fire, R to reload, Shift to walk (quieter, slower, more accurate). The mouse wheel cycles weapons (down = next, wraps) and 1–3 select one directly.
+  - WASD to move, mouse to aim, LMB to fire, R to reload, Shift to walk (quieter, slower, more accurate). The mouse wheel cycles weapons (down = next, wraps; one step per wheel event using SDL's whole-notch `integer_y`, so macOS scroll acceleration can't skip guns; see `client/src/weapon_wheel.hpp`; trackpads aren't a target) and 1–3 select one directly.
   - Esc pauses in single player; online it opens a menu while the game keeps running. Q quits/disconnects from the menu, R restarts after a single-player game over. Tab shows the scoreboard (it is also shown during the DM intermission).
   - CLI: `td_client --connect host[:port] --name Foo`; with no args it runs single player. The name defaults to `$USER`.
   - F2 toggles vsync, F3 shows the debug frame graph and enemy vision cones, F4 cycles the fog mode, F11 toggles fullscreen.

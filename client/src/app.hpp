@@ -13,6 +13,7 @@
 #include "netclient/view_state.hpp"
 #include "vfx.hpp"
 #include "visibility.hpp"
+#include "weapon_wheel.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -107,7 +108,6 @@ private:
     netclient::ViewState view_;
     std::uint8_t latchedButtons_ = 0; // presses not yet consumed by a sim tick
     std::uint8_t selectedWeapon_ = 0; // WeaponType sent with every input (wheel / number keys)
-    float wheelAccum_ = 0.0f;         // fractional wheel motion not yet turned into a switch
     bool hadLocal_ = false;
     bool wasGameOver_ = false;
     bool paused_ = false; // single player: game paused; online: menu open (game keeps running)
