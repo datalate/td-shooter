@@ -41,6 +41,10 @@ constexpr float kMuzzleToPort = 7.0f; // px back from the muzzle to the ejection
 constexpr float kVisionFovHalf = 0.96f;   // radians: ~110 degree cone
 constexpr float kVisionRange = 400.0f;    // px, beyond any screen corner
 constexpr float kVisionNearRadius = 26.0f; // px: you always sense what's right around you
+// Name tags and "?"/"!" show only while their owner is in line of sight (the fog
+// mask alone leaks them past walls, since they float above the body).
+constexpr float kTagSightInset = 1.0f; // px inside the hitbox edge, so wall-huggers aren't sampled in the wall
+constexpr float kTagFadeRate = 8.0f;   // 1/s: ~0.12 s fade in/out
 
 // Deathmatch: each player slot gets its own tint.
 constexpr std::array<gpu::Color, World::kMaxPlayers> kSlotTints{{
@@ -410,7 +414,10 @@ void App::handleSimEvent(const Event& e) {
         vfx_.bloodDeath(e.pos, e.dir);
         break;
     case EventType::EnemySpawned:
-        if (e.entity.index < enemyAge_.size()) enemyAge_[e.entity.index] = 0.0f;
+        if (e.entity.index < enemyAge_.size()) {
+            enemyAge_[e.entity.index] = 0.0f;
+            enemyTagAlpha_[e.entity.index] = 0.0f;
+        }
         break;
     case EventType::PlayerHurt:
         audio_.playAt(Sound::PlayerHurt, e.pos, listener);
@@ -469,7 +476,7 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
 
     drawTiles();
     vfx_.drawGround(batch, atlas);
-    drawEntities(in, alpha);
+    drawEntities(in, alpha, frameDt);
     drawProjectiles(alpha);
     vfx_.drawAir(batch, atlas);
 
@@ -501,6 +508,7 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
 void App::updateFog(const SampledInput& in, Vec2 playerPos, bool alive) {
     // Dead players (and F4 "off") see everything.
     const bool on = alive && fogMode_ != FogMode::Off;
+    fogOn_ = on;
     renderer_.setFogEnabled(on);
     if (!on) return;
 
@@ -573,7 +581,7 @@ void App::drawTiles() {
     }
 }
 
-void App::drawEntities(const SampledInput& in, float alpha) {
+void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
     auto& batch = renderer_.batch();
     SDL_GPUTexture* atlas = renderer_.atlas();
     sorted_.clear();
@@ -628,19 +636,35 @@ void App::drawEntities(const SampledInput& in, float alpha) {
     });
     for (const SortedDraw& s : sorted_) batch.draw(gpu::Layer::Actors, atlas, s.draw);
 
-    // Name tags over other players (on the actors layer: hidden by the fog).
-    if (dm) {
-        for (std::size_t slot = 0; slot < view_.players.size(); ++slot) {
-            const Player& p = view_.players[slot];
-            if (!p.active || !p.alive || (view_.hasLocal && slot == view_.localSlot)) continue;
-            const gpu::Color tint = kSlotTints[slot];
-            ui::drawTextCentered(batch, atlas, view_.names[slot].view(), std::round(p.pos.x), std::round(p.pos.y) - 16.0f,
-                                 {tint.r, tint.g, tint.b, 210}, 1, true, gpu::Layer::Actors);
+    // Overlay opacity: eases toward 1 while the entity is in line of sight, 0 otherwise.
+    const float fade = std::min(1.0f, frameDt * kTagFadeRate);
+    auto tagAlpha = [&](float& a, Vec2 pos, float halfExtent) {
+        const bool seen = !fogOn_ || visibility_.canSee(map_.tilemap, pos, halfExtent - kTagSightInset);
+        a += ((seen ? 1.0f : 0.0f) - a) * fade;
+        if (a < 0.02f) a = 0.0f;
+        return a;
+    };
+
+    // Name tags over other players.
+    const float playerHalf = net_->tuning().halfExtents.x;
+    for (std::size_t slot = 0; slot < view_.players.size() && slot < playerTagAlpha_.size(); ++slot) {
+        const Player& p = view_.players[slot];
+        if (!dm || !p.active || !p.alive || (view_.hasLocal && slot == view_.localSlot)) {
+            playerTagAlpha_[slot] = 0.0f;
+            continue;
         }
+        const float a = tagAlpha(playerTagAlpha_[slot], p.pos, playerHalf);
+        if (a <= 0.0f) continue;
+        const gpu::Color tint = kSlotTints[slot];
+        ui::drawTextCentered(batch, atlas, view_.names[slot].view(), std::round(p.pos.x), std::round(p.pos.y) - 16.0f,
+                             {tint.r, tint.g, tint.b, static_cast<std::uint8_t>(210.0f * a)}, 1, true,
+                             gpu::Layer::Actors);
     }
 
     // Awareness indicators: "?" while suspicious/searching, "!" right after being spotted.
     for (const Enemy& e : enemies) {
+        const Vec2 epos = lerp(e.prevPos, e.pos, alpha);
+        const float seen = tagAlpha(enemyTagAlpha_[e.id.index], epos, e.tuning().halfExtent);
         char glyph = 0;
         gpu::Color color{};
         if (e.state == AiState::Chase && e.stateTicks < kTickRate) {
@@ -651,8 +675,9 @@ void App::drawEntities(const SampledInput& in, float alpha) {
             const float a = e.noticing ? 0.45f + 0.55f * e.awareness : 0.8f;
             color = {230, 200, 90, static_cast<std::uint8_t>(255.0f * a)};
         }
-        if (!glyph) continue;
-        const Vec2 pos = roundVec(lerp(e.prevPos, e.pos, alpha)) + Vec2{-1.0f, -15.0f};
+        if (!glyph || seen <= 0.0f) continue;
+        color.a = static_cast<std::uint8_t>(static_cast<float>(color.a) * seen);
+        const Vec2 pos = roundVec(epos) + Vec2{-1.0f, -15.0f};
         batch.draw(gpu::Layer::Actors, atlas, {sprites::glyph(glyph), pos + Vec2{1.0f, 1.0f}, 0.0f, {0, 0, 0, color.a}, {0.0f, 0.0f}});
         batch.draw(gpu::Layer::Actors, atlas, {sprites::glyph(glyph), pos, 0.0f, color, {0.0f, 0.0f}});
     }

@@ -29,6 +29,8 @@ float angleDiff(float a, float b) noexcept {
 
 void Visibility::compute(const Tilemap& map, Vec2 origin, const VisionCone& cone, Vec2 viewMin, Vec2 viewMax) {
     tris_.clear();
+    origin_ = origin;
+    cone_ = cone;
     const int maxX = map.width() - 1;
     const int maxY = map.height() - 1;
     auto clampRect = [&](int x0, int y0, int x1, int y1) {
@@ -52,6 +54,20 @@ void Visibility::compute(const Tilemap& map, Vec2 origin, const VisionCone& cone
         }
     }
     litWalls(map, origin, cone, clampRect(vx0, vy0, vx1, vy1));
+}
+
+bool Visibility::canSee(const Tilemap& map, Vec2 p, float radius) const noexcept {
+    const Vec2 samples[] = {p, p + Vec2{radius, 0.0f}, p - Vec2{radius, 0.0f}, p + Vec2{0.0f, radius},
+                            p - Vec2{0.0f, radius}};
+    for (const Vec2 s : samples) {
+        const Vec2 d = s - origin_;
+        const float dist2 = dot(d, d);
+        if (dist2 > cone_.range * cone_.range) continue;
+        const bool inCone = cone_.fovHalf >= kPi || dist2 <= cone_.nearRadius * cone_.nearRadius ||
+                            std::abs(angleDiff(std::atan2(d.y, d.x), cone_.aimAngle)) <= cone_.fovHalf;
+        if (inCone && lineOfSight(map, origin_, s)) return true;
+    }
+    return false;
 }
 
 void Visibility::fan(const Tilemap& map, Vec2 origin, float start, float sweep, float range, TileRect r) {

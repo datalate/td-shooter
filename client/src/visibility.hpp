@@ -29,6 +29,13 @@ public:
 
     std::span<const Vec2> triangles() const noexcept { return tris_; }
 
+    // Whether the viewer of the last compute() can see any part of a body of
+    // `radius` at `p`: its centre or one of four rim points must be inside the
+    // cone (or the near circle) with clear line of sight. Used for overlays that
+    // float above an entity (name tags, "?"/"!"), which the per-pixel fog mask
+    // alone would leak when the entity stands just behind a wall.
+    bool canSee(const Tilemap& map, Vec2 p, float radius) const noexcept;
+
 private:
     struct TileRect {
         int x0, y0, x1, y1;
@@ -37,6 +44,8 @@ private:
     void fan(const Tilemap& map, Vec2 origin, float start, float sweep, float range, TileRect corners);
     void litWalls(const Tilemap& map, Vec2 origin, const VisionCone& cone, TileRect tiles);
 
+    Vec2 origin_{};
+    VisionCone cone_{};
     std::vector<float> angles_;
     std::vector<Vec2> points_;
     std::vector<Vec2> tris_;

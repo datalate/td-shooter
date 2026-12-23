@@ -101,3 +101,19 @@ TEST_CASE("Vision cone hides what's behind, except right next to you") {
     CHECK(covered(v, kViewer + Vec2{-18.0f, 0.0f})); // right behind, inside the near circle
     CHECK_FALSE(covered(v, kViewer + Vec2{-34.0f, 0.0f}));
 }
+
+TEST_CASE("canSee gates overlays on line of sight to the body") {
+    const Tilemap m = room();
+    Visibility v;
+    v.compute(m, kViewer, VisionCone{0.0f, kPi, 400.0f, 0.0f}, kViewMin, kViewMax);
+    CHECK(v.canSee(m, tileCenter(10, 10), 4.0f));       // open floor in front of the pillar
+    CHECK_FALSE(v.canSee(m, tileCenter(14, 9.5f), 4.0f)); // hugging the pillar's far side
+    // A body straddling the shadow edge is seen through its visible rim.
+    CHECK(v.canSee(m, {240.0f, 138.5f}, 4.0f));
+
+    // Cone mode: behind the viewer is hidden unless inside the near circle.
+    v.compute(m, kViewer, VisionCone{0.0f, 0.96f, 400.0f, 26.0f}, kViewMin, kViewMax);
+    CHECK(v.canSee(m, tileCenter(10, 10), 4.0f));
+    CHECK_FALSE(v.canSee(m, kViewer - Vec2{60.0f, 0.0f}, 4.0f));
+    CHECK(v.canSee(m, kViewer - Vec2{20.0f, 0.0f}, 4.0f));
+}

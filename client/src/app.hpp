@@ -74,7 +74,7 @@ private:
     void buildFrame(const SampledInput& in, float alpha, float frameDt);
     void updateFog(const SampledInput& in, Vec2 playerPos, bool alive);
     void drawTiles();
-    void drawEntities(const SampledInput& in, float alpha);
+    void drawEntities(const SampledInput& in, float alpha, float frameDt);
     void drawProjectiles(float alpha);
     void drawCrosshair(const SampledInput& in);
     void drawDebugOverlay();
@@ -127,6 +127,10 @@ private:
     std::vector<SortedDraw> sorted_;
     // Seconds since each enemy slot (re)spawned, for the fade-in.
     std::array<float, World::kMaxEnemies> enemyAge_{};
+    // Opacity of the overlays floating above entities (name tags, "?"/"!"),
+    // faded toward whether the entity itself is in line of sight.
+    std::array<float, World::kMaxPlayers> playerTagAlpha_{};
+    std::array<float, World::kMaxEnemies> enemyTagAlpha_{};
 
     std::uint64_t lastCounter_ = 0;
     double perfFreq_ = 1.0;
@@ -134,6 +138,7 @@ private:
     // Fog of war (F4 cycles): vision cone, all-round, or off.
     enum class FogMode : std::uint8_t { Cone, AllRound, Off };
     FogMode fogMode_ = FogMode::Cone;
+    bool fogOn_ = false; // this frame: visibility_ is valid and gates overlays
 
     // Debug frame-time graph + net stats (F3).
     bool showDebug_ = false;
