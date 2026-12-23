@@ -15,7 +15,7 @@ namespace {
 
 void startReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept {
     p.reloadEmpty = p.mag() == 0;
-    p.reloadTicks = p.reloadTotal = (p.reloadEmpty && !w.shellFed()) ? w.emptyReloadTicks : w.reloadTicks;
+    p.reloadTicks = p.reloadTotal = p.reloadEmpty ? w.emptyReloadTicks : w.reloadTicks;
     out.push({EventType::ReloadStarted, Team::Player, p.id, p.pos, {}, p.reloadEmpty ? 1 : 0, p.weapon});
 }
 
@@ -28,19 +28,15 @@ void advanceReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept
         p.reloadEmpty = false;
         return;
     }
-    // Shell-fed. The step that just ended is told apart by its length (all distinct).
-    if (p.reloadTotal == w.emptyReloadTicks && p.reloadEmpty) {
-        // Port load: one shell straight into the chamber, action closed. Ready to fire.
+    // Shell-fed: every step adds one shell.
+    if (p.reloadEmpty) {
+        // Port load: the shell went straight into the chamber, action closed. Ready to fire.
         p.mag() = 1;
         p.reloadEmpty = false;
         out.push({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, 1, p.weapon});
-    } else if (p.reloadTotal == w.shellTicks) {
+    } else {
         ++p.mag();
         out.push({EventType::ShellLoaded, Team::Player, p.id, p.pos, {}, p.mag(), p.weapon});
-    } else if (p.reloadEmpty) {
-        // Start step finished on an empty gun: the port load comes first.
-        p.reloadTicks = p.reloadTotal = w.emptyReloadTicks;
-        return;
     }
     if (p.mag() < w.magazine) p.reloadTicks = p.reloadTotal = w.shellTicks;
     else p.reloadTotal = 0;

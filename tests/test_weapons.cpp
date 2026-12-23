@@ -179,8 +179,8 @@ TEST_CASE("Weapons: the shotgun reloads shell by shell; from empty one port load
     CHECK(pumped == 1);
     CHECK(magAtPump == 1);
     CHECK_FALSE(me(w).reloadEmpty);
-    // Start step + the port load + one shell per remaining round (the trigger-pull tick only arms it).
-    CHECK(ticks == sg.reloadTicks + sg.emptyReloadTicks + (sg.magazine - 1) * sg.shellTicks);
+    // The port load, then one shell per remaining round (the trigger-pull tick only arms it).
+    CHECK(ticks == sg.emptyReloadTicks + (sg.magazine - 1) * sg.shellTicks);
     step(w, WeaponType::Shotgun, false);
     CHECK(me(w).reloadTicks == 0); // tube full: done, no extra shell
     CHECK(me(w).mag() == sg.magazine);
@@ -190,7 +190,10 @@ TEST_CASE("Weapons: firing interrupts a shell reload when a round is chambered")
     World w = makeWorld();
     const WeaponDef& sg = weaponDef(WeaponType::Shotgun);
     for (int t = 0; t < 40; ++t) step(w, WeaponType::Shotgun, false);
-    step(w, WeaponType::Shotgun, true);
+    // Two shots, so the tube can't refill before the next shot is allowed.
+    int fired = 0;
+    for (int t = 0; t < 200 && fired < 2; ++t) fired += step(w, WeaponType::Shotgun, t % 2 == 0);
+    REQUIRE(me(w).mag() == sg.magazine - 2);
     step(w, WeaponType::Shotgun, false, true); // reload during the cooldown
     REQUIRE(me(w).reloadTicks > 0);
 
@@ -198,12 +201,17 @@ TEST_CASE("Weapons: firing interrupts a shell reload when a round is chambered")
     step(w, WeaponType::Shotgun, true);
     CHECK(me(w).reloadTicks > 0);
 
-    int shots = 0, t = 0;
-    for (; t < 200 && shots == 0; ++t) shots += step(w, WeaponType::Shotgun, t % 2 == 0);
+    int shells = 0, shots = 0;
+    for (int t = 0; t < 200 && shots == 0; ++t) {
+        shots += step(w, WeaponType::Shotgun, t % 2 == 0);
+        shells += count(w, EventType::ShellLoaded);
+    }
     CHECK(shots == 1);
-    CHECK(me(w).reloadTicks == 0);
-    // The shell loaded before the interrupt was kept.
-    CHECK(me(w).mag() == sg.magazine - 1);
+    CHECK(me(w).reloadTicks == 0); // the reload stopped part-way
+    REQUIRE(shells >= 1);
+    CHECK(shells < 2);
+    // The shell loaded before the interrupt was kept: 5 + 1 - 1.
+    CHECK(me(w).mag() == sg.magazine - 2 + shells - 1);
 }
 
 TEST_CASE("Weapons: a point-blank shotgun blast lands every pellet on a player") {

@@ -22,10 +22,11 @@ struct WeaponDef {
     std::int32_t magazine;          // rounds per magazine (shell-fed: total capacity)
     // Magazine weapons: reloadTicks is a tactical reload, where a round stays
     // chambered (magazine + 1); emptyReloadTicks also releases the bolt.
-    // Shell-fed weapons (shellTicks > 0): reloadTicks is the time to start loading,
-    // then shells go in one by one (shellTicks each, interruptible by firing). From
-    // empty, the first step instead drops a shell into the ejection port and slams
-    // the action shut (emptyReloadTicks), so the gun is ready after one shell.
+    // Shell-fed weapons (shellTicks > 0) load one shell per step, interruptible by
+    // firing: the first step takes reloadTicks (it includes getting the gun up and a
+    // shell in hand), the rest shellTicks each. From empty, the first step instead
+    // drops a shell into the ejection port and slams the action shut
+    // (emptyReloadTicks), so the gun is ready after one shell. Every step adds one.
     std::uint16_t reloadTicks;
     std::uint16_t emptyReloadTicks;
     std::uint16_t shellTicks;
@@ -109,8 +110,8 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .automatic = false,
      .fireInterval = 50,
      .magazine = 7,
-     .reloadTicks = 14,
-     .emptyReloadTicks = 44,
+     .reloadTicks = 40,
+     .emptyReloadTicks = 54,
      .shellTicks = 30,
      .drawTicks = 32,
      .pumpTicks = 20,
@@ -133,10 +134,6 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
 static_assert([] {
     for (const WeaponDef& w : kWeapons) {
         if (w.pellets == 0 || w.pellets > kMaxPellets) return false;
-        // A shell-fed reload tells its steps apart by their length.
-        if (w.shellFed() && (w.reloadTicks == w.shellTicks || w.emptyReloadTicks == w.shellTicks ||
-                             w.reloadTicks == w.emptyReloadTicks))
-            return false;
     }
     return true;
 }());
