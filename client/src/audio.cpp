@@ -35,7 +35,12 @@ Audio::~Audio() {
 }
 
 bool Audio::init() {
+    // SDL's macro is a C-style cast. Its header isn't always treated as a system
+    // header (e.g. Homebrew's include dir passed with -I), so silence it here.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wold-style-cast"
     device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+#pragma GCC diagnostic pop
     if (!device_) {
         SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "No audio device (%s); running silent", SDL_GetError());
         return false;
