@@ -17,7 +17,8 @@ struct Letterbox {
 
 // Pixel-perfect 2D renderer:
 //   1. World layer -> low-res scene target (virtual resolution + 1px margin).
-//      Actors layer -> a matching transparent target; fog-of-war visibility
+//      Actors layer -> a matching transparent target (Focus layer -> another, on
+//      its own sub-pixel grid; see setFocus()); fog-of-war visibility
 //      triangles -> a matching mask target.
 //   2. Layers composited (fog darkens the scene and hides actors) and upscaled to the swapchain by an integer factor, letterboxed, shifted
 //      by the camera's sub-pixel offset.
@@ -46,6 +47,13 @@ public:
     TriangleBatch& visibility() noexcept { return visibility_; }
     void setFogEnabled(bool on) noexcept { fogEnabled_ = on; }
 
+    // Layer::Focus is rendered on its own low-res grid, offset so that a sprite
+    // drawn at roundVec(p) lands exactly at the world point `p` on screen. With
+    // one shared grid the followed player snaps to whole world pixels while the
+    // camera scrolls sub-pixel, so it wobbles by up to half a virtual pixel per
+    // frame; on its own grid it glides with the camera.
+    void setFocus(Vec2 p) noexcept { focus_ = p; }
+
     // Uploads the batch, renders all passes and submits.
     void render();
 
@@ -65,6 +73,7 @@ private:
     TriangleBatch visibility_;
     TextureHandle scene_;
     TextureHandle actors_;
+    TextureHandle focusTarget_;
     TextureHandle mask_;
     SDL_GPUTextureFormat sceneFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SamplerHandle nearest_;
@@ -73,6 +82,7 @@ private:
     PipelineHandle fillPipeline_; // visibility triangles -> mask
     PipelineHandle presentPipeline_;
     bool fogEnabled_ = false;
+    Vec2 focus_{};
     Letterbox letterbox_;
     SDL_FColor clearColor_{0.04f, 0.04f, 0.04f, 1.0f};
 };

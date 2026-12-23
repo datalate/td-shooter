@@ -45,7 +45,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   ```
   New `*.vert`/`*.frag` files are picked up automatically by the glob.
 - Binding layout (SDL_GPU convention): vertex uniforms in set 1, fragment samplers in set 2, fragment uniforms in set 3.
-- Check the MSL texture/sampler indices after adding samplers.
+- Check the MSL texture/sampler indices after adding samplers: SPIRV-Cross numbers them in order of use, so `present.frag` declares its bindings in that order (scene, actors, focus, mask).
 - `loadShader()` takes the sampler and uniform-buffer counts. Update them when a shader changes.
 
 ## Layout
@@ -90,9 +90,10 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 - **Client frame:** the renderer only reads `NetClient::view()` (a `ViewState`), never a World. The local player's aim uses the live cursor, so there is zero aim lag.
 - **Entity IDs:** `EntityId` (index + generation) is stable, ready for replication.
 - **Rendering:**
-  1. The world is drawn at a virtual 480×270 (+1 px margin) into three low-res targets:
+  1. The world is drawn at a virtual 480×270 (+1 px margin) into four low-res targets:
      - `Layer::World` → scene: tiles, ground decals, muzzle flashes (`Particle::lit`), debug lines.
      - `Layer::Actors` → actors target: players, enemies, shadows, bullets, air VFX, enemy "?"/"!" markers. Straight-alpha blending onto transparent gives premultiplied colour.
+     - `Layer::Focus` → focus target: only the local player and its shadow, on its own pixel grid offset by the player's rounding error (`Renderer::setFocus`). Composited with its own sub-pixel shift, so the followed player glides with the camera instead of wobbling ±0.5 virtual px per frame. It draws under the other actors.
      - Visibility triangles → fog mask.
   2. `present.frag` composites them. Outside the mask the scene is darkened and desaturated and actors are hidden. The result is upscaled by an integer factor with a sub-pixel camera offset.
   3. The `Layer::Ui` layer is drawn last, on the swapchain.

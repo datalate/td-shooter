@@ -3,6 +3,7 @@
 #include "gpu/shader.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace td::gpu {
 
@@ -94,12 +95,13 @@ bool Renderer::createSceneTargets() {
     info.height = static_cast<Uint32>(virtualH_ + 1);
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
-    // All three share size and format (they're tiny), so the sprite and fill
+    // All four share size and format (they're tiny), so the sprite and fill
     // pipelines can target any of them.
     scene_ = TextureHandle{device_, SDL_CreateGPUTexture(device_, &info)};
     actors_ = TextureHandle{device_, SDL_CreateGPUTexture(device_, &info)};
+    focusTarget_ = TextureHandle{device_, SDL_CreateGPUTexture(device_, &info)};
     mask_ = TextureHandle{device_, SDL_CreateGPUTexture(device_, &info)};
-    if (!scene_ || !actors_ || !mask_) {
+    if (!scene_ || !actors_ || !focusTarget_ || !mask_) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Scene targets: %s", SDL_GetError());
         return false;
     }
@@ -110,7 +112,7 @@ bool Renderer::createPipelines() {
     const ShaderHandle spriteVs = loadShader(device_, {"sprite.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1});
     const ShaderHandle spriteFs = loadShader(device_, {"sprite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0});
     const ShaderHandle presentVs = loadShader(device_, {"present.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0});
-    const ShaderHandle presentFs = loadShader(device_, {"present.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1});
+    const ShaderHandle presentFs = loadShader(device_, {"present.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1});
     const ShaderHandle fillVs = loadShader(device_, {"fill.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1});
     const ShaderHandle fillFs = loadShader(device_, {"fill.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0});
     if (!spriteVs || !spriteFs || !presentVs || !presentFs || !fillVs || !fillFs) return false;
@@ -198,6 +200,15 @@ void Renderer::render() {
     ortho(viewProj, origin.x, origin.y, origin.x + static_cast<float>(virtualW_ + 1),
           origin.y + static_cast<float>(virtualH_ + 1));
 
+    // Focus grid: the camera shifted by the focus point's rounding error, so
+    // roundVec(focus_) maps exactly onto focus_ once composited.
+    const Vec2 focusErr = focus_ - Vec2{std::round(focus_.x), std::round(focus_.y)};
+    const Camera focusCam{camera_.position - focusErr, camera_.viewSize};
+    const Vec2 focusOrigin = focusCam.snappedTopLeft();
+    float focusProj[16];
+    ortho(focusProj, focusOrigin.x, focusOrigin.y, focusOrigin.x + static_cast<float>(virtualW_ + 1),
+          focusOrigin.y + static_cast<float>(virtualH_ + 1));
+
     auto beginLowRes = [&](SDL_GPUTexture* texture, SDL_FColor clear) {
         SDL_GPUColorTargetInfo target{};
         target.texture = texture;
@@ -222,7 +233,14 @@ void Renderer::render() {
         batch_.render(cmd, pass, Layer::Actors, nearest_.get(), viewProj);
         SDL_EndGPURenderPass(pass);
     }
-    // Pass 1c: visibility mask (all visible when fog is off).
+    // Pass 1c: focus (local player) -> its own transparent target and grid.
+    {
+        SDL_GPURenderPass* pass = beginLowRes(focusTarget_.get(), SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f});
+        SDL_BindGPUGraphicsPipeline(pass, spriteScenePipeline_.get());
+        batch_.render(cmd, pass, Layer::Focus, nearest_.get(), focusProj);
+        SDL_EndGPURenderPass(pass);
+    }
+    // Pass 1d: visibility mask (all visible when fog is off).
     {
         const float m = fogEnabled_ ? 0.0f : 1.0f;
         SDL_GPURenderPass* pass = beginLowRes(mask_.get(), SDL_FColor{m, m, m, 1.0f});
@@ -248,14 +266,18 @@ void Renderer::render() {
         const Vec2 sub = camera_.subPixel();
         const float texW = static_cast<float>(virtualW_ + 1);
         const float texH = static_cast<float>(virtualH_ + 1);
-        const float uniforms[8] = {sub.x / texW, sub.y / texH, static_cast<float>(virtualW_) / texW,
-                                   static_cast<float>(virtualH_) / texH,
-                                   kFogTint[0], kFogTint[1], kFogTint[2], kFogTint[3]};
+        const Vec2 focusSub = focusCam.subPixel();
+        const float uniforms[12] = {sub.x / texW, sub.y / texH, static_cast<float>(virtualW_) / texW,
+                                    static_cast<float>(virtualH_) / texH,
+                                    kFogTint[0], kFogTint[1], kFogTint[2], kFogTint[3],
+                                    focusSub.x / texW, focusSub.y / texH, 0.0f, 0.0f};
         SDL_BindGPUGraphicsPipeline(pass, presentPipeline_.get());
         SDL_PushGPUFragmentUniformData(cmd, 0, uniforms, sizeof(uniforms));
-        const SDL_GPUTextureSamplerBinding tsb[3]{
-            {scene_.get(), nearest_.get()}, {actors_.get(), nearest_.get()}, {mask_.get(), nearest_.get()}};
-        SDL_BindGPUFragmentSamplers(pass, 0, tsb, 3);
+        const SDL_GPUTextureSamplerBinding tsb[4]{{scene_.get(), nearest_.get()},
+                                                  {actors_.get(), nearest_.get()},
+                                                  {focusTarget_.get(), nearest_.get()},
+                                                  {mask_.get(), nearest_.get()}};
+        SDL_BindGPUFragmentSamplers(pass, 0, tsb, 4);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 
         float uiProj[16];

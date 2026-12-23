@@ -587,9 +587,9 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
     sorted_.clear();
     std::uint32_t order = 0;
 
-    auto shadow = [&](Vec2 pos, float opacity) {
+    auto shadow = [&](Vec2 pos, float opacity, gpu::Layer layer = gpu::Layer::Actors) {
         const auto a = static_cast<std::uint8_t>(static_cast<float>(kShadowAlpha) * opacity);
-        batch.draw(gpu::Layer::Actors, atlas,
+        batch.draw(layer, atlas,
                    {sprites::kPuff, roundVec(pos + Vec2{0.0f, 5.0f}), 0.0f, {0, 0, 0, a}, {0.5f, 0.5f}, {2.2f, 1.0f}});
     };
 
@@ -612,6 +612,14 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
             // Spawn protection: soft pulsing shimmer.
             d.flash = 0.25f + 0.2f * std::sin(time * 14.0f);
             d.color.a = 190;
+        }
+        if (local) {
+            // Own grid, aligned to the exact position: glides with the camera
+            // instead of snapping a whole world pixel at a time (see Renderer::setFocus).
+            renderer_.setFocus(pos);
+            shadow(pos, 1.0f, gpu::Layer::Focus);
+            batch.draw(gpu::Layer::Focus, atlas, d);
+            continue;
         }
         shadow(pos, 1.0f);
         sorted_.push_back({pos.y, order++, d});
