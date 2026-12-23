@@ -32,8 +32,11 @@ if(WIN32)
     COMMAND_EXPAND_LISTS)
 endif()
 
-if(UNIX AND NOT APPLE)
-  # Release tarballs ship libSDL3.so.0 next to td_client; $ORIGIN lets it load
-  # that copy. (Added to CMake's build-tree rpath, so dev builds are unchanged.)
+# Release archives ship the SDL3 shared library next to td_client; this rpath
+# lets it load that copy. (Added to CMake's build-tree rpath, so dev builds are
+# unchanged.)
+if(APPLE)
+  set_target_properties(td_client PROPERTIES BUILD_RPATH "@executable_path")
+elseif(UNIX)
   set_target_properties(td_client PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()

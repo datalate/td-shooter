@@ -1,0 +1,107 @@
+# Builds td_client, td_server and td_bots for Windows x86_64 with MSYS2's
+# UCRT64 GCC (same compiler family and warning set as Linux), runs the tests and
+# zips them with SDL3.dll, the MinGW runtime DLLs and assets/. Publishing a
+# GitHub Release attaches the zip to it; a manual run (Actions tab) only
+# uploads a workflow artifact.
+name: Windows release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      # The whole build dir, so the SDL build is reused (our sources are newer
+      # than the cache after checkout, so they always rebuild).
+      - name: Cache build directory
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/release
+          key: windows-ucrt64-release-${{ hashFiles('cmake/Dependencies.cmake') }}-${{ github.sha }}
+          restore-keys: windows-ucrt64-release-${{ hashFiles('cmake/Dependencies.cmake') }}-
+
+      # Always fetch the pinned deps, never an MSYS2-installed copy.
+      - name: Configure
+        run: cmake --preset release -DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER
+
+      - name: Build
+        run: cmake --build --preset release
+
+      - name: Test
+        run: ctest --preset release
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+        run: |
+          set -euo pipefail
+          name="td-shooter-${VERSION}-windows-x86_64"
+          dir="dist/${name}"
+          mkdir -p "${dir}"
+          cp build/release/client/td_client.exe build/release/client/SDL3.dll \
+             build/release/server/td_server.exe build/release/server/td_bots.exe "${dir}/"
+          strip "${dir}/td_client.exe" "${dir}/td_server.exe" "${dir}/td_bots.exe"
+          strip --strip-debug "${dir}/SDL3.dll"
+          # MinGW runtime DLLs (libstdc++, libgcc, winpthread) any binary needs.
+          ldd "${dir}"/*.exe "${dir}/SDL3.dll" | awk '$3 ~ /^\/ucrt64\// { print $3 }' | sort -u | while read -r dll; do
+            cp "${dll}" "${dir}/"
+          done
+          cp -r assets "${dir}/assets"
+          cat > "${dir}/README.txt" <<'EOF'
+          TD Shooter (Windows x86_64)
+
+          Double-click td_client.exe for single player, or from a terminal in
+          this folder:
+
+            td_client                                  single player
+            td_client --connect HOST[:PORT] --name YOU join a deathmatch server
+            td_server [--port 27015] [--frags 25] [--time 10]
+            td_bots --connect HOST[:PORT] --count 3 [--skill 0..1]
+
+          Controls: WASD move, mouse aim, LMB fire, R reload, Shift walk,
+          Tab scoreboard, Esc menu, F11 fullscreen.
+          Needs a Vulkan-capable GPU driver. Windows Firewall will ask to allow
+          td_server the first time it listens.
+          EOF
+          sed -i 's/$/\r/' "${dir}/README.txt"
+          (cd dist && zip -qr "${name}.zip" "${name}")
+          echo "zip=dist/${name}.zip" >> "${GITHUB_OUTPUT}"
+          echo "name=${name}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.zip }}
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: gh release upload "$env:TAG" "$env:ZIP" --clobber --repo "${{ github.repository }}"
