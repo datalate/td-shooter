@@ -171,13 +171,11 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
     ui::drawText(batch, atlas, "LOADOUT", {rx, kPanelTop}, ui::kTextDim);
     float y = kRowsTop;
     for (std::size_t w = 0; w < kWeaponCount; ++w) {
-        const bool owned = p.owns(static_cast<WeaponType>(w));
-        ui::drawText(batch, atlas, kWeapons[w].name, {rx, y}, owned ? ui::kText : kDisabled);
+        if (!p.owns(static_cast<WeaponType>(w))) continue;
+        ui::drawText(batch, atlas, kWeapons[w].name, {rx, y}, ui::kText);
         const std::string_view ammo =
-            !owned ? std::string_view{"-"}
-            : p.reserve[w] < 0 ? fmt(buf, "{}", p.ammo[w])
-                               : fmt(buf, "{} + {}", p.ammo[w], p.reserve[w]);
-        ui::drawText(batch, atlas, ammo, {rx + rw - ui::textWidth(ammo), y}, owned ? ui::kText : kDisabled);
+            p.reserve[w] < 0 ? fmt(buf, "{}", p.ammo[w]) : fmt(buf, "{} + {}", p.ammo[w], p.reserve[w]);
+        ui::drawText(batch, atlas, ammo, {rx + rw - ui::textWidth(ammo), y}, ui::kText);
         y += 10.0f;
     }
     ui::drawText(batch, atlas, "MAX HEALTH", {rx, y}, ui::kText);
