@@ -21,7 +21,7 @@
 namespace td::net {
 
 inline constexpr std::uint32_t kProtocolMagic = 0x48534454u; // "TDSH"
-inline constexpr std::uint16_t kProtocolVersion = 6; // v6: pickups (Snapshot::pickupMask, Event PickedUp)
+inline constexpr std::uint16_t kProtocolVersion = 7; // v7: the Uzi (4 weapons in Player::ammo), Thug enemy, uzi pickup
 inline constexpr std::uint16_t kDefaultPort = 27015;
 inline constexpr std::size_t kMaxNameLen = 16;
 inline constexpr std::size_t kMaxMapNameLen = 64;

@@ -9,7 +9,7 @@
 namespace td {
 
 // Order matters: the wire format and the atlas (sprites::kEnemyByType) index by it.
-enum class EnemyType : std::uint8_t { Grunt, Rusher, Heavy, Shotgunner, Gunman, Count };
+enum class EnemyType : std::uint8_t { Grunt, Rusher, Heavy, Shotgunner, Gunman, Thug, Count };
 inline constexpr std::size_t kEnemyTypeCount = static_cast<std::size_t>(EnemyType::Count);
 
 struct EnemyTuning {
@@ -69,6 +69,13 @@ inline constexpr std::array<EnemyTuning, kEnemyTypeCount> kEnemyTuning{{
      .shootCooldown = 80, .burstCount = 2, .burstInterval = 14, .bulletSpeed = 850.0f, .bulletSpread = 0.08f,
      .bulletDamage = 7, .pellets = 1, .pelletSpread = 0.0f, .weapon = WeaponType::Pistol, .contactDamage = 10,
      .meleeCooldown = 45, .bounty = 50},
+    // Thug: Uzi, sprays short bursts. A step up from the gunman (more hp, more
+    // rounds in the air) but still weaker and less accurate than the M4 grunt.
+    {.key = "thug", .label = "THUG", .speed = 54.0f, .wanderSpeed = 24.0f, .acceleration = 650.0f, .hp = 90,
+     .halfExtent = 5.0f, .sightRange = 150.0f, .fovHalf = 0.95f, .preferredRange = 75.0f, .shootRange = 130.0f,
+     .shootCooldown = 85, .burstCount = 4, .burstInterval = 6, .bulletSpeed = 900.0f, .bulletSpread = 0.10f,
+     .bulletDamage = 6, .pellets = 1, .pelletSpread = 0.0f, .weapon = WeaponType::Smg, .contactDamage = 10,
+     .meleeCooldown = 45, .bounty = 65},
 }};
 
 static_assert([] {

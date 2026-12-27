@@ -275,13 +275,23 @@ TEST_CASE("Shipped missions (assets/missions.json) load") {
         for (std::size_t s = 0; s < loaded->def.stages.size(); ++s) {
             INFO(info.id << " stage " << s);
             // Pickups are used sparingly: a medkit or two from stage 4 on (fixed or
-            // random), none earlier.
+            // random), none earlier; at most one gun crate (the Uzi) besides.
             const StageDef& sd = loaded->def.stages[s];
             std::size_t pickups = sd.map.pickups().size();
-            for (const RandomPickup& r : sd.randomPickups) pickups += r.count;
-            if (s >= 3) CHECK(pickups > 0);
-            else CHECK(pickups == 0);
-            CHECK(pickups <= 2);
+            std::size_t medkits = 0;
+            std::size_t guns = 0;
+            for (const PickupSpawn& ps : sd.map.pickups()) {
+                medkits += ps.type == PickupType::Medkit ? 1u : 0u;
+                guns += pickupDef(ps.type).kind == PickupKind::Weapon ? 1u : 0u;
+            }
+            for (const RandomPickup& r : sd.randomPickups) {
+                pickups += r.count;
+                medkits += r.type == PickupType::Medkit ? r.count : 0u;
+            }
+            if (s >= 3) CHECK(medkits > 0);
+            else CHECK(medkits == 0);
+            CHECK(medkits <= 2);
+            CHECK(guns <= 1);
             // Jump to stage s by restarting there: clear stages via the public flow is
             // covered elsewhere, here only the spawn counts matter.
             MissionDef single = loaded->def;
@@ -421,6 +431,45 @@ TEST_CASE("Gunman: shoots pistol rounds") {
     CHECK(shots > 0);
     idle(w, 30); // the round in flight
     CHECK(w.players()[0].hp < w.players()[0].maxHp);
+}
+
+TEST_CASE("Thug: sprays Uzi bursts, a step up from the gunman") {
+    const EnemyTuning& thug = tuningFor(EnemyType::Thug);
+    const EnemyTuning& gunman = tuningFor(EnemyType::Gunman);
+    const EnemyTuning& grunt = tuningFor(EnemyType::Grunt);
+    CHECK(thug.hp > gunman.hp);
+    CHECK(thug.hp < grunt.hp);
+    CHECK(thug.burstCount * thug.bulletDamage > gunman.burstCount * gunman.bulletDamage);
+    CHECK(thug.bounty > gunman.bounty);
+    CHECK(thug.bounty < grunt.bounty);
+
+    World w = missionWorld(strongMission({stage("A", {{EnemyType::Thug, {130.0f, 168.0f}, 3.14159f}})}));
+    REQUIRE(w.startStage());
+    int shots = 0;
+    for (int t = 0; t < 600 && shots < 2; ++t) {
+        idle(w, 1);
+        for (const Event& e : w.events()) {
+            if (e.type != EventType::Shot || e.team == Team::Player) continue;
+            ++shots;
+            CHECK(e.weapon == WeaponType::Smg);
+        }
+    }
+    CHECK(shots >= 2);
+    idle(w, 30);
+    CHECK(w.players()[0].hp < w.players()[0].maxHp);
+}
+
+TEST_CASE("Shop: the Uzi is cheaper than the shotgun and shares 9 mm with the Glock") {
+    CHECK(shopItem(ShopItem::Uzi).price < shopItem(ShopItem::M870).price);
+    Player p;
+    p.ownedMask = weaponBit(WeaponType::Pistol);
+    p.reserve = {0, 0, 0};
+    p.money = shopItem(ShopItem::Uzi).price;
+    REQUIRE(shopCheck(p, ShopItem::Uzi) == ShopStatus::Ok);
+    REQUIRE(applyPurchase(p, ShopItem::Uzi));
+    CHECK(p.owns(WeaponType::Smg));
+    CHECK(p.money == 0);
+    CHECK(shopCheck(p, ShopItem::Uzi) == ShopStatus::AlreadyOwned);
 }
 
 TEST_CASE("Mission: every owned gun starts a stage reloaded from its spare rounds") {

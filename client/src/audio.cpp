@@ -14,7 +14,7 @@ constexpr std::array<const char*, static_cast<std::size_t>(Sound::Count)> kSound
     "shoot",       "enemy_shoot", "impact_wall", "impact_flesh",     "casing",   "enemy_die",  "player_hurt",
     "player_die",  "reload_start", "reload_end", "reload_end_empty", "dry_fire", "wave_start", "wave_clear",
     "pistol_shoot", "shotgun_shoot", "shotgun_pump", "shell_load", "shell_casing", "weapon_draw", "kill_confirm",
-    "pickup_gun",  "pickup_ammo", "pickup_med",
+    "pickup_gun",  "pickup_ammo", "pickup_med", "smg_shoot",
 };
 
 // Same sound triggered several times in one frame (e.g. a shotgun-like burst of

@@ -118,6 +118,20 @@ TEST_CASE("Weapons: the pistol is semi-automatic") {
     CHECK(tapped <= 60 / pistol.fireInterval + 1);
 }
 
+TEST_CASE("Weapons: the Uzi is full auto, sits in slot 2, and the M4 moved to slot 4") {
+    CHECK(weaponSlot(WeaponType::Pistol) == 0);
+    CHECK(weaponSlot(WeaponType::Smg) == 1);
+    CHECK(weaponSlot(WeaponType::Shotgun) == 2);
+    CHECK(weaponSlot(WeaponType::AssaultRifle) == 3);
+    const WeaponDef& uzi = weaponDef(WeaponType::Smg);
+    CHECK(uzi.ammo == weaponDef(WeaponType::Pistol).ammo); // shares the Glock's 9 mm
+    World w = makeWorld();
+    for (int t = 0; t < 40; ++t) step(w, WeaponType::Smg, false); // drawn
+    int held = 0;
+    for (int t = 0; t < 60; ++t) held += step(w, WeaponType::Smg, true);
+    CHECK(held == 60 / uzi.fireInterval);
+}
+
 TEST_CASE("Weapons: a shotgun blast is one Shot event and a spread of pellets, then the pump cycles") {
     World w = makeWorld();
     const WeaponDef& sg = weaponDef(WeaponType::Shotgun);

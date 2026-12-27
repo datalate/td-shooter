@@ -54,9 +54,10 @@ dm_spawns = [(11.5, 7.5), (50.5, 9.5), (8.5, 33.5), (52.5, 36.5), (31.5, 12.5), 
 enemy_spawns = [(2.5, 2.5), (31.5, 2.5), (61.5, 2.5), (2.5, 21.5), (61.5, 21.5),
                 (2.5, 41.5), (31.5, 41.5), (61.5, 41.5), (11.5, 9.5), (48.5, 37.5)]
 # Deathmatch pickups (ignored in Waves). Players spawn with only a Glock, so the
-# M4s and shotguns sit in contested spots away from the spawns.
+# M4s, Uzis and shotguns sit in contested spots away from the spawns.
 pickups = [("m4", 15.5, 11.5), ("m4", 48.5, 32.5),
            ("m870", 31.5, 4.5), ("m870", 31.5, 39.5),
+           ("uzi", 44.5, 11.5), ("uzi", 19.5, 32.5),
            ("ammo_556", 25.5, 5.5), ("ammo_556", 38.5, 38.5), ("ammo_556", 56.5, 15.5),
            ("ammo_9mm", 5.5, 15.5), ("ammo_9mm", 24.5, 27.5), ("ammo_9mm", 47.5, 25.5),
            ("ammo_12ga", 38.5, 15.5), ("ammo_12ga", 13.5, 36.5), ("ammo_12ga", 56.5, 6.5),

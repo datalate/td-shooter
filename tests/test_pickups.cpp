@@ -108,6 +108,16 @@ TEST_CASE("applyPickup: an unowned gun comes loaded with a spare magazine; an ow
     CHECK(p.reserve[ai(AmmoType::Shell12ga)] == maxReserve(AmmoType::Shell12ga));
 }
 
+TEST_CASE("applyPickup: the Uzi comes loaded with a spare 9 mm magazine, shared with the Glock") {
+    Player p = limitedPlayer();
+    const std::int32_t before = p.reserve[ai(AmmoType::Pistol9mm)];
+    REQUIRE_FALSE(p.owns(WeaponType::Smg));
+    CHECK(applyPickup(p, PickupType::Uzi));
+    CHECK(p.owns(WeaponType::Smg));
+    CHECK(p.ammo[wi(WeaponType::Smg)] == weaponDef(WeaponType::Smg).magazine);
+    CHECK(p.reserve[ai(AmmoType::Pistol9mm)] == before + weaponDef(WeaponType::Smg).magazine);
+}
+
 TEST_CASE("applyPickup: ammo is clamped to the cap; full or infinite reserve takes nothing") {
     Player p = limitedPlayer();
     const std::int32_t cap = maxReserve(AmmoType::Pistol9mm);

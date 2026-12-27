@@ -78,7 +78,7 @@ std::uint64_t missionHash(const MissionDef& m) noexcept;
 
 // ---- Shop -------------------------------------------------------------------
 
-enum class ShopItem : std::uint8_t { M4, M870, Ammo556, Ammo9mm, Ammo12ga, MaxHp, Count };
+enum class ShopItem : std::uint8_t { Uzi, M4, M870, Ammo556, Ammo9mm, Ammo12ga, MaxHp, Count };
 inline constexpr std::size_t kShopItemCount = static_cast<std::size_t>(ShopItem::Count);
 
 enum class ShopKind : std::uint8_t { Weapon, Ammo, MaxHp };
@@ -92,6 +92,7 @@ struct ShopItemDef {
 };
 
 inline constexpr std::array<ShopItemDef, kShopItemCount> kShopItems{{
+    {.label = "UZI SMG", .kind = ShopKind::Weapon, .weapon = WeaponType::Smg, .price = 600},
     {.label = "M4 CARBINE", .kind = ShopKind::Weapon, .weapon = WeaponType::AssaultRifle, .price = 1500},
     {.label = "M870 SHOTGUN", .kind = ShopKind::Weapon, .weapon = WeaponType::Shotgun, .price = 1000},
     {.label = "5.56 AMMO X30", .kind = ShopKind::Ammo, .ammo = AmmoType::Rifle556, .price = 35},

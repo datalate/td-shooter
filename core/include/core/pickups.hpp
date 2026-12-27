@@ -15,7 +15,7 @@
 
 namespace td {
 
-enum class PickupType : std::uint8_t { M4, Glock, M870, Ammo556, Ammo9mm, Ammo12ga, Medkit, Count };
+enum class PickupType : std::uint8_t { M4, Glock, M870, Ammo556, Ammo9mm, Ammo12ga, Medkit, Uzi, Count };
 inline constexpr std::size_t kPickupTypeCount = static_cast<std::size_t>(PickupType::Count);
 
 // Pickups per map: availability is replicated as a 64-bit mask.
@@ -48,6 +48,8 @@ inline constexpr std::array<PickupDef, kPickupTypeCount> kPickups{{
     {.key = "ammo_12ga", .label = "12GA", .tag = "12GA", .kind = PickupKind::Ammo, .ammo = AmmoType::Shell12ga, .amount = 14,
      .respawnTicks = 20 * kTickRate},
     {.key = "medkit", .label = "HP", .tag = "", .kind = PickupKind::Health, .amount = 50, .respawnTicks = 25 * kTickRate},
+    {.key = "uzi", .label = "UZI", .tag = "UZI", .kind = PickupKind::Weapon, .weapon = WeaponType::Smg,
+     .respawnTicks = 30 * kTickRate},
 }};
 
 constexpr const PickupDef& pickupDef(PickupType t) noexcept { return kPickups[static_cast<std::size_t>(t)]; }

@@ -196,9 +196,10 @@ struct Bot {
         return false;
     }
 
-    // Best gun with rounds left: M4, then the shotgun, then the pistol.
+    // Best gun with rounds left: M4, then the shotgun, the Uzi, the pistol.
     static std::uint8_t bestWeapon(const td::Player& me) {
-        for (const td::WeaponType w : {td::WeaponType::AssaultRifle, td::WeaponType::Shotgun, td::WeaponType::Pistol}) {
+        for (const td::WeaponType w : {td::WeaponType::AssaultRifle, td::WeaponType::Shotgun, td::WeaponType::Smg,
+                                       td::WeaponType::Pistol}) {
             const auto i = static_cast<std::size_t>(w);
             const std::int32_t spare = me.reserve[static_cast<std::size_t>(td::weaponDef(w).ammo)];
             if (me.owns(w) && (me.ammo[i] > 0 || spare != 0)) return static_cast<std::uint8_t>(w);

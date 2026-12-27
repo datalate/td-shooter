@@ -71,20 +71,24 @@ Sound shootSound(WeaponType w) noexcept {
     switch (w) {
     case WeaponType::Pistol: return Sound::PistolShoot;
     case WeaponType::Shotgun: return Sound::ShotgunShoot;
+    case WeaponType::Smg: return Sound::SmgShoot;
     default: return Sound::Shoot;
     }
 }
 
 Vfx::Casing casingOf(WeaponType w) noexcept {
     switch (w) {
-    case WeaponType::Pistol: return Vfx::Casing::Pistol;
+    case WeaponType::Pistol:
+    case WeaponType::Smg: return Vfx::Casing::Pistol;
     case WeaponType::Shotgun: return Vfx::Casing::Shell;
     default: return Vfx::Casing::Rifle;
     }
 }
 
-// Reload foley is shared; the pistol's lighter parts play it higher.
-float reloadPitch(WeaponType w) noexcept { return w == WeaponType::Pistol ? 1.2f : 1.0f; }
+// Reload foley is shared; the 9 mm guns' lighter parts play it higher.
+float reloadPitch(WeaponType w) noexcept {
+    return w == WeaponType::Pistol ? 1.2f : w == WeaponType::Smg ? 1.1f : 1.0f;
+}
 
 Vec2 roundVec(Vec2 v) noexcept { return {std::round(v.x), std::round(v.y)}; }
 

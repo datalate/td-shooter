@@ -14,9 +14,9 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::array<const char*, kWeaponCount> kWeaponKeys{"m4", "glock", "m870"};
+constexpr std::array<const char*, kWeaponCount> kWeaponKeys{"m4", "glock", "m870", "uzi"};
 static_assert(static_cast<std::size_t>(WeaponType::AssaultRifle) == 0 && static_cast<std::size_t>(WeaponType::Pistol) == 1 &&
-              static_cast<std::size_t>(WeaponType::Shotgun) == 2);
+              static_cast<std::size_t>(WeaponType::Shotgun) == 2 && static_cast<std::size_t>(WeaponType::Smg) == 3);
 
 std::optional<std::size_t> weaponFromKey(std::string_view key) {
     for (std::size_t i = 0; i < kWeaponKeys.size(); ++i)

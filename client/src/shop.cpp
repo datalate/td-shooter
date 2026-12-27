@@ -187,11 +187,19 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         ui::drawText(batch, atlas, hp, {rx + rw - ui::textWidth(hp), y}, ui::kHealth);
     }
 
-    y += 20.0f;
+    y += 14.0f;
     if (st != nullptr) {
         const auto roster = st->roster();
         ui::drawText(batch, atlas, fmt(buf, "HOSTILES  {}", st->enemyCount()), {rx, y}, ui::kTextDim);
         y += 10.0f;
+        // Rows squeeze together when a stage has many enemy types, so the list
+        // stays inside the panel (the sprites' transparent margins overlap).
+        std::size_t types = 0;
+        for (const std::uint32_t n : roster) types += n > 0 ? 1u : 0u;
+        const float panelBottom = view.y - 64.0f;
+        const float step =
+            types == 0 ? 17.0f
+                       : std::clamp(std::floor((panelBottom - y) / static_cast<float>(types)), 11.0f, 17.0f);
         for (std::size_t t = 0; t < kEnemyTypeCount; ++t) {
             if (roster[t] == 0) continue;
             const EnemyTuning& et = kEnemyTuning[t];
@@ -200,7 +208,7 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
             ui::drawText(batch, atlas, fmt(buf, "X{}", roster[t]), {rx + 88.0f, y + 6.0f}, ui::kAccent);
             const std::string_view bounty = fmt(buf, "${} EACH", et.bounty);
             ui::drawText(batch, atlas, bounty, {rx + rw - ui::textWidth(bounty), y + 6.0f}, kMoney);
-            y += 17.0f;
+            y += step;
         }
     }
 

@@ -2,7 +2,7 @@
 """Generates the mission levels: assets/maps/m<mission>_s<stage>.tmj and assets/missions.json.
 
 Each level has one player_spawn and placed "enemy" point objects (custom
-properties: enemy = grunt|rusher|heavy|shotgunner|gunman, facing = degrees, 0 = east,
+properties: enemy = grunt|rusher|heavy|shotgunner|gunman|thug, facing = degrees, 0 = east,
 90 = south), plus a few one-time item pickups in later stages (type "pickup",
 string property item = medkit, ...). Random spawns per stage are listed in missions.json; the game puts
 them on reachable floor far from the player. Fails if an enemy is unreachable,
@@ -135,7 +135,7 @@ def container_yard():
     L.enemy("gunman", 24.5, 18.5, "N")
     L.enemy("gunman", 33.5, 26.5, "W")
     L.enemy("gunman", 42.5, 9.5, "S")
-    L.enemy("gunman", 49.5, 19.5, "W")
+    L.enemy("thug", 49.5, 19.5, "W")
     L.enemy("rusher", 49.5, 15.5, "S")
     L.enemy("rusher", 38.5, 35.5, "W")
     L.random = [("gunman", 1)]
@@ -152,14 +152,15 @@ def fish_market():
     m.rect(46, 6, 47, 7)
     L.player = (2.5, 18.5)
     L.enemy("gunman", 15.5, 12.5, "S")
-    L.enemy("gunman", 31.5, 18.5, "W")
+    L.enemy("thug", 31.5, 18.5, "W")
     L.enemy("gunman", 24.5, 28.5, "N")
     L.enemy("grunt", 44.5, 9.5, "S")
     L.enemy("gunman", 44.5, 24.5, "W")
     L.enemy("rusher", 36.5, 12.5, "W")
     L.enemy("rusher", 20.5, 23.5, "E")
-    L.enemy("gunman", 52.5, 30.5, "N")
+    L.enemy("thug", 52.5, 30.5, "N")
     L.random = [("gunman", 2)]
+    L.pickup("uzi", 42.5, 6.5)  # in the cold storage, behind the grunt
     return L
 
 
@@ -176,14 +177,14 @@ def warehouse():
     L.player = (3.5, 20.5)
     L.enemy("grunt", 18.5, 12.5, "S")
     L.enemy("gunman", 26.5, 25.5, "N")
-    L.enemy("gunman", 34.5, 12.5, "W")
+    L.enemy("thug", 34.5, 12.5, "W")
     L.enemy("grunt", 42.5, 24.5, "W")
     L.enemy("gunman", 46.5, 9.5, "S")
     L.enemy("gunman", 55.5, 12.5, "S")
     L.enemy("rusher", 22.5, 32.5, "E")
     L.enemy("rusher", 38.5, 18.5, "W")
     L.enemy("rusher", 47.5, 30.5, "N")
-    L.random = [("gunman", 2)]
+    L.random = [("gunman", 1), ("thug", 1)]
     L.pickup("medkit", 49.5, 6.5)
     return L
 
@@ -204,12 +205,12 @@ def dry_dock():
     m.rect(4, 18, 9, 19)  # containers
     L.player = (3.5, 36.5)
     L.enemy("gunman", 10.5, 24.5, "S")
-    L.enemy("gunman", 27.5, 12.5, "S")
+    L.enemy("thug", 27.5, 12.5, "S")
     L.enemy("grunt", 32.5, 24.5, "N")
     L.enemy("grunt", 46.5, 19.5, "W")
     L.enemy("shotgunner", 40.5, 12.5, "W")
     L.enemy("grunt", 56.5, 12.5, "W")
-    L.enemy("gunman", 58.5, 24.5, "N")
+    L.enemy("thug", 58.5, 24.5, "N")
     L.enemy("gunman", 30.5, 6.5, "E")
     L.enemy("rusher", 20.5, 34.5, "E")
     L.enemy("rusher", 48.5, 35.5, "W")
@@ -239,7 +240,7 @@ def freighter():
     L.enemy("gunman", 8.5, 27.5, "N")
     L.enemy("gunman", 20.5, 25.5, "N")
     L.enemy("grunt", 32.5, 14.5, "S")
-    L.enemy("gunman", 44.5, 24.5, "W")
+    L.enemy("thug", 44.5, 24.5, "W")
     L.enemy("grunt", 56.5, 14.5, "S")
     L.enemy("shotgunner", 45.5, 4.5, "W")
     L.enemy("rusher", 20.5, 16.5, "S")
@@ -269,7 +270,7 @@ def outer_fence():
         m.rect(x0, y0, x1, y1)
     L.player = (30.5, 41.5)
     L.enemy("gunman", 24.5, 31.5, "S")
-    L.enemy("gunman", 35.5, 31.5, "S")
+    L.enemy("thug", 35.5, 31.5, "S")
     L.enemy("grunt", 10.5, 9.5, "S")
     L.enemy("gunman", 49.5, 9.5, "S")
     L.enemy("gunman", 33.5, 20.5, "S")
@@ -292,15 +293,16 @@ def checkpoint():
     L.player = (30.5, 37.5)
     L.enemy("gunman", 21.5, 25.5, "E")
     L.enemy("gunman", 12.5, 27.5, "S")
-    L.enemy("gunman", 46.5, 27.5, "W")
+    L.enemy("thug", 46.5, 27.5, "W")
     L.enemy("grunt", 37.5, 15.5, "S")
     L.enemy("gunman", 29.5, 16.5, "S")
     L.enemy("gunman", 14.5, 10.5, "E")
     L.enemy("grunt", 50.5, 9.5, "W")
     L.enemy("rusher", 22.5, 4.5, "S")
     L.enemy("rusher", 44.5, 24.5, "N")
-    L.enemy("gunman", 55.5, 15.5, "W")
+    L.enemy("thug", 55.5, 15.5, "W")
     L.random = [("gunman", 1)]
+    L.pickup("uzi", 39.5, 16.5)  # in the east guard hut, behind the grunt
     return L
 
 
@@ -318,7 +320,7 @@ def barracks():
                     m.rect(bx, by, bx + 2, by)
     L.player = (3.5, 21.5)
     L.enemy("grunt", 16.5, 11.5, "S")
-    L.enemy("gunman", 32.5, 11.5, "W")
+    L.enemy("thug", 32.5, 11.5, "W")
     L.enemy("grunt", 48.5, 11.5, "W")
     L.enemy("gunman", 16.5, 31.5, "N")
     L.enemy("gunman", 27.5, 35.5, "E")
@@ -326,9 +328,9 @@ def barracks():
     L.enemy("rusher", 35.5, 6.5, "S")
     L.enemy("rusher", 32.5, 31.5, "N")
     L.enemy("rusher", 52.5, 35.5, "N")
-    L.enemy("gunman", 52.5, 6.5, "S")
+    L.enemy("thug", 52.5, 6.5, "S")
     L.enemy("gunman", 48.5, 31.5, "W")
-    L.random = [("gunman", 2)]
+    L.random = [("gunman", 1), ("thug", 1)]
     return L
 
 def armory():
@@ -353,7 +355,7 @@ def armory():
     L.enemy("gunman", 14.5, 28.5, "E")
     L.enemy("grunt", 31.5, 20.5, "W")
     L.enemy("shotgunner", 30.5, 14.5, "S")
-    L.enemy("gunman", 36.5, 28.5, "N")
+    L.enemy("thug", 36.5, 28.5, "N")
     L.enemy("grunt", 48.5, 13.5, "W")
     L.enemy("shotgunner", 50.5, 21.5, "N")
     L.enemy("gunman", 52.5, 31.5, "W")
@@ -384,7 +386,7 @@ def motor_pool():
     L.enemy("grunt", 17.5, 11.5, "S")
     L.enemy("gunman", 33.5, 5.5, "S")
     L.enemy("grunt", 47.5, 11.5, "W")
-    L.enemy("gunman", 24.5, 24.5, "E")
+    L.enemy("thug", 24.5, 24.5, "E")
     L.enemy("grunt", 44.5, 31.5, "W")
     L.enemy("grunt", 59.5, 25.5, "W")
     L.enemy("shotgunner", 14.5, 5.5, "E")
@@ -461,7 +463,7 @@ def command_bunker():
     L.enemy("shotgunner", 40.5, 40.5, "E")
     L.enemy("heavy", 55.5, 40.5, "N")
     L.enemy("heavy", 58.5, 35.5, "W")
-    L.random = [("rusher", 4), ("gunman", 2)]
+    L.random = [("rusher", 4), ("thug", 2)]
     L.pickup("medkit", 28.5, 13.5)
     L.random_pickup("medkit")
     return L

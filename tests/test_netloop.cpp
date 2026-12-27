@@ -230,14 +230,17 @@ TEST_CASE("Netloop: switching guns and firing over a lossy link predicts without
     const std::uint8_t sa = a.net->localSlot();
     const std::uint8_t sb = b.net->localSlot();
 
-    // A fires into the wall away from B (nothing pushes A), cycling all guns with reloads.
+    // A fires into the wall away from B (nothing pushes A), cycling all guns with
+    // reloads, the shotgun last.
+    constexpr std::array<WeaponType, kWeaponCount> kOrder{WeaponType::AssaultRifle, WeaponType::Pistol, WeaponType::Smg,
+                                                          WeaponType::Shotgun};
     const std::uint64_t corr = a.net->totalCorrections();
-    for (int f = 0; f < 60 * 12; ++f) {
+    for (int f = 0; f < 60 * 4 * static_cast<int>(kWeaponCount); ++f) {
         const Player& me = a.net->localPlayer();
         const Vec2 away = me.pos - a.view.players[sb].pos;
         a.input = {};
         a.input.aimAngle = std::atan2(away.y, away.x);
-        a.input.weapon = static_cast<std::uint8_t>(f / 240);
+        a.input.weapon = static_cast<std::uint8_t>(kOrder[static_cast<std::size_t>(f / 240)]);
         if (f % 6 < 3) a.input.set(InputButton::Fire);
         if (f % 240 == 200) a.input.set(InputButton::Reload);
         h.run(1000.0 / 60.0);

@@ -11,7 +11,7 @@ Layout (cell = 16x16 px, atlas = 128x128):
   row 5: oil stain, trash, scorch, dried blood, dirt, puddle, wall, patched wall
   row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle),
          heavy (armoured enemy), shotgunner (enemy with a pump shotgun),
-         gunman (enemy with a pistol)
+         gunman (enemy with a pistol), player with Uzi, thug (enemy with an Uzi)
   row 7: pickups (sprites::kPickupByType): weapon crate, (2 free cells), 5.56 can, 9 mm box,
          12 ga box, medkit; cell (7,7) is the white cell
   (32,48): 3x3 bullet hole decal
@@ -281,6 +281,13 @@ def character(cx, cy, body, dark, gun, kind="rifle"):
             put(cx, cy, x, 8, gun)
         put(cx, cy, 13, 7, dark)
         put(cx, cy, 13, 8, dark)
+    elif kind == "smg":  # stubby receiver, short barrel, magazine in the grip
+        for x in range(9, 14):
+            put(cx, cy, x, 7, gun)
+            put(cx, cy, x, 8, gun)
+        put(cx, cy, 14, 7, dark)  # barrel stub
+        put(cx, cy, 11, 9, gun)   # magazine
+        put(cx, cy, 11, 10, gun)
     elif kind == "shotgun":  # long dark barrel over a wooden pump
         for x in range(9, 16):
             put(cx, cy, x, 7, gun)
@@ -382,6 +389,13 @@ assert all(img[96 + y][4 * CELL + x][3] == 0 for y in range(CELL) for x in range
 character(4, 6, (150, 122, 78, 255), (58, 44, 28, 255), (40, 40, 42, 255), kind="pistol")
 for x, y in [(6, 6), (6, 9), (7, 7), (7, 8)]:  # dark shirt under the open jacket
     put(4, 6, x, y, (52, 58, 70, 255))
+# Player with the Uzi, and the thug: dark grey tracksuit with white stripes, Uzi.
+for cx in (5, 6):
+    assert all(img[96 + y][cx * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 6 is taken"
+character(5, 6, (84, 118, 150, 255), (30, 46, 62, 255), (46, 46, 48, 255), kind="smg")
+character(6, 6, (70, 72, 80, 255), (26, 26, 32, 255), (46, 46, 48, 255), kind="smg")
+for x, y in [(5, 3), (6, 3), (5, 12), (6, 12), (4, 4), (4, 11)]:  # tracksuit stripes over the shoulders
+    put(6, 6, x, y, (210, 210, 214, 255))
 bullet(2, 1, (255, 240, 150, 255), (255, 170, 40, 160))
 bullet(3, 1, (255, 150, 220, 255), (220, 40, 140, 160))
 W = (255, 255, 255, 255)

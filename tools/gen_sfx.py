@@ -375,6 +375,18 @@ def main():
     mix_into(med, env(lowpass(noise(prng, 0.08), 400), 0.025, 0.002), 0.24, 0.8)
     write("pickup_med", fade_out(med, 0.05), 0.5)
 
+    # Uzi: 9 mm from a short barrel, so a harsher, boxier bang than the Glock with a
+    # short tail (it fires 10 rounds a second), plus the heavy open bolt slamming
+    # home. Own RNG so it doesn't change the sounds above.
+    urng = random.Random(9019)
+    for i in range(1, 5):
+        shot = gunshot(urng, body_fc=3000, thump=(210, 75), blast_tau=0.011,
+                       crack_amt=0.5, wet=0.22, tail=0.3, action=False, bright=1.1)
+        bolt = env(partials(0.04, [1800, 2900, 4300], urng, 0.05), 0.006, 0.0002)
+        mix_into(shot, bolt, urng.uniform(0.022, 0.030), 0.16)
+        mix_into(shot, env(lowpass(noise(urng, 0.03), 700), 0.008, 0.0003), 0.026, 0.25)
+        write(f"smg_shoot_{i}", fade_out(shot, 0.12), 0.88)
+
     print(f"wrote sounds to {OUT}")
 
 

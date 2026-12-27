@@ -49,17 +49,19 @@ inline constexpr SpriteRegion kRusher = cell(6, 1);
 // The player holding each weapon (indexed by WeaponType).
 inline constexpr SpriteRegion kPlayerPistol = cell(0, 6);
 inline constexpr SpriteRegion kPlayerShotgun = cell(1, 6);
-inline constexpr std::array<SpriteRegion, 3> kPlayerByWeapon{kPlayer, kPlayerPistol, kPlayerShotgun};
+inline constexpr SpriteRegion kPlayerSmg = cell(5, 6);
+inline constexpr std::array<SpriteRegion, 4> kPlayerByWeapon{kPlayer, kPlayerPistol, kPlayerShotgun, kPlayerSmg};
 inline constexpr SpriteRegion kHeavy = cell(2, 6);
 inline constexpr SpriteRegion kShotgunner = cell(3, 6);
 inline constexpr SpriteRegion kGunman = cell(4, 6);
-// Enemy sprite by EnemyType (Grunt, Rusher, Heavy, Shotgunner, Gunman).
-inline constexpr std::array<SpriteRegion, 5> kEnemyByType{kEnemy, kRusher, kHeavy, kShotgunner, kGunman};
+inline constexpr SpriteRegion kThug = cell(6, 6);
+// Enemy sprite by EnemyType (Grunt, Rusher, Heavy, Shotgunner, Gunman, Thug).
+inline constexpr std::array<SpriteRegion, 6> kEnemyByType{kEnemy, kRusher, kHeavy, kShotgunner, kGunman, kThug};
 
-// Map pickups, row 7 (indexed by PickupType: M4, Glock, M870, 5.56, 9 mm, 12 ga, medkit).
-// Indexed by PickupType: every gun shares the weapon crate (the world label says which).
-inline constexpr std::array<SpriteRegion, 7> kPickupByType{cell(0, 7), cell(0, 7), cell(0, 7), cell(3, 7),
-                                                           cell(4, 7), cell(5, 7), cell(6, 7)};
+// Map pickups, row 7 (indexed by PickupType: M4, Glock, M870, 5.56, 9 mm, 12 ga, medkit, Uzi).
+// Every gun shares the weapon crate (the world label says which).
+inline constexpr std::array<SpriteRegion, 8> kPickupByType{cell(0, 7), cell(0, 7), cell(0, 7), cell(3, 7),
+                                                           cell(4, 7), cell(5, 7), cell(6, 7), cell(0, 7)};
 
 inline constexpr SpriteRegion kHeartFull = rect(0, 48, 7, 6);
 inline constexpr SpriteRegion kHeartEmpty = rect(8, 48, 7, 6);

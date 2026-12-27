@@ -26,7 +26,7 @@ struct MapData {
     int tilesetColumns = 8;
     std::string tilesetImage;
     // Mission enemies placed in the map: objects of type "enemy" with the custom
-    // properties "enemy" (grunt|rusher|heavy|shotgunner|gunman) and "facing" (degrees,
+    // properties "enemy" (grunt|rusher|heavy|shotgunner|gunman|thug) and "facing" (degrees,
     // 0 = east, clockwise as y points down).
     std::vector<EnemyPlacement> enemies;
 };
@@ -41,7 +41,7 @@ std::optional<PickupType> pickupTypeFromKey(std::string_view key) noexcept;
 // present, otherwise from tileset tiles with a bool property "solid" = true.
 // Spawns come from objects whose type/class/name is "player_spawn" or "enemy_spawn".
 // Pickups: objects of type "pickup" with the string property "item" (a PickupDef
-// key: m4, glock, m870, ammo_556, ammo_9mm, ammo_12ga, medkit); at most
+// key: m4, glock, m870, uzi, ammo_556, ammo_9mm, ammo_12ga, medkit); at most
 // kMaxPickups, never on a solid tile.
 std::expected<MapData, std::string> parseTiledMap(std::string_view json);
 

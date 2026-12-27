@@ -12,12 +12,12 @@ namespace td {
 // bullet speeds are scaled down from reality so tracers stay visible.
 // The enum order indexes tables, sprites and the wire; the player-facing order
 // (number keys 1, 2, 3..., mouse-wheel cycle, HUD list) is kWeaponSlots.
-enum class WeaponType : std::uint8_t { AssaultRifle, Pistol, Shotgun, Count };
+enum class WeaponType : std::uint8_t { AssaultRifle, Pistol, Shotgun, Smg, Count };
 inline constexpr std::size_t kWeaponCount = static_cast<std::size_t>(WeaponType::Count);
 
 // Slot i (key i + 1) holds kWeaponSlots[i].
 inline constexpr std::array<WeaponType, kWeaponCount> kWeaponSlots{
-    WeaponType::Pistol, WeaponType::AssaultRifle, WeaponType::Shotgun};
+    WeaponType::Pistol, WeaponType::Smg, WeaponType::Shotgun, WeaponType::AssaultRifle};
 
 constexpr std::size_t weaponSlot(WeaponType t) noexcept {
     for (std::size_t i = 0; i < kWeaponCount; ++i)
@@ -164,6 +164,33 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .knockback = 12.0f,
      .recoilKick = 3.2f,
      .noiseRadius = 420.0f},
+    // Uzi, 9 mm open-bolt SMG, full auto at 600 RPM. Shares the Glock's ammo and
+    // hits like it (a bit faster from the longer barrel), but holds the trigger
+    // down: about half the M4's damage per second, with more spray.
+    {.name = "UZI",
+     .ammo = AmmoType::Pistol9mm,
+     .automatic = true,
+     .fireInterval = 6,
+     .magazine = 32,
+     .reloadTicks = 108,
+     .emptyReloadTicks = 132,
+     .shellTicks = 0,
+     .drawTicks = 22,
+     .pumpTicks = 0,
+     .spreadMin = 0.022f,
+     .spreadPerShot = 0.013f,
+     .spreadMax = 0.120f,
+     .spreadRecovery = 0.005f,
+     .spreadMoving = 0.025f,
+     .pellets = 1,
+     .pelletSpread = 0.0f,
+     .bulletSpeed = 1200.0f,
+     .bulletLifetime = 24,
+     .damage = 22,
+     .muzzleOffset = 9.0f,
+     .knockback = 12.0f,
+     .recoilKick = 1.0f,
+     .noiseRadius = 300.0f},
 }};
 
 static_assert([] {
