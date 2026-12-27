@@ -403,6 +403,26 @@ TEST_CASE("Gunman: shoots pistol rounds") {
     CHECK(w.players()[0].hp < w.players()[0].maxHp);
 }
 
+TEST_CASE("Mission: every owned gun starts a stage reloaded from its spare rounds") {
+    World w = missionWorld(strongMission({
+        stage("A", {{EnemyType::Grunt, {140.0f, 168.0f}, 3.14f}}),
+        stage("B", {{EnemyType::Grunt, {140.0f, 168.0f}, 3.14f}}),
+    }));
+    REQUIRE(w.startStage());
+    clearStage(w);
+    constexpr auto rifle = static_cast<std::size_t>(WeaponType::AssaultRifle);
+    const std::int32_t mag = w.players()[0].ammo[rifle];
+    const std::int32_t spare = w.players()[0].reserve[rifle];
+    const std::int32_t cap = weaponDef(WeaponType::AssaultRifle).magazine;
+    REQUIRE(mag < cap); // shots were fired
+    REQUIRE(spare >= cap - mag);
+    idle(w, 200);
+    REQUIRE(w.matchPhase() == MatchPhase::Shop);
+    REQUIRE(w.startStage());
+    CHECK(w.players()[0].ammo[rifle] == cap);
+    CHECK(w.players()[0].reserve[rifle] == spare - (cap - mag)); // nothing created from thin air
+}
+
 TEST_CASE("God mode: no damage, kept across stages") {
     MissionDef m;
     m.id = "god";

@@ -22,12 +22,12 @@ using ui::kTextDim;
 constexpr float kKillFeedSeconds = 6.0f;
 constexpr float kMoneyPopupSeconds = 1.6f;
 constexpr gpu::Color kMoney{150, 210, 120, 255};
-constexpr float kHitDirSeconds = 1.6f;   // damage direction arc lifetime (full strength the first third)
+constexpr float kHitDirSeconds = 0.8f;   // damage direction arc lifetime (full strength the first third)
 constexpr float kHitDirMerge = 0.35f;    // radians: a new hit this close to an arc refreshes it
 constexpr float kHitDirRadius = 26.0f;   // virtual px from the player
 constexpr float kHitDirHalfArc = 0.42f;  // radians
 constexpr float kHitMarkerSeconds = 0.16f;
-constexpr float kKillMarkerSeconds = 0.5f;
+constexpr float kKillMarkerSeconds = 0.3f;
 
 // Mission: phases where the player is legitimately not spawned (no death screen).
 bool betweenStages(const netclient::ViewState& v) noexcept {
@@ -224,16 +224,15 @@ void Hud::drawDamageDirections(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, V
     }
 }
 
-// Four diagonal ticks around the crosshair: small and white for a hit, larger,
-// red and spreading for a kill.
+// Four small diagonal ticks around the crosshair: white for a hit, red (and a
+// little longer) for a kill.
 void Hud::drawHitMarker(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 c) const {
     const bool kill = killMarker_ > 0.0f;
     if (!kill && hitMarker_ <= 0.0f) return;
     const float t = kill ? 1.0f - killMarker_ / kKillMarkerSeconds : 1.0f - hitMarker_ / kHitMarkerSeconds;
-    const float a = kill ? std::min(1.0f, (1.0f - t) * 2.5f) : 1.0f - t * t;
-    const int inner = kill ? 4 + static_cast<int>(std::lround(t * 4.0f)) : 3;
-    const int len = kill ? 5 : 3;
-    const float size = kill ? 2.0f : 1.0f;
+    const float a = 1.0f - t * t;
+    constexpr int inner = 3;
+    constexpr int len = 3;
     const gpu::Color col = kill ? gpu::Color{240, 50, 40, alpha(a)} : gpu::Color{255, 255, 255, alpha(a)};
     const gpu::Color shadow{0, 0, 0, alpha(a * 0.6f)};
     constexpr std::array<std::pair<float, float>, 4> kDiag{{{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}};
@@ -243,8 +242,8 @@ void Hud::drawHitMarker(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 c) 
         for (const auto& [sx, sy] : kDiag) {
             for (int k = inner; k < inner + len; ++k) {
                 const float d = static_cast<float>(k);
-                const Vec2 pt{c.x + sx * d - (sx < 0 ? size - 1.0f : 0.0f), c.y + sy * d - (sy < 0 ? size - 1.0f : 0.0f)};
-                batch.drawRect(gpu::Layer::Ui, atlas, pt + off, {size, size}, color);
+                const Vec2 pt{c.x + sx * d, c.y + sy * d};
+                batch.drawRect(gpu::Layer::Ui, atlas, pt + off, {1.0f, 1.0f}, color);
             }
         }
     }

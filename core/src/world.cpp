@@ -95,6 +95,16 @@ void World::spawnPlayer(Player& p) {
         p.ownedMask = old.ownedMask;
         p.reserve = old.reserve;
         p.ammo = old.ammo;
+        // Every owned gun starts the stage reloaded, from its spare rounds.
+        for (std::size_t w = 0; w < kWeaponCount; ++w) {
+            if (!p.owns(static_cast<WeaponType>(w))) continue;
+            const std::int32_t need = kWeapons[w].magazine - p.ammo[w];
+            if (need <= 0) continue;
+            std::int32_t& spare = p.reserve[w];
+            const std::int32_t got = spare < 0 ? need : std::min(need, spare);
+            if (spare >= 0) spare -= got;
+            p.ammo[w] += got;
+        }
         p.weapon = old.weapon;
         if (!p.owns(p.weapon))
             for (std::size_t w = 0; w < kWeaponCount; ++w)
