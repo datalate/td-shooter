@@ -75,11 +75,11 @@ struct ShopItemDef {
 };
 
 inline constexpr std::array<ShopItemDef, kShopItemCount> kShopItems{{
-    {"M4 CARBINE", ShopKind::Weapon, WeaponType::AssaultRifle, 1200},
-    {"M870 SHOTGUN", ShopKind::Weapon, WeaponType::Shotgun, 800},
+    {"M4 CARBINE", ShopKind::Weapon, WeaponType::AssaultRifle, 1500},
+    {"M870 SHOTGUN", ShopKind::Weapon, WeaponType::Shotgun, 1000},
     {"M4 MAGAZINE", ShopKind::Ammo, WeaponType::AssaultRifle, 35},
     {"GLOCK MAGAZINE", ShopKind::Ammo, WeaponType::Pistol, 10},
-    {"12GA SHELLS X7", ShopKind::Ammo, WeaponType::Shotgun, 20},
+    {"12GA SHELLS X7", ShopKind::Ammo, WeaponType::Shotgun, 25},
     {"MAX HEALTH +20", ShopKind::MaxHp, WeaponType::AssaultRifle, 0},
 }};
 
