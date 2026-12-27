@@ -38,6 +38,7 @@ struct NetStats {
     float interpDelayTicks = 0.0f;
     float inputSlack = 0.0f; // filtered; target ~2
     float correctionsPerSec = 0.0f;
+    float maxCorrectionPx = 0.0f; // largest visible position jump in the last second
     float clockRate = 1.0f;
 };
 
@@ -81,6 +82,8 @@ public:
     const NetStats& stats() const noexcept { return stats_; }
     const PlayerTuning& tuning() const noexcept { return tuning_; }
     std::uint64_t totalCorrections() const noexcept { return totalCorrections_; }
+    // Largest position jump a correction ever caused while alive (px; respawns excluded).
+    float largestCorrectionPx() const noexcept { return largestCorrection_; }
 
     void request(net::RequestKind kind, std::uint8_t arg = 0);
     void disconnect();
@@ -162,6 +165,8 @@ private:
     std::uint32_t statsSnapshots_ = 0;
     std::uint32_t statsCorrections_ = 0;
     std::uint64_t totalCorrections_ = 0;
+    float statsMaxCorrection_ = 0.0f;
+    float largestCorrection_ = 0.0f;
 };
 
 } // namespace td::netclient

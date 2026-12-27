@@ -10,9 +10,20 @@ namespace td {
 
 // Weapon definitions. Units: pixels, ticks (60 Hz), radians. 1 px ~ 1.5 cm, but
 // bullet speeds are scaled down from reality so tracers stay visible.
-// The order is the mouse-wheel cycle order and the number-key binding (1, 2, 3...).
+// The enum order indexes tables, sprites and the wire; the player-facing order
+// (number keys 1, 2, 3..., mouse-wheel cycle, HUD list) is kWeaponSlots.
 enum class WeaponType : std::uint8_t { AssaultRifle, Pistol, Shotgun, Count };
 inline constexpr std::size_t kWeaponCount = static_cast<std::size_t>(WeaponType::Count);
+
+// Slot i (key i + 1) holds kWeaponSlots[i].
+inline constexpr std::array<WeaponType, kWeaponCount> kWeaponSlots{
+    WeaponType::Pistol, WeaponType::AssaultRifle, WeaponType::Shotgun};
+
+constexpr std::size_t weaponSlot(WeaponType t) noexcept {
+    for (std::size_t i = 0; i < kWeaponCount; ++i)
+        if (kWeaponSlots[i] == t) return i;
+    return 0;
+}
 inline constexpr std::size_t kMaxPellets = 8;
 
 // Cartridges. Spare rounds are kept per ammo type (Player::reserve), so guns

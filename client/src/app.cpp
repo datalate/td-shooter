@@ -492,7 +492,8 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         case SDLK_1:
         case SDLK_2:
         case SDLK_3:
-            if (const auto w = static_cast<std::size_t>(event.key.key - SDLK_1); !paused_ && ownsWeapon(w))
+            if (const auto w = static_cast<std::size_t>(kWeaponSlots[static_cast<std::size_t>(event.key.key - SDLK_1)]);
+                !paused_ && ownsWeapon(w))
                 selectedWeapon_ = static_cast<std::uint8_t>(w);
             break;
         case SDLK_F3:
@@ -523,15 +524,15 @@ bool App::ownsWeapon(std::size_t w) const noexcept {
     return lp == nullptr || lp->owns(static_cast<WeaponType>(w));
 }
 
-// Steps to the next / previous weapon the player owns (wrapping).
+// Steps to the next / previous weapon the player owns, in slot order (wrapping).
 void App::cycleWeapon(int step) noexcept {
     constexpr int n = static_cast<int>(kWeaponCount);
-    int w = selectedWeapon_;
+    int s = static_cast<int>(weaponSlot(static_cast<WeaponType>(selectedWeapon_)));
     for (int i = 0; i < n; ++i) {
-        w = ((w + step) % n + n) % n;
-        if (ownsWeapon(static_cast<std::size_t>(w))) break;
+        s = ((s + step) % n + n) % n;
+        if (ownsWeapon(static_cast<std::size_t>(kWeaponSlots[static_cast<std::size_t>(s)]))) break;
     }
-    selectedWeapon_ = static_cast<std::uint8_t>(w);
+    selectedWeapon_ = static_cast<std::uint8_t>(kWeaponSlots[static_cast<std::size_t>(s)]);
 }
 
 SDL_AppResult App::iterate() {
@@ -1138,8 +1139,8 @@ void App::drawDebugOverlay() {
                               ns.lossPct, ns.snapshotsPerSec));
     line(y0 + 8.0f, std::format_to_n(buf.data(), buf.size(), "INTERP {:.1f}T  SLACK {:.1f}T  RATE {:.3f}",
                                      ns.interpDelayTicks, ns.inputSlack, ns.clockRate));
-    line(y0 + 16.0f, std::format_to_n(buf.data(), buf.size(), "CORRECTIONS {:.1f}/S  TOTAL {}", ns.correctionsPerSec,
-                                      net_->totalCorrections()));
+    line(y0 + 16.0f, std::format_to_n(buf.data(), buf.size(), "CORRECTIONS {:.1f}/S  MAX {:.1f}PX  TOTAL {}",
+                                      ns.correctionsPerSec, ns.maxCorrectionPx, net_->totalCorrections()));
 }
 
 void App::updateFrameStats(double frameSeconds, double cpuSeconds) {

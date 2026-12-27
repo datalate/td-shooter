@@ -486,8 +486,8 @@ int main(int argc, char* argv[]) {
     }
     for (Bot& b : bots) {
         const td::Player* me = b.view.local();
-        if (me) std::println("td_bots: {} kills {} deaths {} corrections {} travelled {:.0f} px pickups {}",
-                             b.net->playerName(b.net->localSlot()), me->kills, me->deaths, b.net->totalCorrections(),
+        if (me) std::println("td_bots: {} kills {} deaths {} corrections {} (max {:.2f} px) travelled {:.0f} px pickups {}",
+                             b.net->playerName(b.net->localSlot()), me->kills, me->deaths, b.net->totalCorrections(), b.net->largestCorrectionPx(),
                              b.travelled, b.pickedUp);
         b.net->disconnect();
     }

@@ -306,6 +306,9 @@ TEST_CASE("Netloop: a Deathmatch pickup vanishes at once for the taker and lands
     CHECK(a.net->localPlayer().ammo == server.ammo);
     CHECK(a.net->localPlayer().reserve == server.reserve);
     CHECK(a.view.pickupMask == 0b10u); // still gone (30 s respawn)
+    // The pickup's correction only touched owned/ammo/reserve: no visible jump.
+    CHECK(a.net->totalCorrections() >= 1);
+    CHECK(a.net->largestCorrectionPx() < 0.05f);
 }
 
 TEST_CASE("Netloop: a kill shows up on both clients, the round ends at the frag limit") {

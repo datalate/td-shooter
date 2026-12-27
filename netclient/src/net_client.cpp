@@ -245,6 +245,10 @@ void NetClient::reconcileLatest() {
                 ++totalCorrections_;
                 const Player& after = prediction_.current();
                 const Vec2 jump = before.pos - after.pos;
+                if (before.alive && after.alive) {
+                    statsMaxCorrection_ = std::max(statsMaxCorrection_, length(jump));
+                    largestCorrection_ = std::max(largestCorrection_, length(jump));
+                }
                 if (before.alive && after.alive && length(errorOffset_ + jump) < kMaxSmoothedError)
                     errorOffset_ += jump;
                 else
@@ -461,12 +465,14 @@ void NetClient::updateStats(double dt) {
     stats_.lossPct = ps.lossPct;
     stats_.snapshotsPerSec = static_cast<float>(statsSnapshots_ / statsTimer_);
     stats_.correctionsPerSec = static_cast<float>(statsCorrections_ / statsTimer_);
+    stats_.maxCorrectionPx = statsMaxCorrection_;
     stats_.interpDelayTicks = interpDelay_;
     stats_.inputSlack = slackAvg_;
     stats_.clockRate = clockRate_;
     statsTimer_ = 0.0;
     statsSnapshots_ = 0;
     statsCorrections_ = 0;
+    statsMaxCorrection_ = 0.0f;
 }
 
 // ---- View ----------------------------------------------------------------------

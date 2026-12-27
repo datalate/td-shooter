@@ -173,14 +173,16 @@ void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Playe
     const bool drawing = p.switchTicks > 0;
     ui::drawText(batch, atlas, wd.name, {right - ui::textWidth(wd.name), bottom - 26.0f}, drawing ? kAccent : kTextDim);
 
-    // After a switch, the whole list for a moment (slot numbers match keys 1..N).
+    // After a switch, the owned guns for a moment, in slot order with their keys.
     if (weaponList_ > 0.0f) {
         const float a = std::min(1.0f, weaponList_ * 2.0f);
         float x = right;
         for (std::size_t i = kWeaponCount; i-- > 0;) {
-            const std::string_view s = fmt(buf, "{} {}", i + 1, kWeapons[i].name);
+            const WeaponType w = kWeaponSlots[i];
+            if (!p.owns(w)) continue;
+            const std::string_view s = fmt(buf, "{} {}", i + 1, weaponDef(w).name);
             x -= ui::textWidth(s);
-            const bool current = static_cast<std::size_t>(p.weapon) == i;
+            const bool current = p.weapon == w;
             ui::drawText(batch, atlas, s, {x, bottom - 36.0f}, withAlpha(current ? kText : kTextDim, current ? a : a * 0.6f));
             x -= 8.0f;
         }
@@ -192,7 +194,7 @@ void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Playe
         const PickupDef& d = pickupDef(t.type);
         const float a = std::min(1.0f, (kPickupToastSeconds - t.age) * 3.0f);
         const std::string_view s =
-            d.kind == PickupKind::Weapon ? fmt(buf, "{} [{}]", d.label, static_cast<int>(d.weapon) + 1)
+            d.kind == PickupKind::Weapon ? fmt(buf, "{} [{}]", d.label, weaponSlot(d.weapon) + 1)
             : d.kind == PickupKind::Ammo ? fmt(buf, "{} AMMO", d.label)
                                          : std::string_view{"MEDKIT"};
         const float y = std::round(bottom - 46.0f - static_cast<float>(i) * 8.0f - std::min(t.age * 20.0f, 3.0f));
