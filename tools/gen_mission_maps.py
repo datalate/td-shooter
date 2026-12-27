@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates the mission levels: assets/maps/m{1,2}_s{1..4}.tmj and assets/missions.json.
+"""Generates the mission levels: assets/maps/m<mission>_s<stage>.tmj and assets/missions.json.
 
 Each level has one player_spawn and placed "enemy" point objects (custom
 properties: enemy = grunt|rusher|heavy|shotgunner|gunman, facing = degrees, 0 = east,
@@ -20,8 +20,9 @@ MIN_ENEMY_DISTANCE = 10  # tiles of walking distance from the player spawn
 
 
 class Level:
-    def __init__(self, file, name, w, h, seed):
-        self.file, self.name, self.seed = file, name, seed
+    def __init__(self, name, w, h, seed):
+        self.file = None  # set from the stage position: m<mission>_s<stage>.tmj
+        self.name, self.seed = name, seed
         self.m = MapBuilder(w, h)
         self.m.border()
         self.player = None
@@ -80,7 +81,7 @@ class Level:
 # ---- Mission 1: DOCKLANDS ---------------------------------------------------
 
 def pier_9():
-    L = Level("m1_s1.tmj", "PIER 9", 48, 32, 101)
+    L = Level("PIER 9", 48, 32, 101)
     m = L.m
     m.room(28, 3, 44, 14, [(28, 8, 1, 3), (34, 14, 3, 1)])  # warehouse
     m.rect(33, 6, 34, 7)
@@ -101,7 +102,7 @@ def pier_9():
 
 
 def container_yard():
-    L = Level("m1_s2.tmj", "CONTAINER YARD", 56, 40, 102)
+    L = Level("CONTAINER YARD", 56, 40, 102)
     m = L.m
     for col in range(4):
         for row in range(4):
@@ -123,9 +124,30 @@ def container_yard():
     L.random = [("gunman", 1)]
     return L
 
+def fish_market():
+    L = Level("FISH MARKET", 56, 36, 105)
+    m = L.m
+    m.room(6, 4, 49, 31, [(6, 16, 1, 4), (26, 31, 4, 1), (49, 20, 1, 3)])  # market hall
+    for y in (9, 15, 21, 26):  # stalls
+        for x in (10, 18, 26, 33):
+            m.rect(x, y, x + 4, y)
+    m.room(40, 4, 49, 12, [(43, 12, 3, 1)])  # cold storage
+    m.rect(46, 6, 47, 7)
+    L.player = (2.5, 18.5)
+    L.enemy("gunman", 15.5, 12.5, "S")
+    L.enemy("gunman", 31.5, 18.5, "W")
+    L.enemy("gunman", 24.5, 28.5, "N")
+    L.enemy("grunt", 44.5, 9.5, "S")
+    L.enemy("gunman", 44.5, 24.5, "W")
+    L.enemy("rusher", 36.5, 12.5, "W")
+    L.enemy("rusher", 20.5, 23.5, "E")
+    L.enemy("gunman", 52.5, 30.5, "N")
+    L.random = [("gunman", 2)]
+    return L
+
 
 def warehouse():
-    L = Level("m1_s3.tmj", "WAREHOUSE", 60, 40, 103)
+    L = Level("WAREHOUSE", 60, 40, 103)
     m = L.m
     m.room(8, 5, 51, 34, [(8, 18, 1, 4), (28, 34, 4, 1), (51, 20, 1, 3)])
     for k in range(4):  # shelving
@@ -147,9 +169,39 @@ def warehouse():
     L.random = [("gunman", 2)]
     return L
 
+def dry_dock():
+    L = Level("DRY DOCK", 64, 40, 106)
+    m = L.m
+    m.outline(14, 10, 49, 29)  # the basin
+    m.rect(14, 18, 14, 21, False)
+    m.rect(49, 14, 49, 16, False)
+    m.rect(30, 29, 33, 29, False)
+    m.rect(20, 14, 25, 15)  # keel blocks
+    m.rect(29, 19, 35, 20)
+    m.rect(39, 23, 44, 24)
+    m.room(52, 4, 61, 15, [(52, 9, 1, 3)])  # workshop
+    m.rect(56, 7, 57, 8)
+    for x, y in ((6, 6), (6, 32), (56, 32), (24, 4), (38, 34)):  # crane footings
+        m.rect(x, y, x + 1, y + 1)
+    m.rect(4, 18, 9, 19)  # containers
+    L.player = (3.5, 36.5)
+    L.enemy("gunman", 10.5, 24.5, "S")
+    L.enemy("gunman", 27.5, 12.5, "S")
+    L.enemy("grunt", 32.5, 24.5, "N")
+    L.enemy("grunt", 46.5, 19.5, "W")
+    L.enemy("shotgunner", 40.5, 12.5, "W")
+    L.enemy("grunt", 56.5, 12.5, "W")
+    L.enemy("gunman", 58.5, 24.5, "N")
+    L.enemy("gunman", 30.5, 6.5, "E")
+    L.enemy("rusher", 20.5, 34.5, "E")
+    L.enemy("rusher", 48.5, 35.5, "W")
+    L.enemy("rusher", 36.5, 16.5, "S")
+    L.random = [("gunman", 2)]
+    return L
+
 
 def freighter():
-    L = Level("m1_s4.tmj", "THE FREIGHTER", 64, 36, 104)
+    L = Level("THE FREIGHTER", 64, 36, 104)
     m = L.m
     m.room(2, 8, 61, 33, [(6, 8, 3, 1), (44, 8, 3, 1)])  # hull, two gangways
     for bx, gaps in ((14, ((12, 3), (27, 3))), (26, ((16, 2), (24, 3))), (38, ((11, 3), (29, 2))), (50, ((18, 4),))):
@@ -170,20 +222,20 @@ def freighter():
     L.enemy("grunt", 32.5, 14.5, "S")
     L.enemy("gunman", 44.5, 24.5, "W")
     L.enemy("grunt", 56.5, 14.5, "S")
-    L.enemy("gunman", 45.5, 4.5, "W")
+    L.enemy("shotgunner", 45.5, 4.5, "W")
     L.enemy("rusher", 20.5, 16.5, "S")
     L.enemy("rusher", 32.5, 30.5, "E")
     L.enemy("rusher", 44.5, 11.5, "S")
     L.enemy("rusher", 56.5, 30.5, "N")
     L.enemy("shotgunner", 58.5, 24.5, "W")
-    L.random = [("rusher", 2)]
+    L.random = [("rusher", 2), ("grunt", 1)]
     return L
 
 
 # ---- Mission 2: THE COMPOUND ------------------------------------------------
 
 def outer_fence():
-    L = Level("m2_s1.tmj", "OUTER FENCE", 60, 44, 201)
+    L = Level("OUTER FENCE", 60, 44, 201)
     m = L.m
     m.outline(6, 6, 53, 34)
     m.rect(28, 34, 31, 34, False)  # gate
@@ -206,9 +258,34 @@ def outer_fence():
     L.random = [("rusher", 2)]
     return L
 
+def checkpoint():
+    L = Level("CHECKPOINT", 60, 40, 205)
+    m = L.m
+    m.rect(1, 20, 58, 20)  # the wall, with the gate and a side gap
+    m.rect(27, 20, 32, 20, False)
+    m.rect(50, 20, 52, 20, False)
+    m.room(18, 22, 25, 28, [(25, 24, 1, 2)])  # guard huts
+    m.room(34, 12, 41, 18, [(34, 14, 1, 2)])
+    for x0, y0, x1, y1 in ((10, 30, 14, 30), (44, 30, 48, 30), (28, 26, 31, 26), (20, 8, 24, 8), (36, 6, 40, 6),
+                           (48, 12, 48, 16), (8, 12, 8, 16)):  # barriers
+        m.rect(x0, y0, x1, y1)
+    L.player = (30.5, 37.5)
+    L.enemy("gunman", 21.5, 25.5, "E")
+    L.enemy("gunman", 12.5, 27.5, "S")
+    L.enemy("gunman", 46.5, 27.5, "W")
+    L.enemy("grunt", 37.5, 15.5, "S")
+    L.enemy("gunman", 29.5, 16.5, "S")
+    L.enemy("gunman", 14.5, 10.5, "E")
+    L.enemy("grunt", 50.5, 9.5, "W")
+    L.enemy("rusher", 22.5, 4.5, "S")
+    L.enemy("rusher", 44.5, 24.5, "N")
+    L.enemy("gunman", 55.5, 15.5, "W")
+    L.random = [("gunman", 1)]
+    return L
+
 
 def barracks():
-    L = Level("m2_s2.tmj", "BARRACKS", 60, 44, 202)
+    L = Level("BARRACKS", 60, 44, 202)
     m = L.m
     for i in range(3):
         for j in range(2):
@@ -234,9 +311,42 @@ def barracks():
     L.random = [("gunman", 2)]
     return L
 
+def armory():
+    L = Level("ARMORY", 64, 44, 206)
+    m = L.m
+    m.room(6, 6, 57, 37, [(6, 20, 1, 4), (30, 37, 4, 1), (57, 12, 1, 3)])
+    m.rect(22, 7, 22, 36)  # partitions
+    m.rect(22, 12, 22, 14, False)
+    m.rect(22, 28, 22, 30, False)
+    m.rect(40, 7, 40, 36)
+    m.rect(40, 18, 40, 20, False)
+    m.rect(40, 31, 40, 33, False)
+    for y in (10, 16, 24, 32):  # gun racks
+        m.rect(10, y, 18, y)
+    for x, y in ((27, 10), (34, 16), (27, 24), (33, 31)):  # crates
+        m.rect(x, y, x + 1, y + 1)
+    m.rect(44, 10, 53, 10)
+    m.rect(44, 17, 53, 17)
+    m.room(46, 26, 57, 37, [(46, 30, 1, 3)])  # vault
+    L.player = (2.5, 22.5)
+    L.enemy("gunman", 14.5, 13.5, "E")
+    L.enemy("gunman", 14.5, 28.5, "E")
+    L.enemy("grunt", 31.5, 20.5, "W")
+    L.enemy("shotgunner", 30.5, 14.5, "S")
+    L.enemy("gunman", 36.5, 28.5, "N")
+    L.enemy("grunt", 48.5, 13.5, "W")
+    L.enemy("shotgunner", 50.5, 21.5, "N")
+    L.enemy("gunman", 52.5, 31.5, "W")
+    L.enemy("grunt", 60.5, 30.5, "N")
+    L.enemy("rusher", 31.5, 40.5, "E")
+    L.enemy("rusher", 48.5, 40.5, "W")
+    L.enemy("rusher", 12.5, 40.5, "E")
+    L.random = [("gunman", 2)]
+    return L
+
 
 def motor_pool():
-    L = Level("m2_s3.tmj", "MOTOR POOL", 64, 44, 203)
+    L = Level("MOTOR POOL", 64, 44, 203)
     m = L.m
     m.room(8, 3, 55, 14, [(14, 14, 4, 1), (30, 14, 4, 1), (46, 14, 4, 1)])  # garage
     m.rect(20, 7, 21, 9)
@@ -263,9 +373,40 @@ def motor_pool():
     L.random = [("rusher", 4), ("gunman", 1)]
     return L
 
+def comms_tower():
+    L = Level("COMMS TOWER", 64, 44, 207)
+    m = L.m
+    m.room(26, 16, 37, 27, [(31, 16, 2, 1), (31, 27, 2, 1), (26, 21, 1, 2), (37, 21, 1, 2)])  # tower base
+    m.rect(30, 20, 33, 23)
+    m.room(4, 4, 15, 13, [(15, 8, 1, 2)])  # generator rooms
+    m.room(48, 4, 59, 13, [(48, 8, 1, 2)])
+    m.room(48, 30, 59, 39, [(48, 34, 1, 2)])
+    m.rect(20, 6, 20, 12)  # fences
+    m.rect(43, 30, 43, 38)
+    m.rect(20, 31, 20, 38)
+    for x0, y0, x1, y1 in ((10, 22, 12, 24), (52, 20, 54, 22), (30, 6, 33, 7), (30, 35, 33, 36)):  # dish pads
+        m.rect(x0, y0, x1, y1)
+    L.player = (4.5, 38.5)
+    L.enemy("gunman", 10.5, 30.5, "S")
+    L.enemy("grunt", 9.5, 8.5, "E")
+    L.enemy("grunt", 53.5, 8.5, "W")
+    L.enemy("grunt", 53.5, 35.5, "W")
+    L.enemy("shotgunner", 28.5, 25.5, "E")
+    L.enemy("heavy", 35.5, 18.5, "W")
+    L.enemy("shotgunner", 24.5, 10.5, "S")
+    L.enemy("grunt", 40.5, 32.5, "N")
+    L.enemy("gunman", 44.5, 22.5, "W")
+    L.enemy("gunman", 16.5, 20.5, "E")
+    L.enemy("grunt", 31.5, 40.5, "N")
+    L.enemy("rusher", 58.5, 25.5, "W")
+    L.enemy("rusher", 40.5, 4.5, "W")
+    L.enemy("shotgunner", 24.5, 34.5, "N")
+    L.random = [("rusher", 3), ("gunman", 1)]
+    return L
+
 
 def command_bunker():
-    L = Level("m2_s4.tmj", "COMMAND BUNKER", 64, 44, 204)
+    L = Level("COMMAND BUNKER", 64, 44, 204)
     m = L.m
     rows = ((11, (6, 26, 40, 56)), (22, (12, 36, 52)), (33, (6, 22, 42, 58)))
     for y, gaps in rows:
@@ -305,20 +446,21 @@ MISSIONS = [
     {"id": "docklands", "name": "DOCKLANDS",
      "description": "Clear the smugglers out of the harbour, from the pier to the freighter. Light resistance at first.",
      "start": {"money": 0, "hp": 100, "weapons": ["glock"], "reserve": {"glock": 34}},
-     "levels": [pier_9, container_yard, warehouse, freighter]},
+     "levels": [pier_9, container_yard, fish_market, warehouse, dry_dock, freighter]},
     {"id": "compound", "name": "THE COMPOUND",
      "description": "Breach a fortified militia compound. Rifles from the start; shotguns and heavy armour further in.",
      "start": {"money": 300, "hp": 100, "weapons": ["glock"], "reserve": {"glock": 34}},
-     "levels": [outer_fence, barracks, motor_pool, command_bunker]},
+     "levels": [outer_fence, checkpoint, barracks, armory, motor_pool, comms_tower, command_bunker]},
 ]
 
 
 def main():
     out = {"missions": []}
-    for mission in MISSIONS:
+    for mi, mission in enumerate(MISSIONS, 1):
         stages = []
-        for make in mission["levels"]:
+        for si, make in enumerate(mission["levels"], 1):
             level = make()
+            level.file = f"m{mi}_s{si}.tmj"
             level.write()
             stages.append(level.stage_json())
             print(f"wrote {level.file} ({level.m.w}x{level.m.h}, {level.name}, {level.enemy_total()} enemies)")

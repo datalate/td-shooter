@@ -470,13 +470,13 @@ TEST_CASE("Shop: prices, ownership, caps and effects") {
 TEST_CASE("Shop: purchases go through the World only in the shop") {
     MissionDef m = strongMission({stage("A", {{EnemyType::Grunt, {300.0f, 100.0f}, 0.0f}})});
     m.startOwned = weaponBit(WeaponType::Pistol);
-    m.startMoney = 1000;
+    m.startMoney = 1800;
     World w = missionWorld(m);
     CHECK_FALSE(w.buy(5, ShopItem::M4)); // no such player
     REQUIRE(w.buy(0, ShopItem::M4));
     CHECK(countEvents(w, EventType::Purchased) == 1);
     CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
-    CHECK(w.players()[0].money == 1000 - shopItem(ShopItem::M4).price);
+    CHECK(w.players()[0].money == 1800 - shopItem(ShopItem::M4).price);
     CHECK_FALSE(w.buy(0, ShopItem::M870)); // too expensive
     REQUIRE(w.startStage());
     CHECK_FALSE(w.buy(0, ShopItem::AmmoGlock)); // not while playing

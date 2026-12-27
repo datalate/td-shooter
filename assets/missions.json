@@ -30,7 +30,7 @@
           ]
         },
         {
-          "name": "WAREHOUSE",
+          "name": "FISH MARKET",
           "map": "maps/m1_s3.tmj",
           "random": [
             {
@@ -40,12 +40,36 @@
           ]
         },
         {
-          "name": "THE FREIGHTER",
+          "name": "WAREHOUSE",
           "map": "maps/m1_s4.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "DRY DOCK",
+          "map": "maps/m1_s5.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "THE FREIGHTER",
+          "map": "maps/m1_s6.tmj",
           "random": [
             {
               "enemy": "rusher",
               "count": 2
+            },
+            {
+              "enemy": "grunt",
+              "count": 1
             }
           ]
         }
@@ -77,8 +101,28 @@
           ]
         },
         {
-          "name": "BARRACKS",
+          "name": "CHECKPOINT",
           "map": "maps/m2_s2.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "BARRACKS",
+          "map": "maps/m2_s3.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "ARMORY",
+          "map": "maps/m2_s4.tmj",
           "random": [
             {
               "enemy": "gunman",
@@ -88,7 +132,7 @@
         },
         {
           "name": "MOTOR POOL",
-          "map": "maps/m2_s3.tmj",
+          "map": "maps/m2_s5.tmj",
           "random": [
             {
               "enemy": "rusher",
@@ -101,8 +145,22 @@
           ]
         },
         {
+          "name": "COMMS TOWER",
+          "map": "maps/m2_s6.tmj",
+          "random": [
+            {
+              "enemy": "rusher",
+              "count": 3
+            },
+            {
+              "enemy": "gunman",
+              "count": 1
+            }
+          ]
+        },
+        {
           "name": "COMMAND BUNKER",
-          "map": "maps/m2_s4.tmj",
+          "map": "maps/m2_s7.tmj",
           "random": [
             {
               "enemy": "rusher",
