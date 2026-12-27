@@ -9,7 +9,8 @@ Layout (cell = 16x16 px, atlas = 128x128):
          broken indoor tiles (7,1)
   row 4: wall shadows (N, W, NW, corner), cracks x2, rubble, rubble pile
   row 5: oil stain, trash, scorch, dried blood, dirt, puddle, wall, patched wall
-  row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle)
+  row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle),
+         heavy (armoured enemy), shotgunner (enemy with a pump shotgun)
   (32,48): 3x3 bullet hole decal
   y=32..43: 3x5 bitmap font, ASCII 32..95 in 4x6 cells, 32 glyphs per row
   y=48: HUD icons (heart full/empty 7x6, ammo pip full/empty 2x4, puff 5x5)
@@ -354,6 +355,25 @@ for cx in (0, 1):
     assert all(img[96 + y][cx * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 6 is taken"
 character(0, 6, (84, 118, 150, 255), (30, 46, 62, 255), (40, 40, 42, 255), kind="pistol")
 character(1, 6, (84, 118, 150, 255), (30, 46, 62, 255), (58, 58, 60, 255), kind="shotgun")
+# Enemy variants (sprites::kEnemyByType).
+for cx in (2, 3):
+    assert all(img[96 + y][cx * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 6 is taken"
+# Heavy: bulky, dark olive armour with lighter plates, rifle.
+character(2, 6, (78, 84, 58, 255), (30, 32, 22, 255), (60, 60, 60, 255))
+disc(2, 6, 6.5, (78, 84, 58, 255), (30, 32, 22, 255))
+for x in range(9, 15):
+    put(2, 6, x, 7, (60, 60, 60, 255))
+    put(2, 6, x, 8, (60, 60, 60, 255))
+put(2, 6, 15, 7, (30, 32, 22, 255))
+put(2, 6, 15, 8, (30, 32, 22, 255))
+for x, y in [(4, 4), (5, 4), (4, 5), (4, 10), (5, 11), (4, 11), (6, 7), (6, 8)]:  # armour plates
+    put(2, 6, x, y, (120, 126, 92, 255))
+for x, y in [(9, 5), (9, 6), (9, 9), (9, 10)]:  # visor slit
+    put(2, 6, x, y, (220, 200, 120, 255))
+# Shotgunner: dark red with a brown vest and a pump shotgun.
+character(3, 6, (128, 46, 40, 255), (56, 18, 16, 255), (50, 50, 52, 255), kind="shotgun")
+for x, y in [(5, 5), (6, 5), (5, 10), (6, 10), (5, 6), (5, 9)]:
+    put(3, 6, x, y, (96, 70, 40, 255))
 bullet(2, 1, (255, 240, 150, 255), (255, 170, 40, 160))
 bullet(3, 1, (255, 150, 220, 255), (220, 40, 140, 160))
 W = (255, 255, 255, 255)

@@ -31,6 +31,7 @@ struct ViewState {
     std::uint32_t phaseTicks = 0;
     std::uint32_t wave = 0;
     std::uint32_t enemiesRemaining = 0;
+    std::uint32_t stage = 0; // Mission: current stage index
     bool paused = false;
     bool gameOver = false;
 

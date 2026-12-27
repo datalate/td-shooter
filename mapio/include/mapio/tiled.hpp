@@ -1,10 +1,12 @@
 #pragma once
 
+#include "core/mission.hpp"
 #include "core/tilemap.hpp"
 
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,7 +25,14 @@ struct MapData {
     std::uint32_t firstGid = 1;
     int tilesetColumns = 8;
     std::string tilesetImage;
+    // Mission enemies placed in the map: objects of type "enemy" with the custom
+    // properties "enemy" (grunt|rusher|heavy|shotgunner) and "facing" (degrees,
+    // 0 = east, clockwise as y points down).
+    std::vector<EnemyPlacement> enemies;
 };
+
+// "grunt" -> EnemyType::Grunt etc. (EnemyTuning::key).
+std::optional<EnemyType> enemyTypeFromKey(std::string_view key) noexcept;
 
 // Parses a Tiled JSON map (.tmj) with one embedded tileset, 16x16 tiles and
 // CSV/array layer data. Solid tiles come from a tile layer named "collision" if

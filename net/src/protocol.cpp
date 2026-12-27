@@ -73,6 +73,11 @@ void writePlayerFull(ByteWriter& w, const Player& p) {
     w.u16(p.respawnTicks);
     w.u32(p.kills);
     w.u32(p.deaths);
+    w.i32(p.money);
+    w.i32(p.maxHp);
+    w.u8(p.hpUpgrades);
+    w.u8(p.ownedMask);
+    for (const std::int32_t a : p.reserve) w.i32(a);
 }
 
 void readPlayerFull(ByteReader& r, Player& p) noexcept {
@@ -104,6 +109,11 @@ void readPlayerFull(ByteReader& r, Player& p) noexcept {
     p.respawnTicks = r.u16();
     p.kills = r.u32();
     p.deaths = r.u32();
+    p.money = r.i32();
+    p.maxHp = r.i32();
+    p.hpUpgrades = r.u8();
+    p.ownedMask = r.u8();
+    for (std::int32_t& a : p.reserve) a = r.i32();
     if (p.id.index >= World::kMaxPlayers) r.invalidate();
 }
 
@@ -118,7 +128,7 @@ void writeRules(ByteWriter& w, const MatchRules& m) {
 
 void readRules(ByteReader& r, MatchRules& m) noexcept {
     const std::uint8_t mode = r.u8();
-    if (mode > static_cast<std::uint8_t>(GameMode::Deathmatch)) r.invalidate();
+    if (mode > static_cast<std::uint8_t>(GameMode::Mission)) r.invalidate();
     m.mode = static_cast<GameMode>(mode);
     m.fragLimit = r.u16();
     m.timeLimitTicks = r.u32();
@@ -167,6 +177,7 @@ void Snapshot::clear() noexcept {
     phaseTicks = 0;
     wave = 0;
     enemiesRemaining = 0;
+    stage = 0;
     hasLocal = false;
     local = {};
     players.clear();
@@ -276,14 +287,16 @@ void encode(const Request& m, std::vector<std::byte>& out) {
     ByteWriter w(out);
     w.u8(static_cast<std::uint8_t>(MsgType::Request));
     w.u8(static_cast<std::uint8_t>(m.kind));
+    w.u8(m.arg);
 }
 
 bool decode(std::span<const std::byte> data, Request& out) noexcept {
     ByteReader r(data);
     const std::uint8_t type = r.u8();
     const std::uint8_t kind = r.u8();
-    if (kind > static_cast<std::uint8_t>(RequestKind::Restart)) r.invalidate();
+    if (kind > static_cast<std::uint8_t>(RequestKind::Ready)) r.invalidate();
     out.kind = static_cast<RequestKind>(kind);
+    out.arg = r.u8();
     return finish(MsgType::Request, r, type);
 }
 
@@ -385,6 +398,7 @@ void encode(const Snapshot& m, std::vector<std::byte>& out) {
     w.u32(m.phaseTicks);
     w.u16(m.wave);
     w.u16(m.enemiesRemaining);
+    w.u8(m.stage);
     w.u8(m.hasLocal ? 1 : 0);
     if (m.hasLocal) writePlayerFull(w, m.local);
 
@@ -465,11 +479,12 @@ bool decode(std::span<const std::byte> data, Snapshot& out) {
     out.inputSlack = r.i8();
     out.flags = r.u8();
     const std::uint8_t phase = r.u8();
-    if (phase > static_cast<std::uint8_t>(MatchPhase::Intermission)) return false;
+    if (phase > static_cast<std::uint8_t>(MatchPhase::MissionComplete)) return false;
     out.phase = static_cast<MatchPhase>(phase);
     out.phaseTicks = r.u32();
     out.wave = r.u16();
     out.enemiesRemaining = r.u16();
+    out.stage = r.u8();
     out.hasLocal = r.u8() != 0;
     if (out.hasLocal) readPlayerFull(r, out.local);
     if (!r.ok()) return false;

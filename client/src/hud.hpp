@@ -22,6 +22,7 @@ public:
         bool online = false;     // overlay says "MENU" (game keeps running) instead of "PAUSED"
         bool showScores = false; // Tab held
         PlayerTuning tuning;
+        std::uint32_t stageCount = 0; // Mission: number of stages
     };
 
     void reset() noexcept;
@@ -29,6 +30,8 @@ public:
     void update(float dt, const netclient::ViewState& view) noexcept;
     void draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
               const Options& opt) const;
+    // The pause / menu overlay (also drawn by itself over the mission shop).
+    void drawPause(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, bool online, bool mission) const;
     // Full-screen "connecting" / "disconnected" message.
     void drawConnection(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, std::string_view title,
                         std::string_view detail, bool canQuit) const;
@@ -59,6 +62,14 @@ private:
     std::uint8_t killedBy_ = kNoSlot;
     std::array<Kill, kKillFeed> kills_{}; // newest first
     std::size_t killCount_ = 0;
+    // Mission: "+$N" popups under the money display, newest first.
+    struct MoneyPopup {
+        std::int32_t amount = 0;
+        float age = 0.0f;
+    };
+    static constexpr std::size_t kMoneyPopups = 4;
+    std::array<MoneyPopup, kMoneyPopups> money_{};
+    std::size_t moneyCount_ = 0;
     float time_ = 0.0f;
 };
 

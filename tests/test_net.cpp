@@ -26,6 +26,7 @@ Snapshot sampleSnapshot() {
     s.phaseTicks = 77;
     s.wave = 3;
     s.enemiesRemaining = 9;
+    s.stage = 3;
     s.hasLocal = true;
     s.local.id = {2, 5};
     s.local.pos = {123.456f, 78.9f};
@@ -50,6 +51,11 @@ Snapshot sampleSnapshot() {
     s.local.respawnTicks = 0;
     s.local.kills = 7;
     s.local.deaths = 4;
+    s.local.money = 1234;
+    s.local.maxHp = 150;
+    s.local.hpUpgrades = 2;
+    s.local.ownedMask = 0b101;
+    s.local.reserve = {-1, 34, 7};
 
     NetPlayer p;
     p.slot = 2;
@@ -270,6 +276,13 @@ TEST_CASE("protocol: small messages round-trip") {
     Request rq;
     REQUIRE(decode(asBytes(buf), rq));
     CHECK(rq.kind == RequestKind::Restart);
+    encode(Request{RequestKind::Buy, 5}, buf);
+    REQUIRE(decode(asBytes(buf), rq));
+    CHECK(rq.kind == RequestKind::Buy);
+    CHECK(rq.arg == 5);
+    buf.back() = std::byte{0}; // arg
+    buf[buf.size() - 2] = std::byte{200}; // kind out of range
+    CHECK_FALSE(decode(asBytes(buf), rq));
 }
 
 TEST_CASE("protocol: snapshot round-trip") {
@@ -314,6 +327,12 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.local.spawnProtectTicks == 50);
     CHECK(d.local.kills == 7);
     CHECK(d.local.deaths == 4);
+    CHECK(d.stage == 3);
+    CHECK(d.local.money == 1234);
+    CHECK(d.local.maxHp == 150);
+    CHECK(d.local.hpUpgrades == 2);
+    CHECK(d.local.ownedMask == 0b101);
+    CHECK(d.local.reserve == s.local.reserve);
 
     REQUIRE(d.players.size() == 2);
     CHECK(d.players[0].slot == 2);

@@ -52,7 +52,9 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 - **`core/` → `game_core`:** the simulation. No SDL, no I/O.
   - `world.hpp/.cpp`: World, entities, tuning structs (`PlayerTuning`, `EnemyTuning`) and `step()`.
   - `ai.cpp`: enemy perception and behaviour.
-  - `weapons.hpp/.cpp`: the `WeaponDef` table (M4, Glock 17, Remington 870), `World::fireShot` (one Shot event, N pellet projectiles) and damage.
+  - `weapons.hpp/.cpp`: the `WeaponDef` table (M4, Glock 17, Remington 870), `World::fireShot` (one Shot event, N pellet projectiles) and damage (and mission bounties).
+  - `enemy_types.hpp`: `EnemyType` (Grunt, Rusher, Heavy, Shotgunner) and the `kEnemyTuning` table (`key` for mission files, `label`, pellets, `weapon` for the client's shot sound, `bounty`).
+  - `mission.hpp/.cpp`: `MissionDef`/`StageDef` (map + placed and random enemies), `missionHash`, and the shop (`ShopItem`, `kShopItems`, `shopPrice`/`shopCheck`/`applyPurchase`, `maxReserve`, MaxHp upgrades).
   - `collision`: tile AABB moves and `raycastTiles` (DDA).
   - `spatial_grid`: broad phase.
   - `rng`: PCG32.
@@ -60,16 +62,17 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - `input.hpp`: `PlayerInput`, the only thing a player feeds into the sim.
   - `events.hpp`: sim → client events.
   - `player.hpp`, `player_sim.hpp/.cpp`: `Player`, `PlayerTuning` and `simulatePlayer()`, the movement/weapon step shared by the World and client prediction.
-- **`mapio/` → `td_mapio`:** Tiled `.tmj` loader. Fills a core `Tilemap` plus the visual layers.
+- **`mapio/` → `td_mapio`:** Tiled `.tmj` loader. Fills a core `Tilemap` plus the visual layers, and `MapData::enemies` from point objects of type `enemy` (custom properties `enemy` = grunt|rusher|heavy|shotgunner and `facing` in degrees). `mission.hpp/.cpp`: `parseMissionList` (`assets/missions.json`) and `buildMission(info, mapLoader)`, which loads the stage maps and validates them (enemy in a wall, stage with no enemies, ...).
 - **`net/` → `td_net`:** SDL-free.
   - `transport.hpp`: the `Transport` interface, the swap boundary. ENet appears only in `enet_transport.cpp`; `loopback_transport.cpp` is in-memory, with a `LinkSim` (latency/jitter/loss) for tests.
   - `serialize.hpp`: `ByteWriter`/`ByteReader` (bounds-checked) and quantization helpers.
-  - `protocol.hpp/.cpp`: messages (Hello, Welcome, Reject, roster, Input, Snapshot, Request) with encode/decode.
+  - `protocol.hpp/.cpp`: messages (Hello, Welcome, Reject, roster, Input, Snapshot, Request with a `kind` and a `uint8 arg`) with encode/decode.
 - **`netclient/` → `td_netclient`:** SDL-free. `NetClient` (connection, clock sync, snapshot ring, interpolation, event release, stats), `Prediction` (input/state ring, reconcile and replay) and `view_state.hpp` (what the renderer reads). Used by the client, the bots and the tests.
 - **`client/src/` → `td_client`:**
   - `app.cpp`: main loop, frame building, draw routing and tuning constants at the top.
   - `input_mapper`: SDL → `PlayerInput`.
-  - `menu`: main menu (single player; multiplayer with address and name fields, async connect via `ConnectJob` in `app.hpp`) and the prefs file. `address.hpp`: `parseEndpoint` (host[:port]), unit-tested in `test_address`.
+  - `menu`: main menu (missions list, survival; multiplayer with address and name fields, async connect via `ConnectJob` in `app.hpp`) and the prefs file. `address.hpp`: `parseEndpoint` (host[:port]), unit-tested in `test_address`.
+  - `shop`: the between-stages shop screen (items, loadout, the stage's hostiles with bounties, START STAGE). It sends `Buy`/`Ready` requests and runs `shopCheck` locally only to grey items out.
   - `audio`: SFX voices and variants.
   - `vfx`: particles, decals, shake and recoil kick.
   - `hud`, `text`: bitmap font. `ui_style.hpp`: shared UI palette.
@@ -77,8 +80,8 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - `sprites.hpp`: atlas regions.
   - `gpu/`: device, renderer, sprite and triangle batches, camera, shaders and textures, RAII handles.
 - **`server/`:** `td_server_lib` (`GameServer`: 60 Hz loop, sessions, input buffers, snapshots, event history), `td_server` (main.cpp) and `td_bots` (bot_main.cpp).
-- **`tests/`:** doctest tests. `test_deathmatch` (DM rules, lag compensation), `test_net` (serialization and protocol, fuzzing) and `test_netloop` (server and NetClients over a lossy loopback, with a manual clock). They also compile `client/src/visibility.cpp`, since it only depends on core.
-- **`tools/`:** generators for the arena map, the placeholder atlas and the SFX (layered synthesis).
+- **`tests/`:** doctest tests. `test_deathmatch` (DM rules, lag compensation), `test_net` (serialization and protocol, fuzzing) and `test_netloop` (server and NetClients over a lossy loopback, with a manual clock, including a mission run) and `test_mission` (mission JSON and maps, stage flow, shop, limited ammo, determinism; it also loads the shipped missions). They also compile `client/src/visibility.cpp`, since it only depends on core.
+- **`tools/`:** generators for the arena map (`gen_arena_map.py`), the mission maps and `missions.json` (`gen_mission_maps.py`), the placeholder atlas and the SFX (layered synthesis). Shared map helpers (tile ids, rooms, decor/shadow passes, reachability) live in `mapgen_common.py`; `arena.tmj` must stay byte-identical when they change.
   - The map has tile layers `ground`, `decor` (grime, cracks, rubble, trash), `shadows` (cast by walls, light from the top-left) and `walls`. The atlas ids are listed at the top of `gen_arena_map.py`. Solid walls are ids 2, 3, 46 and 47.
 - **`assets/`:** maps, sprites, sfx, compiled shaders.
 
@@ -115,14 +118,21 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
 - **Own projectiles:** predicted locally (they stop at walls and at other players' boxes). The server's copies owned by the local slot are hidden.
 - **Lag compensation:** the World keeps a 33-state ring of alive player positions (`history_`, hashed). The server fills `PlayerInput::viewTick` from the client's render tick (sent as a lag behind its newest input). At fire time `Projectile::rewind = clamp(stateTick − viewTick, 0, 32)`, and PvP hits test players where they were `rewind` ticks ago. Walls and enemies stay current. A respawn clears that player's history.
 - **Modes:** `GameMode::Waves` (single player, AI) and `GameMode::Deathmatch` (players only; join anytime; 3 s respawn; spawn protection until the player fires; rounds end at the frag or time limit, followed by an intermission scoreboard). Pause/Restart requests are honoured only in Waves with one client.
-- **Protocol version:** `kProtocolVersion` is 2 (weapons: per-gun ammo, input weapon byte, event weapon byte). Bump it whenever the wire format changes.
+- **Mission mode (`GameMode::Mission`, single player for now, built so co-op can follow):**
+  - The server gets `ServerConfig::mission`; Welcome carries `mapName` = mission id and `mapHash` = `missionHash` (the client passes it as the NetClient's expected hash).
+  - Phases: `Shop` (players not spawned; the stage map is loaded) → `startStage()` on a `Ready` request → `Playing` → every enemy dead → `StageCleared` (150 ticks) → the next stage's `Shop`, or `MissionComplete`. Death while Playing = `gameOver()` (no respawn); a `Restart` request calls `restartMission()`. `Buy` requests (arg = `ShopItem`) work only in the Shop.
+  - Random spawns use the World RNG, on floor at least 12 flow-field tiles from the player spawn (fallback 5), 16 px apart.
+  - Economy on `Player` (hashed, in the full-player snapshot): `money`, `maxHp`, `hpUpgrades`, `ownedMask`, `reserve[]` (−1 = infinite, used in Waves/DM). Reloads draw from the reserve, an empty gun with no reserve dry-fires, unowned guns can't be selected (all in `simulatePlayer`, so prediction agrees). Full heal at every stage start. Kills pay `bounty` (`MoneyEarned` event).
+  - The client copy-assigns the stage's `MapData` into `App::map_` when `view.stage` changes (the NetClient keeps a reference to that Tilemap).
+  - Content comes from `tools/gen_mission_maps.py`: `assets/maps/m{1,2}_s{1..4}.tmj` and `assets/missions.json` (DOCKLANDS and THE COMPOUND, 4 stages each).
+- **Protocol version:** `kProtocolVersion` is 3 (missions: Request arg, Snapshot stage, economy fields in the full player). Bump it whenever the wire format changes.
 - **Map identity:** Welcome carries `Tilemap::contentHash()`. The client loads the map locally and refuses on mismatch.
 
 ## Gameplay systems (current state)
 - **Player:**
   - WASD to move, mouse to aim, LMB to fire, R to reload, Shift to walk (quieter, slower, more accurate). The mouse wheel cycles weapons (down = next, wraps; one step per wheel event using SDL's whole-notch `integer_y`, so macOS scroll acceleration can't skip guns; see `client/src/weapon_wheel.hpp`; trackpads aren't a target) and 1–3 select one directly.
-  - Esc pauses in single player; online it opens a menu while the game keeps running. Q returns to the main menu (from the pause/online menu, game over or the disconnected screen), R restarts after a single-player game over. Tab shows the scoreboard (it is also shown during the DM intermission).
-  - Main menu (`App::Mode::Menu`, shown at launch, over a slow pan of the map): SINGLE PLAYER, MULTIPLAYER (address `host[:port]`, default port 27015, and name; DNS lookup runs on a worker thread, Esc cancels) and QUIT. The last address and name are saved to `menu.txt` in `SDL_GetPrefPath("td-shooter", "td-shooter")`. Leaving an online game lands on the multiplayer screen with the disconnect reason.
+  - Esc pauses in single player (missions too, including the shop); online it opens a menu while the game keeps running. Q returns to the main menu (from the pause/online menu, game over or the disconnected screen), R restarts after a single-player game over. Tab shows the scoreboard (it is also shown during the DM intermission).
+  - Main menu (`App::Mode::Menu`, shown at launch, over a slow pan of the map): MISSIONS (list with stage count or a COMPLETED tag and the description; completed mission ids are saved as `completed=` in `menu.txt`), SURVIVAL (endless Waves), MULTIPLAYER (address `host[:port]`, default port 27015, and name; DNS lookup runs on a worker thread, Esc cancels) and QUIT. The last address and name are saved to `menu.txt` in `SDL_GetPrefPath("td-shooter", "td-shooter")`. Leaving an online game lands on the multiplayer screen with the disconnect reason.
   - CLI: `td_client --connect host[:port] --name Foo` skips the menu and connects. `--name` overrides the saved name (it is not saved unless edited in the menu); the name otherwise defaults to `$USER`.
   - F2 toggles vsync, F3 shows the debug frame graph and enemy vision cones, F4 cycles the fog mode, F11 toggles fullscreen.
 - **Weapons (`core/weapons.hpp`):**
@@ -155,9 +165,11 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - stealth AI;
   - fog of war with the vision cone.
   - networked Deathmatch with a dedicated server (ENet), tested by the user on the Mac (netcode and bots work; bots were too hard, so `--skill` was added).
+  - the main menu (single player / multiplayer with an address field).
+  - mission mode was requested (2026-12-27); the code is complete and awaiting the user's test.
 - **Deferred or possible next steps:**
   - grittier world pass (worn tiles, decor/shadow layers, persistent bullet holes and blood) approved by the user ("spot on"). Possible follow-up: a vignette or film grain in `present.frag` (`spirv-cross` is now installed here, so shader edits can regenerate both SPIR-V and MSL);
-  - **item pickups (planned, agreed with the user):** weapons and ammo will become limited, found as pickups on the map. Today everyone spawns with every gun and reserve ammo is infinite; when pickups land, add a per-weapon `owned` flag and a reserve count to `Player` (hashed, in the full-player snapshot), let reloads draw from the reserve, make wheel cycling skip unowned guns, and add a replicated pickup entity with respawn timers;
+  - **item pickups (planned, agreed with the user):** weapons and ammo will become limited, found as pickups on the map. `Player::ownedMask`/`reserve` and the reserve-based reloads already exist (mission mode); outside missions everyone still owns every gun with infinite reserve. What's left is a replicated pickup entity with respawn timers;
   - more weapons (the `WeaponDef` table, `kPlayerByWeapon`, the sounds and casings are all indexed by `WeaponType`);
   - real art to replace the placeholder atlas;
-  - networking follow-ups: an in-game server browser or menu, `--host` listen server, delta-compressed snapshots, server-side fog culling (anti-wallhack), chat.
+  - networking follow-ups: a server browser, `--host` listen server, delta-compressed snapshots, server-side fog culling (anti-wallhack), chat.

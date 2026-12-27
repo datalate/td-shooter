@@ -26,6 +26,7 @@ constexpr float kCameraLookAhead = 0.3f;  // fraction of the cursor offset
 constexpr float kCameraMaxLead = 40.0f;   // px
 constexpr float kCameraSharpness = 10.0f; // higher = snappier
 constexpr const char* kMapFile = "maps/arena.tmj";
+constexpr const char* kMissionsFile = "missions.json";
 // Main menu background: camera drift across the map (rad/s of the Lissajous path).
 constexpr float kMenuPanRateX = 0.045f;
 constexpr float kMenuPanRateY = 0.032f;
@@ -58,6 +59,7 @@ constexpr std::array<gpu::Color, World::kMaxPlayers> kSlotTints{{
 }};
 
 static_assert(sprites::kPlayerByWeapon.size() == kWeaponCount);
+static_assert(sprites::kEnemyByType.size() == kEnemyTypeCount);
 
 Sound shootSound(WeaponType w) noexcept {
     switch (w) {
@@ -118,6 +120,7 @@ bool App::init(int argc, char* argv[]) {
     if (const char* user = SDL_getenv("USER")) defaultName = user;
     else if (const char* username = SDL_getenv("USERNAME")) defaultName = username;
     menu_.init(defaultName, cliName_);
+    loadMissions();
     if (cliConnect_) startOnline(*cliConnect_);
     else returnToMenu(Menu::Screen::Main);
 
@@ -162,9 +165,33 @@ void App::loadMap() {
     map_ = mapio::fromTilemap(makeTestArena());
 }
 
-void App::startLocalServer() {
+void App::loadMissions() {
+    missions_.clear();
+    const FileData file = loadAssetFile(kMissionsFile);
+    if (!file) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s not found: no missions", kMissionsFile);
+        return;
+    }
+    const std::string_view text(reinterpret_cast<const char*>(file.data.get()), file.size);
+    auto parsed = mapio::parseMissionList(text);
+    if (!parsed) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s: %s", kMissionsFile, parsed.error().c_str());
+        return;
+    }
+    missions_ = std::move(*parsed);
+    std::vector<Menu::MissionEntry> entries;
+    entries.reserve(missions_.size());
+    for (const mapio::MissionInfo& m : missions_) entries.push_back({m.id, m.name, m.description, m.stages.size()});
+    menu_.setMissions(std::move(entries));
+}
+
+void App::startLocalServer(std::optional<MissionDef> mission) {
     server::ServerConfig cfg;
-    cfg.rules.mode = GameMode::Waves;
+    cfg.rules.mode = mission ? GameMode::Mission : GameMode::Waves;
+    if (mission) {
+        cfg.mapName = mission->id;
+        cfg.mission = std::move(mission);
+    }
     cfg.seed = SDL_GetPerformanceCounter();
     cfg.maxPlayers = 1;
     cfg.snapshotInterval = 1; // free on loopback; minimal interpolation delay
@@ -180,6 +207,32 @@ void App::startSinglePlayer() {
     online_ = false;
     startLocalServer();
     enterGame(loopback_->connect());
+}
+
+void App::startMission(std::size_t index) {
+    if (index >= missions_.size()) return;
+    const mapio::MapLoader loader = [](const std::string& path) -> std::expected<mapio::MapData, std::string> {
+        const FileData file = loadAssetFile(path);
+        if (!file) return std::unexpected("can't read " + path);
+        return mapio::parseTiledMap({reinterpret_cast<const char*>(file.data.get()), file.size});
+    };
+    auto loaded = mapio::buildMission(missions_[index], loader);
+    if (!loaded) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "mission %s: %s", missions_[index].id.c_str(),
+                     loaded.error().c_str());
+        menu_.setError("COULD NOT LOAD THE MISSION");
+        return;
+    }
+    endSession();
+    online_ = false;
+    mission_ = std::move(*loaded);
+    missionIndex_ = index;
+    shownStage_ = 0;
+    missionSaved_ = false;
+    map_ = mission_->maps.front(); // buildMission guarantees at least one stage
+    const std::uint64_t hash = missionHash(mission_->def);
+    startLocalServer(mission_->def);
+    enterGame(loopback_->connect(), hash);
 }
 
 void App::startOnline(const Endpoint& endpoint) {
@@ -207,12 +260,12 @@ void App::pollConnect() {
     }
 }
 
-void App::enterGame(std::unique_ptr<net::Transport> transport) {
+void App::enterGame(std::unique_ptr<net::Transport> transport, std::optional<std::uint64_t> mapHash) {
     menu_.close(gpu_.window());
-    SDL_HideCursor(); // replaced by the in-game crosshair
-    net_ = std::make_unique<netclient::NetClient>(std::move(transport), map_.tilemap, menu_.name());
+    net_ = std::make_unique<netclient::NetClient>(std::move(transport), map_.tilemap, menu_.name(), mapHash);
     cameraBase_ = map_.tilemap.spawnPoint();
     mode_ = Mode::Game;
+    updateCursor(); // replaced by the in-game crosshair (shown again in the shop)
 }
 
 void App::endSession() {
@@ -233,6 +286,7 @@ void App::endSession() {
 
     view_ = {};
     hud_.reset();
+    shop_.reset();
     vfx_.clear();
     latchedButtons_ = 0;
     selectedWeapon_ = 0;
@@ -248,17 +302,64 @@ void App::endSession() {
 void App::returnToMenu(Menu::Screen screen, std::string_view error) {
     const std::string message(error); // may point into the session being torn down
     endSession();
+    if (mission_) {
+        // Back to the arena (the menu background, survival and online play).
+        mission_.reset();
+        loadMap();
+    }
     mode_ = Mode::Menu;
-    SDL_ShowCursor();
+    updateCursor();
     menu_.open(gpu_.window(), screen);
     if (!message.empty()) menu_.setError(message);
 }
 
 void App::onRestarted() {
     hud_.reset();
+    shop_.reset();
     vfx_.clear();
     enemyAge_.fill(kEnemyFadeIn);
     hadLocal_ = false; // snap the camera to the new spawn
+}
+
+bool App::inShop() const noexcept {
+    return mission_ && mode_ == Mode::Game && view_.rules.mode == GameMode::Mission && view_.phase == MatchPhase::Shop &&
+           view_.local() != nullptr;
+}
+
+void App::updateCursor() {
+    const bool want = mode_ != Mode::Game || inShop();
+    if (want == cursorVisible_) return;
+    if (want) SDL_ShowCursor();
+    else SDL_HideCursor();
+    cursorVisible_ = want;
+}
+
+Vec2 App::mouseVirtual() const noexcept {
+    float mx = 0.0f, my = 0.0f;
+    SDL_GetMouseState(&mx, &my);
+    return renderer_.windowToVirtual({mx, my});
+}
+
+// Mission: follow the server's stage (swap the map), record completion, and keep
+// the selected weapon one the player owns.
+void App::syncMissionState() {
+    if (const Player* lp = view_.local(); lp != nullptr && !lp->owns(static_cast<WeaponType>(selectedWeapon_)))
+        selectedWeapon_ = static_cast<std::uint8_t>(lp->weapon);
+    if (!mission_) return;
+    if (view_.stage != shownStage_ && view_.stage < mission_->maps.size()) {
+        // Copy-assigned in place: the NetClient holds a reference to map_.tilemap.
+        map_ = mission_->maps[view_.stage];
+        shownStage_ = view_.stage;
+        vfx_.clear();
+        shop_.reset();
+        enemyAge_.fill(kEnemyFadeIn);
+        enemyTagAlpha_.fill(0.0f);
+        hadLocal_ = false;
+    }
+    if (view_.phase == MatchPhase::MissionComplete && !missionSaved_) {
+        menu_.markCompleted(mission_->def.id);
+        missionSaved_ = true;
+    }
 }
 
 Vec2 App::listenerPos() const noexcept {
@@ -288,6 +389,7 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
         else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
             mouse = renderer_.windowToVirtual({event.button.x, event.button.y});
         switch (menu_.handleEvent(event, mouse, renderer_.virtualSize())) {
+        case Menu::Action::StartMission: startMission(menu_.missionIndex()); break;
         case Menu::Action::SinglePlayer: startSinglePlayer(); break;
         case Menu::Action::Connect: startOnline(menu_.endpoint()); break;
         case Menu::Action::Quit: return SDL_APP_SUCCESS;
@@ -309,8 +411,33 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
 SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
     const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
     const bool gameOver = view_.gameOver;
-    // Leaving a game: online back to the multiplayer screen (to reconnect), else the main menu.
-    const Menu::Screen menuScreen = online_ ? Menu::Screen::Multiplayer : Menu::Screen::Main;
+    const bool complete = inMission() && view_.phase == MatchPhase::MissionComplete;
+    // Leaving a game: online back to the multiplayer screen (to reconnect), a
+    // mission to mission select, else the main menu.
+    const Menu::Screen menuScreen = online_     ? Menu::Screen::Multiplayer
+                                    : inMission() ? Menu::Screen::Missions
+                                                  : Menu::Screen::Main;
+
+    // Mission shop: it takes the mouse and keyboard (Esc still opens the pause menu).
+    if (inShop() && !paused_ && !disconnected) {
+        const bool passThrough =
+            event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+            (event.type == SDL_EVENT_KEY_DOWN &&
+             (event.key.key == SDLK_ESCAPE || event.key.key == SDLK_F3 || event.key.key == SDLK_F4));
+        if (!passThrough) {
+            Vec2 mouse{};
+            if (event.type == SDL_EVENT_MOUSE_MOTION) mouse = renderer_.windowToVirtual({event.motion.x, event.motion.y});
+            else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+                mouse = renderer_.windowToVirtual({event.button.x, event.button.y});
+            const Shop::Result r = shop_.handleEvent(event, mouse, renderer_.virtualSize(), *view_.local());
+            if (r.action == Shop::Action::Buy)
+                net_->request(net::RequestKind::Buy, static_cast<std::uint8_t>(r.item));
+            else if (r.action == Shop::Action::Start)
+                net_->request(net::RequestKind::Ready);
+            return SDL_APP_CONTINUE;
+        }
+    }
+
     switch (event.type) {
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         if (!paused_ && !gameOver && !disconnected) {
@@ -338,14 +465,18 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
                 returnToMenu(menuScreen, net_->disconnectReason());
             } else if (online_ && !net_->hasLocalPlayer()) {
                 returnToMenu(menuScreen); // cancel connecting
-            } else if (!gameOver) {
+            } else if (!gameOver && !complete) {
                 paused_ = !paused_;
                 if (!online_) net_->request(paused_ ? net::RequestKind::Pause : net::RequestKind::Resume);
             }
             break;
         case SDLK_Q:
             if (disconnected) returnToMenu(menuScreen, net_->disconnectReason());
-            else if (paused_ || gameOver) returnToMenu(menuScreen);
+            else if (paused_ || gameOver || complete) returnToMenu(menuScreen);
+            break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            if (complete) returnToMenu(menuScreen);
             break;
         case SDLK_R:
             if (gameOver && !online_) net_->request(net::RequestKind::Restart);
@@ -354,7 +485,8 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         case SDLK_1:
         case SDLK_2:
         case SDLK_3:
-            if (!paused_) selectedWeapon_ = static_cast<std::uint8_t>(event.key.key - SDLK_1);
+            if (const auto w = static_cast<std::size_t>(event.key.key - SDLK_1); !paused_ && ownsWeapon(w))
+                selectedWeapon_ = static_cast<std::uint8_t>(w);
             break;
         case SDLK_F3:
             showDebug_ = !showDebug_;
@@ -374,9 +506,21 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
     return SDL_APP_CONTINUE;
 }
 
+bool App::ownsWeapon(std::size_t w) const noexcept {
+    if (w >= kWeaponCount) return false;
+    const Player* lp = view_.local();
+    return lp == nullptr || lp->owns(static_cast<WeaponType>(w));
+}
+
+// Steps to the next / previous weapon the player owns (wrapping).
 void App::cycleWeapon(int step) noexcept {
     constexpr int n = static_cast<int>(kWeaponCount);
-    selectedWeapon_ = static_cast<std::uint8_t>(((selectedWeapon_ + step) % n + n) % n);
+    int w = selectedWeapon_;
+    for (int i = 0; i < n; ++i) {
+        w = ((w + step) % n + n) % n;
+        if (ownsWeapon(static_cast<std::size_t>(w))) break;
+    }
+    selectedWeapon_ = static_cast<std::uint8_t>(w);
 }
 
 SDL_AppResult App::iterate() {
@@ -436,6 +580,8 @@ SDL_AppResult App::iterate() {
     if (net_->ticksSimulated() > 0) latchedButtons_ = 0;
     for (const Event& e : net_->events()) handleSimEvent(e);
     net_->buildView(view_);
+    syncMissionState();
+    updateCursor();
 
     if (wasGameOver_ && !view_.gameOver) onRestarted();
     wasGameOver_ = view_.gameOver;
@@ -450,6 +596,7 @@ SDL_AppResult App::iterate() {
     const float dt = frozen ? 0.0f : static_cast<float>(frameSeconds);
     vfx_.update(dt);
     hud_.update(dt, view_);
+    shop_.update(static_cast<float>(frameSeconds));
     for (float& age : enemyAge_) age += dt;
     {
         const Vec2 listener = listenerPos();
@@ -473,14 +620,8 @@ void App::iterateMenu(double frameSeconds) {
     menu_.update(dt);
     hud_.update(dt, view_); // animates the "CONNECTING..." dots
 
-    // Background: the map, drifting slowly on a Lissajous path that stays inside it.
-    const Vec2 mapSize{static_cast<float>(map_.tilemap.width()) * kTileSize,
-                       static_cast<float>(map_.tilemap.height()) * kTileSize};
     const Vec2 view = renderer_.virtualSize();
-    const Vec2 range{std::max(0.0f, (mapSize.x - view.x) * 0.5f), std::max(0.0f, (mapSize.y - view.y) * 0.5f)};
-    cameraBase_ = mapSize * 0.5f + Vec2{range.x * std::sin(menuTime_ * kMenuPanRateX),
-                                        range.y * std::sin(menuTime_ * kMenuPanRateY + 1.0f)};
-    renderer_.camera().position = cameraBase_;
+    panCamera();
     renderer_.setFogEnabled(false);
     renderer_.setFocus(cameraBase_);
 
@@ -489,10 +630,19 @@ void App::iterateMenu(double frameSeconds) {
     if (mode_ == Mode::Connecting) {
         drawConnecting(view);
     } else {
-        float mx = 0.0f, my = 0.0f;
-        SDL_GetMouseState(&mx, &my);
-        menu_.draw(renderer_.batch(), renderer_.atlas(), view, renderer_.windowToVirtual({mx, my}));
+        menu_.draw(renderer_.batch(), renderer_.atlas(), view, mouseVirtual());
     }
+}
+
+// Menu / shop background: the map, drifting slowly on a Lissajous path that stays inside it.
+void App::panCamera() {
+    const Vec2 mapSize{static_cast<float>(map_.tilemap.width()) * kTileSize,
+                       static_cast<float>(map_.tilemap.height()) * kTileSize};
+    const Vec2 view = renderer_.virtualSize();
+    const Vec2 range{std::max(0.0f, (mapSize.x - view.x) * 0.5f), std::max(0.0f, (mapSize.y - view.y) * 0.5f)};
+    cameraBase_ = mapSize * 0.5f + Vec2{range.x * std::sin(menuTime_ * kMenuPanRateX),
+                                        range.y * std::sin(menuTime_ * kMenuPanRateY + 1.0f)};
+    renderer_.camera().position = cameraBase_;
 }
 
 void App::drawConnecting(Vec2 viewSize) {
@@ -516,7 +666,8 @@ void App::handleSimEvent(const Event& e) {
             audio_.play(shootSound(e.weapon), 0.85f);
             vfx_.addKick(e.dir, w.recoilKick);
         } else {
-            audio_.playAt(enemy ? Sound::EnemyShoot : shootSound(e.weapon), e.pos, listener, 0.8f);
+            const Sound enemySound = e.weapon == WeaponType::Shotgun ? Sound::ShotgunShoot : Sound::EnemyShoot;
+            audio_.playAt(enemy ? enemySound : shootSound(e.weapon), e.pos, listener, 0.8f);
         }
         vfx_.muzzleFlash(e.pos, e.dir, enemy || w.pellets > 1);
         // Manual actions eject when cycled (ActionCycled), not on the shot.
@@ -599,6 +750,20 @@ void App::handleSimEvent(const Event& e) {
         break;
     case EventType::PlayerKilled:
         break; // HUD kill feed only
+    case EventType::StageStarted:
+        audio_.play(Sound::WaveStart, 0.7f);
+        break;
+    case EventType::StageCleared:
+    case EventType::MissionComplete:
+        audio_.play(Sound::WaveClear, 0.6f);
+        break;
+    case EventType::MoneyEarned:
+        break; // HUD popup only
+    case EventType::Purchased:
+        if (!local) break;
+        audio_.play(Sound::ReloadEnd, 0.6f, 1.3f);
+        shop_.onPurchased(static_cast<ShopItem>(e.value));
+        break;
     }
 }
 
@@ -606,6 +771,21 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     auto& batch = renderer_.batch();
     SDL_GPUTexture* atlas = renderer_.atlas();
     batch.begin();
+
+    const Vec2 viewSize = renderer_.virtualSize();
+    if (inShop()) {
+        // Between stages: the next stage's map drifts behind the shop.
+        menuTime_ += frameDt;
+        panCamera();
+        renderer_.setFogEnabled(false);
+        renderer_.setFocus(cameraBase_);
+        fogOn_ = false;
+        drawTiles();
+        shop_.draw(batch, atlas, viewSize, mouseVirtual(), *view_.local(), mission_->def, view_.stage);
+        if (paused_) hud_.drawPause(batch, atlas, viewSize, false, true);
+        if (showDebug_) drawDebugOverlay();
+        return;
+    }
 
     const Player* player = view_.local();
     const bool alive = player && player->alive;
@@ -629,7 +809,6 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     drawProjectiles(alpha);
     vfx_.drawAir(batch, atlas);
 
-    const Vec2 viewSize = renderer_.virtualSize();
     const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
     if (disconnected) {
         hud_.drawConnection(batch, atlas, viewSize, "DISCONNECTED", net_->disconnectReason(), true);
@@ -643,6 +822,7 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
         opt.online = online_;
         opt.showScores = keys[SDL_SCANCODE_TAB];
         opt.tuning = net_->tuning();
+        opt.stageCount = mission_ ? static_cast<std::uint32_t>(mission_->def.stages.size()) : 0;
         hud_.draw(batch, atlas, view_, opt);
         if (alive && !paused_) drawCrosshair(in);
     }
@@ -774,7 +954,7 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
     for (const Enemy& e : enemies) {
         const Vec2 pos = lerp(e.prevPos, e.pos, alpha);
         const float opacity = std::min(1.0f, enemyAge_[e.id.index] / kEnemyFadeIn);
-        gpu::SpriteDraw d{e.type == EnemyType::Rusher ? sprites::kRusher : sprites::kEnemy, roundVec(pos), e.aim};
+        gpu::SpriteDraw d{sprites::kEnemyByType[static_cast<std::size_t>(e.type)], roundVec(pos), e.aim};
         if (e.flashTicks > 0) {
             d.color = gpu::kWhite;
             d.flash = 0.85f;

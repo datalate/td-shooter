@@ -1,0 +1,565 @@
+// Mission mode: mission list parsing, stage maps with placed enemies, the stage
+// flow in the World (shop -> playing -> cleared -> next shop -> complete), the
+// shop rules, limited ammo, bounties and determinism.
+
+#include "core/mission.hpp"
+#include "core/player_sim.hpp"
+#include "core/world.hpp"
+#include "mapio/mission.hpp"
+#include "mapio/tiled.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <string>
+
+using namespace td;
+
+namespace {
+
+constexpr Vec2 kSpawn{56.0f, 168.0f}; // tile (3, 10)
+
+Tilemap boxMap(int w = 40, int h = 20) {
+    Tilemap m(w, h, Tile::Floor);
+    for (int x = 0; x < w; ++x) {
+        m.set(x, 0, Tile::Wall);
+        m.set(x, h - 1, Tile::Wall);
+    }
+    for (int y = 0; y < h; ++y) {
+        m.set(0, y, Tile::Wall);
+        m.set(w - 1, y, Tile::Wall);
+    }
+    m.setSpawnPoint(kSpawn);
+    m.addPlayerSpawn(kSpawn);
+    return m;
+}
+
+StageDef stage(std::string name, std::vector<EnemyPlacement> placed, std::vector<RandomSpawn> random = {},
+               Tilemap map = boxMap()) {
+    StageDef s;
+    s.name = std::move(name);
+    s.map = std::move(map);
+    s.placed = std::move(placed);
+    s.random = std::move(random);
+    return s;
+}
+
+// A tough, well-armed player, so the stage-flow tests are about the flow.
+MissionDef strongMission(std::vector<StageDef> stages) {
+    MissionDef m;
+    m.id = "test";
+    m.name = "TEST";
+    m.startHp = 5000;
+    m.startOwned = kAllWeapons;
+    m.startReserve = {maxReserve(WeaponType::AssaultRifle), 0, 0};
+    m.stages = std::move(stages);
+    return m;
+}
+
+World missionWorld(MissionDef m, std::uint64_t seed = 3) {
+    MatchRules rules;
+    rules.mode = GameMode::Mission;
+    World w(seed, rules);
+    w.setMission(std::move(m));
+    REQUIRE(w.addPlayer().index == 0);
+    return w;
+}
+
+int countEvents(const World& w, EventType type) {
+    int n = 0;
+    for (const Event& e : w.events()) n += e.type == type;
+    return n;
+}
+
+// Slot 0 with the M4: aims at the nearest living enemy and holds the trigger,
+// reloading when empty.
+PlayerInput hunt(const World& w) {
+    PlayerInput in{};
+    in.tick = w.tick();
+    in.weapon = static_cast<std::uint8_t>(WeaponType::AssaultRifle);
+    const Player& p = w.players()[0];
+    float best = std::numeric_limits<float>::max();
+    for (const Enemy& e : w.enemies()) {
+        if (!e.alive) continue;
+        if (const float d = lengthSq(e.pos - p.pos); d < best) {
+            best = d;
+            in.aimAngle = std::atan2(e.pos.y - p.pos.y, e.pos.x - p.pos.x);
+        }
+    }
+    if (best < std::numeric_limits<float>::max()) in.set(InputButton::Fire);
+    if (p.mag() == 0) in.set(InputButton::Reload);
+    return in;
+}
+
+// Steps until the phase changes away from Playing (or the budget runs out).
+// Returns the money earned through MoneyEarned events.
+std::int32_t clearStage(World& w, int budget = 6000) {
+    std::int32_t earned = 0;
+    for (int t = 0; t < budget && w.matchPhase() == MatchPhase::Playing; ++t) {
+        const std::array in{hunt(w)};
+        w.step(in);
+        for (const Event& e : w.events())
+            if (e.type == EventType::MoneyEarned && e.entity.index == 0) earned += e.value;
+    }
+    return earned;
+}
+
+void idle(World& w, int ticks) {
+    for (int t = 0; t < ticks; ++t) {
+        PlayerInput in{};
+        in.tick = w.tick();
+        in.weapon = static_cast<std::uint8_t>(w.players()[0].weapon);
+        const std::array a{in};
+        w.step(a);
+    }
+}
+
+std::string readAsset(const std::string& relative) {
+    std::ifstream f(std::string(TD_SOURCE_ASSET_DIR) + "/" + relative, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+const char* kMissionJson = R"({ "missions": [
+  { "id": "alpha", "name": "ALPHA", "description": "First.",
+    "start": { "money": 100, "hp": 60, "weapons": ["glock", "m870"], "reserve": { "glock": 17, "m870": 7 } },
+    "stages": [ { "name": "ONE", "map": "maps/a.tmj" },
+                { "name": "TWO", "map": "maps/b.tmj", "random": [ { "enemy": "heavy", "count": 2 } ] } ] },
+  { "id": "beta", "name": "BETA", "description": "Second.",
+    "stages": [ { "name": "ONLY", "map": "maps/a.tmj" } ] } ] })";
+
+// 6x5 map, walls around, two placed enemies.
+const char* kEnemyMap = R"({
+  "orientation":"orthogonal","infinite":false,"width":6,"height":5,"tilewidth":16,"tileheight":16,
+  "tilesets":[{"firstgid":1,"columns":8,"image":"../sprites/atlas.png",
+               "tiles":[{"id":2,"properties":[{"name":"solid","type":"bool","value":true}]}]}],
+  "layers":[
+    {"type":"tilelayer","name":"walls","width":6,"height":5,
+     "data":[3,3,3,3,3,3, 3,0,0,0,0,3, 3,0,0,0,0,3, 3,0,0,0,0,3, 3,3,3,3,3,3]},
+    {"type":"objectgroup","name":"objects","objects":[
+      {"type":"player_spawn","point":true,"x":24,"y":24},
+      {"type":"enemy","point":true,"x":72,"y":24,
+       "properties":[{"name":"enemy","type":"string","value":"shotgunner"},{"name":"facing","type":"float","value":90}]},
+      {"type":"enemy","point":true,"x":72,"y":56,
+       "properties":[{"name":"enemy","type":"string","value":"heavy"}]}]}
+  ]})";
+
+} // namespace
+
+// ---- Loading ---------------------------------------------------------------------
+
+TEST_CASE("Mission list: parses missions, defaults and stages") {
+    auto list = mapio::parseMissionList(kMissionJson);
+    REQUIRE_MESSAGE(list.has_value(), (list ? std::string{} : list.error()));
+    REQUIRE(list->size() == 2);
+    const mapio::MissionInfo& a = (*list)[0];
+    CHECK(a.id == "alpha");
+    CHECK(a.name == "ALPHA");
+    CHECK(a.startMoney == 100);
+    CHECK(a.startHp == 60);
+    CHECK(a.startOwned == (weaponBit(WeaponType::Pistol) | weaponBit(WeaponType::Shotgun)));
+    CHECK(a.startReserve[static_cast<std::size_t>(WeaponType::Pistol)] == 17);
+    CHECK(a.startReserve[static_cast<std::size_t>(WeaponType::Shotgun)] == 7);
+    REQUIRE(a.stages.size() == 2);
+    CHECK(a.stages[1].map == "maps/b.tmj");
+    REQUIRE(a.stages[1].random.size() == 1);
+    CHECK(a.stages[1].random[0].type == EnemyType::Heavy);
+    CHECK(a.stages[1].random[0].count == 2);
+
+    const mapio::MissionInfo& b = (*list)[1];
+    CHECK(b.startOwned == weaponBit(WeaponType::Pistol)); // default loadout
+    CHECK(b.startHp == 50);
+}
+
+TEST_CASE("Mission list: bad data is rejected") {
+    const auto bad = [](const char* json) { return !mapio::parseMissionList(json).has_value(); };
+    CHECK(bad("not json"));
+    CHECK(bad(R"({"missions": 3})"));
+    CHECK(bad(R"({"missions": [{"id": "Bad Id", "name": "X", "stages": [{"name": "A", "map": "m"}]}]})"));
+    CHECK(bad(R"({"missions": [{"id": "a", "name": "X", "stages": []}]})"));
+    CHECK(bad(R"({"missions": [{"id": "a", "name": "X", "stages": [{"name": "A", "map": "m"}]},
+                                {"id": "a", "name": "Y", "stages": [{"name": "A", "map": "m"}]}]})"));
+    CHECK(bad(R"({"missions": [{"id": "a", "name": "X", "start": {"weapons": ["bfg"]},
+                                "stages": [{"name": "A", "map": "m"}]}]})"));
+    CHECK(bad(R"({"missions": [{"id": "a", "name": "X",
+                                "stages": [{"name": "A", "map": "m", "random": [{"enemy": "dragon", "count": 1}]}]}]})"));
+    CHECK(bad(R"({"missions": [{"id": "a", "name": "X", "start": {"hp": 0},
+                                "stages": [{"name": "A", "map": "m"}]}]})"));
+}
+
+TEST_CASE("Tiled map: enemy objects with type and facing") {
+    auto map = mapio::parseTiledMap(kEnemyMap);
+    REQUIRE_MESSAGE(map.has_value(), (map ? std::string{} : map.error()));
+    REQUIRE(map->enemies.size() == 2);
+    CHECK(map->enemies[0].type == EnemyType::Shotgunner);
+    CHECK(map->enemies[0].pos.x == 72.0f);
+    CHECK(map->enemies[0].pos.y == 24.0f);
+    CHECK(map->enemies[0].facing == doctest::Approx(1.5708f).epsilon(1e-3)); // 90 degrees: south
+    CHECK(map->enemies[1].type == EnemyType::Heavy);
+    CHECK(map->enemies[1].facing == 0.0f);
+}
+
+TEST_CASE("buildMission: loads stage maps; rejects enemies in walls and empty stages") {
+    auto list = mapio::parseMissionList(kMissionJson);
+    REQUIRE(list.has_value());
+    const mapio::MapLoader loader = [](const std::string& path) -> std::expected<mapio::MapData, std::string> {
+        if (path == "maps/a.tmj" || path == "maps/b.tmj") return mapio::parseTiledMap(kEnemyMap);
+        return std::unexpected("no such map");
+    };
+    auto loaded = mapio::buildMission((*list)[0], loader);
+    REQUIRE_MESSAGE(loaded.has_value(), (loaded ? std::string{} : loaded.error()));
+    REQUIRE(loaded->def.stages.size() == 2);
+    REQUIRE(loaded->maps.size() == 2);
+    CHECK(loaded->def.id == "alpha");
+    CHECK(loaded->def.startMoney == 100);
+    CHECK(loaded->def.stages[0].placed.size() == 2);
+    CHECK(loaded->def.stages[1].enemyCount() == 4);
+    const auto roster = loaded->def.stages[1].roster();
+    CHECK(roster[static_cast<std::size_t>(EnemyType::Heavy)] == 3);
+    CHECK(roster[static_cast<std::size_t>(EnemyType::Shotgunner)] == 1);
+
+    // The hash covers the stages: a different mission hashes differently.
+    MissionDef other = loaded->def;
+    other.stages[1].random[0].count = 3;
+    CHECK(missionHash(other) != missionHash(loaded->def));
+
+    std::string inWall = kEnemyMap;
+    inWall.replace(inWall.find("\"x\":72,\"y\":24"), 13, "\"x\":8,\"y\":8");
+    const mapio::MapLoader wallLoader = [&](const std::string&) { return mapio::parseTiledMap(inWall); };
+    CHECK_FALSE(mapio::buildMission((*list)[0], wallLoader).has_value());
+
+    const mapio::MapLoader emptyLoader = [](const std::string&) -> std::expected<mapio::MapData, std::string> {
+        return mapio::fromTilemap(boxMap());
+    };
+    CHECK_FALSE(mapio::buildMission((*list)[1], emptyLoader).has_value()); // no enemies at all
+    CHECK_FALSE(mapio::buildMission((*list)[0], [](const std::string&) -> std::expected<mapio::MapData, std::string> {
+                    return std::unexpected("missing");
+                }).has_value());
+}
+
+TEST_CASE("Shipped missions (assets/missions.json) load") {
+    auto list = mapio::parseMissionList(readAsset("missions.json"));
+    REQUIRE_MESSAGE(list.has_value(), (list ? std::string{} : list.error()));
+    CHECK(list->size() >= 2);
+    const mapio::MapLoader loader = [](const std::string& path) { return mapio::parseTiledMap(readAsset(path)); };
+    for (const mapio::MissionInfo& info : *list) {
+        auto loaded = mapio::buildMission(info, loader);
+        REQUIRE_MESSAGE(loaded.has_value(), (loaded ? std::string{} : loaded.error()));
+        CHECK(loaded->def.stages.size() == info.stages.size());
+        // Later stages are at least as big.
+        for (std::size_t i = 1; i < loaded->def.stages.size(); ++i)
+            CHECK(loaded->def.stages[i].enemyCount() >= loaded->def.stages[i - 1].enemyCount());
+        // Every stage can be started: all enemies get spawned.
+        MatchRules rules;
+        rules.mode = GameMode::Mission;
+        World w(1, rules);
+        w.setMission(loaded->def);
+        REQUIRE(w.addPlayer().valid());
+        for (std::size_t s = 0; s < loaded->def.stages.size(); ++s) {
+            INFO(info.id << " stage " << s);
+            // Jump to stage s by restarting there: clear stages via the public flow is
+            // covered elsewhere, here only the spawn counts matter.
+            MissionDef single = loaded->def;
+            single.stages = {loaded->def.stages[s]};
+            World ws(7, rules);
+            ws.setMission(std::move(single));
+            REQUIRE(ws.addPlayer().valid());
+            REQUIRE(ws.startStage());
+            CHECK(ws.enemiesAlive() == loaded->def.stages[s].enemyCount());
+        }
+    }
+}
+
+// ---- World flow -------------------------------------------------------------------
+
+TEST_CASE("Mission: opens on the first stage's shop; starting spawns placed and random enemies") {
+    const EnemyPlacement placed{EnemyType::Heavy, {300.0f, 100.0f}, 1.0f};
+    World w = missionWorld(strongMission({stage("A", {placed}, {{EnemyType::Grunt, 5}})}));
+
+    CHECK(w.matchPhase() == MatchPhase::Shop);
+    CHECK(w.stage() == 0);
+    CHECK(w.rules().mode == GameMode::Mission);
+    const Player& p = w.players()[0];
+    CHECK(p.active);
+    CHECK_FALSE(p.alive);
+    CHECK(p.maxHp == 5000);
+    CHECK(w.enemiesAlive() == 0);
+    CHECK_FALSE(w.gameOver()); // not spawned is not dead
+
+    // The shop waits.
+    idle(w, 120);
+    CHECK(w.matchPhase() == MatchPhase::Shop);
+
+    REQUIRE(w.startStage());
+    CHECK_FALSE(w.startStage()); // only from the shop
+    CHECK(countEvents(w, EventType::StageStarted) == 1);
+    CHECK(w.matchPhase() == MatchPhase::Playing);
+    CHECK(p.alive);
+    CHECK(p.hp == p.maxHp);
+    CHECK(w.enemiesAlive() == 6);
+
+    int heavies = 0;
+    for (const Enemy& e : w.enemies()) {
+        if (!e.alive) continue;
+        CHECK_FALSE(overlapsSolid(w.map(), Aabb{e.pos, {tuningFor(e.type).halfExtent, tuningFor(e.type).halfExtent}}));
+        if (e.type == EnemyType::Heavy) {
+            ++heavies;
+            CHECK(e.pos == placed.pos);
+            CHECK(e.aim == doctest::Approx(1.0f));
+        } else {
+            // Random spawns keep their distance from the player.
+            CHECK(length(e.pos - kSpawn) > 5.0f * kTileSize);
+        }
+    }
+    CHECK(heavies == 1);
+}
+
+TEST_CASE("Mission: clearing stages pays bounties, goes through the shop and completes") {
+    Tilemap second = boxMap(30, 20);
+    World w = missionWorld(strongMission({
+        stage("A", {{EnemyType::Grunt, {140.0f, 168.0f}, 3.14f}, {EnemyType::Rusher, {150.0f, 120.0f}, 3.14f}}),
+        stage("B", {{EnemyType::Shotgunner, {140.0f, 168.0f}, 3.14f}}, {}, second),
+    }));
+    REQUIRE(w.startStage());
+
+    const std::int32_t earned1 = clearStage(w);
+    REQUIRE(w.matchPhase() == MatchPhase::StageCleared);
+    CHECK(countEvents(w, EventType::StageCleared) == 1);
+    CHECK(earned1 == tuningFor(EnemyType::Grunt).bounty + tuningFor(EnemyType::Rusher).bounty);
+    CHECK(w.players()[0].money == earned1);
+    CHECK(w.players()[0].kills == 2);
+
+    // The cleared pause, then the next stage's shop on its own map.
+    idle(w, 200);
+    CHECK(w.matchPhase() == MatchPhase::Shop);
+    CHECK(w.stage() == 1);
+    CHECK(w.map().width() == 30);
+    CHECK_FALSE(w.players()[0].alive);
+    CHECK(w.players()[0].money == earned1); // money carries over
+
+    REQUIRE(w.startStage());
+    CHECK(w.players()[0].hp == w.players()[0].maxHp); // full heal
+    const std::int32_t earned2 = clearStage(w);
+    CHECK(earned2 == tuningFor(EnemyType::Shotgunner).bounty);
+    idle(w, 200);
+    CHECK(w.matchPhase() == MatchPhase::MissionComplete);
+    CHECK_FALSE(w.gameOver());
+    // It stays complete.
+    idle(w, 60);
+    CHECK(w.matchPhase() == MatchPhase::MissionComplete);
+}
+
+TEST_CASE("Mission: dying fails it; restart goes back to stage 1 with the starting loadout") {
+    MissionDef m;
+    m.id = "fragile";
+    m.startHp = 1;
+    m.startMoney = 200;
+    m.stages = {stage("A", {{EnemyType::Rusher, {80.0f, 168.0f}, 3.14f}}),
+                stage("B", {{EnemyType::Rusher, {80.0f, 168.0f}, 3.14f}})};
+    World w = missionWorld(m);
+    REQUIRE(w.buy(0, ShopItem::AmmoGlock));
+    CHECK(w.players()[0].money < 200);
+    REQUIRE(w.startStage());
+
+    for (int t = 0; t < 1200 && !w.gameOver(); ++t) idle(w, 1);
+    REQUIRE(w.gameOver());
+    CHECK(w.matchPhase() == MatchPhase::Playing);
+    idle(w, 300);
+    CHECK(w.gameOver()); // no respawn in a mission
+
+    w.restartMission();
+    CHECK_FALSE(w.gameOver());
+    CHECK(w.matchPhase() == MatchPhase::Shop);
+    CHECK(w.stage() == 0);
+    CHECK(w.enemiesAlive() == 0);
+    const Player& p = w.players()[0];
+    CHECK(p.money == 200);
+    CHECK(p.maxHp == 1);
+    CHECK(p.ownedMask == weaponBit(WeaponType::Pistol));
+    CHECK(p.reserve == m.startReserve);
+    CHECK(p.kills == 0);
+}
+
+// ---- Shop ------------------------------------------------------------------------
+
+TEST_CASE("Shop: prices, ownership, caps and effects") {
+    Player p;
+    p.money = 0;
+    p.maxHp = p.hp = 50;
+    p.ownedMask = weaponBit(WeaponType::Pistol);
+    p.reserve = {0, 0, 0};
+    p.ammo = {0, 17, 0};
+
+    CHECK(shopCheck(p, ShopItem::M870) == ShopStatus::TooExpensive);
+    CHECK(shopCheck(p, ShopItem::AmmoM870) == ShopStatus::NotOwned);
+    CHECK_FALSE(applyPurchase(p, ShopItem::AmmoGlock));
+
+    p.money = 10000;
+    CHECK(shopCheck(p, ShopItem::AmmoM870) == ShopStatus::NotOwned);
+    REQUIRE(applyPurchase(p, ShopItem::M870));
+    CHECK(p.money == 10000 - shopItem(ShopItem::M870).price);
+    CHECK(p.owns(WeaponType::Shotgun));
+    CHECK(p.ammo[static_cast<std::size_t>(WeaponType::Shotgun)] == weaponDef(WeaponType::Shotgun).magazine);
+    CHECK(shopCheck(p, ShopItem::M870) == ShopStatus::AlreadyOwned);
+
+    // Ammo packs up to the reserve cap.
+    const auto glock = static_cast<std::size_t>(WeaponType::Pistol);
+    int packs = 0;
+    while (applyPurchase(p, ShopItem::AmmoGlock)) ++packs;
+    CHECK(packs == maxReserve(WeaponType::Pistol) / ammoPackRounds(WeaponType::Pistol));
+    CHECK(p.reserve[glock] == maxReserve(WeaponType::Pistol));
+    CHECK(shopCheck(p, ShopItem::AmmoGlock) == ShopStatus::Full);
+
+    // Max health: rising prices, capped; raises hp along with the max.
+    std::int32_t lastPrice = 0;
+    for (std::uint8_t i = 0; i < kMaxHpUpgrades; ++i) {
+        const std::int32_t price = shopPrice(p, ShopItem::MaxHp);
+        CHECK(price == kMaxHpPrices[i]);
+        CHECK(price > lastPrice);
+        lastPrice = price;
+        const std::int32_t before = p.money;
+        REQUIRE(applyPurchase(p, ShopItem::MaxHp));
+        CHECK(p.money == before - price);
+    }
+    CHECK(p.maxHp == 50 + kMaxHpStep * kMaxHpUpgrades);
+    CHECK(p.hpUpgrades == kMaxHpUpgrades);
+    CHECK(shopCheck(p, ShopItem::MaxHp) == ShopStatus::Maxed);
+}
+
+TEST_CASE("Shop: purchases go through the World only in the shop") {
+    MissionDef m = strongMission({stage("A", {{EnemyType::Grunt, {300.0f, 100.0f}, 0.0f}})});
+    m.startOwned = weaponBit(WeaponType::Pistol);
+    m.startMoney = 1000;
+    World w = missionWorld(m);
+    CHECK_FALSE(w.buy(5, ShopItem::M4)); // no such player
+    REQUIRE(w.buy(0, ShopItem::M4));
+    CHECK(countEvents(w, EventType::Purchased) == 1);
+    CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
+    CHECK(w.players()[0].money == 100);
+    CHECK_FALSE(w.buy(0, ShopItem::M870)); // too expensive
+    REQUIRE(w.startStage());
+    CHECK_FALSE(w.buy(0, ShopItem::AmmoGlock)); // not while playing
+    // Bought guns survive the stage start.
+    CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
+}
+
+// ---- Limited ammo and ownership -------------------------------------------------
+
+TEST_CASE("Limited ammo: reloads draw from the reserve; empty means a dry fire") {
+    // The only enemy is sealed away in its own room.
+    Tilemap map = boxMap();
+    for (int y = 1; y < 19; ++y) map.set(30, y, Tile::Wall);
+    MissionDef m;
+    m.id = "ammo";
+    m.startReserve = {0, 5, 0};
+    m.stages = {stage("A", {{EnemyType::Grunt, {560.0f, 100.0f}, 0.0f}}, {}, map)};
+    World w = missionWorld(m);
+    REQUIRE(w.startStage());
+    const auto glock = static_cast<std::size_t>(WeaponType::Pistol);
+    const auto stepWith = [&](bool fire, bool reload) {
+        PlayerInput in{};
+        in.tick = w.tick();
+        in.weapon = static_cast<std::uint8_t>(WeaponType::Pistol);
+        in.aimAngle = 3.14159f; // at the west wall
+        if (fire) in.set(InputButton::Fire);
+        if (reload) in.set(InputButton::Reload);
+        const std::array a{in};
+        w.step(a);
+    };
+    const Player& p = w.players()[0];
+    CHECK(p.weapon == WeaponType::Pistol);
+    CHECK(p.ammo[glock] == 17);
+
+    // Empty the magazine (semi-auto: press and release).
+    for (int i = 0; i < 400 && p.ammo[glock] > 0; ++i) stepWith(i % 2 == 0, false);
+    REQUIRE(p.ammo[glock] == 0);
+    stepWith(false, true);
+    for (int i = 0; i < 300 && p.reloadTicks > 0; ++i) stepWith(false, false);
+    CHECK(p.ammo[glock] == 5);
+    CHECK(p.reserve[glock] == 0);
+
+    for (int i = 0; i < 100 && p.ammo[glock] > 0; ++i) stepWith(i % 2 == 0, false);
+    REQUIRE(p.ammo[glock] == 0);
+    // No reserve: no reload, and pulling the trigger clicks once per pull.
+    stepWith(false, true);
+    CHECK(countEvents(w, EventType::ReloadStarted) == 0);
+    CHECK(p.reloadTicks == 0);
+    for (int i = 0; i < 20; ++i) stepWith(false, false);
+    int dry = 0;
+    for (int i = 0; i < 10; ++i) {
+        stepWith(true, false);
+        dry += countEvents(w, EventType::DryFire);
+    }
+    CHECK(dry == 1);
+}
+
+TEST_CASE("Ownership: switching to a gun you don't have is ignored") {
+    MissionDef m;
+    m.id = "own";
+    m.stages = {stage("A", {{EnemyType::Grunt, {560.0f, 100.0f}, 0.0f}})};
+    World w = missionWorld(m);
+    REQUIRE(w.startStage());
+    for (int i = 0; i < 60; ++i) {
+        PlayerInput in{};
+        in.tick = w.tick();
+        in.weapon = static_cast<std::uint8_t>(i < 30 ? WeaponType::AssaultRifle : WeaponType::Shotgun);
+        const std::array a{in};
+        w.step(a);
+        CHECK(w.players()[0].weapon == WeaponType::Pistol);
+        CHECK(countEvents(w, EventType::WeaponSwitched) == 0);
+    }
+}
+
+TEST_CASE("Other modes keep everything owned with infinite reserve") {
+    MatchRules rules;
+    rules.mode = GameMode::Deathmatch;
+    World w(1, rules);
+    w.setMap(boxMap());
+    REQUIRE(w.addPlayer().valid());
+    const Player& p = w.players()[0];
+    CHECK(p.ownedMask == kAllWeapons);
+    for (const std::int32_t r : p.reserve) CHECK(r < 0);
+}
+
+// ---- Determinism ------------------------------------------------------------------
+
+TEST_CASE("Mission: identical seeds and inputs give identical states") {
+    const auto make = [] {
+        return missionWorld(strongMission({
+                                stage("A", {{EnemyType::Heavy, {300.0f, 168.0f}, 3.14f}},
+                                      {{EnemyType::Grunt, 3}, {EnemyType::Shotgunner, 2}}),
+                                stage("B", {}, {{EnemyType::Rusher, 4}}),
+                            }),
+                            42);
+    };
+    World a = make();
+    World b = make();
+    REQUIRE(a.buy(0, ShopItem::MaxHp) == b.buy(0, ShopItem::MaxHp));
+    REQUIRE(a.startStage());
+    REQUIRE(b.startStage());
+    CHECK(a.stateHash() == b.stateHash());
+    for (int t = 0; t < 4000; ++t) {
+        const std::array in{hunt(a)};
+        a.step(in);
+        b.step(in);
+        if (a.matchPhase() == MatchPhase::Shop) {
+            a.startStage();
+            b.startStage();
+        }
+        if (t % 200 == 0) REQUIRE(a.stateHash() == b.stateHash());
+    }
+    CHECK(a.stateHash() == b.stateHash());
+    CHECK(a.stage() == 1);
+
+    // A different seed places the random enemies elsewhere.
+    World c = missionWorld(strongMission({stage("A", {}, {{EnemyType::Grunt, 3}})}), 1);
+    World d = missionWorld(strongMission({stage("A", {}, {{EnemyType::Grunt, 3}})}), 2);
+    REQUIRE(c.startStage());
+    REQUIRE(d.startStage());
+    CHECK(c.stateHash() != d.stateHash());
+}

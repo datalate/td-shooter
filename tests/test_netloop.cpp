@@ -439,3 +439,105 @@ TEST_CASE("Netloop: a client recovers from a long hitch (inputs register again)"
         CHECK(a.net->totalCorrections() - corr <= 2);
     }
 }
+
+TEST_CASE("Netloop: a mission over the loopback (shop, ready, kills, next stage)") {
+    double clock = 0.0;
+    net::LoopbackNetwork network({}, &clock);
+    auto st = network.listen();
+
+    const auto stageDef = [](Vec2 enemyPos) {
+        StageDef s;
+        s.name = "S";
+        s.map = arenaBox();
+        s.placed = {{EnemyType::Grunt, enemyPos, 3.14159f}};
+        return s;
+    };
+    MissionDef mission;
+    mission.id = "loop";
+    mission.startHp = 5000;
+    mission.startMoney = 300;
+    mission.startOwned = kAllWeapons;
+    mission.startReserve = {60, 34, 7};
+    mission.stages = {stageDef({160.0f, 160.0f}), stageDef({170.0f, 160.0f})};
+    const std::uint64_t hash = missionHash(mission);
+
+    server::ServerConfig cfg;
+    cfg.rules.mode = GameMode::Mission;
+    cfg.maxPlayers = 1;
+    cfg.snapshotInterval = 1;
+    cfg.allowRequests = true;
+    cfg.mission = mission;
+    server::GameServer srv(*st, arenaBox(), cfg);
+    const Tilemap map = arenaBox();
+    netclient::NetClient client(network.connect(), map, "solo", hash);
+
+    auto frames = [&](int n, auto&& input) {
+        for (int i = 0; i < n; ++i) {
+            clock += 1000.0 / 60.0;
+            srv.tick();
+            client.update(1.0 / 60.0, input());
+        }
+    };
+    netclient::ViewState viewState;
+    const auto view = [&]() -> const netclient::ViewState& {
+        client.buildView(viewState);
+        return viewState;
+    };
+    const auto none = [] { return PlayerInput{}; };
+    frames(30, none);
+    REQUIRE(client.state() == netclient::ConnectionState::Connected);
+    CHECK(view().phase == MatchPhase::Shop);
+    CHECK(view().stage == 0);
+
+    client.request(net::RequestKind::Buy, static_cast<std::uint8_t>(ShopItem::MaxHp));
+    frames(10, none);
+    CHECK(client.localPlayer().maxHp == 5000 + kMaxHpStep);
+    CHECK(client.localPlayer().money == 300 - kMaxHpPrices[0]);
+
+    client.request(net::RequestKind::Ready);
+    frames(10, none);
+    REQUIRE(view().phase == MatchPhase::Playing);
+    REQUIRE(client.hasLocalPlayer());
+    CHECK(client.localPlayer().alive);
+
+    std::uint64_t combatCorrections = 0;
+    int reloads = 0;
+    // A few M4 rounds into the wall behind us and a tactical reload (the reserve
+    // is limited, so prediction has to agree on it), then the enemy.
+    bool warmedUp = false;
+    const auto hunt = [&] {
+        PlayerInput in{};
+        in.weapon = static_cast<std::uint8_t>(WeaponType::AssaultRifle);
+        const Player& p = client.localPlayer();
+        if (!warmedUp) {
+            in.aimAngle = 3.14159f;
+            if (p.mag() > 24 && p.reloadTicks == 0) in.set(InputButton::Fire);
+            else if (reloads == 0 && p.reloadTicks == 0) in.set(InputButton::Reload);
+            warmedUp = reloads > 0;
+            return in;
+        }
+        for (const Enemy& e : srv.world().enemies()) {
+            if (!e.alive) continue;
+            in.aimAngle = std::atan2(e.pos.y - p.pos.y, e.pos.x - p.pos.x);
+            in.set(InputButton::Fire);
+        }
+        return in;
+    };
+    // Corrections while fighting, apart from the server-driven ones (spawn,
+    // purchase, end-of-stage despawn and taking hits).
+    for (int i = 0; i < 1200 && view().stage == 0; ++i) {
+        const auto c0 = client.totalCorrections();
+        const std::int32_t magBefore = client.localPlayer().mag();
+        const std::int32_t hpBefore = client.localPlayer().hp;
+        frames(1, hunt);
+        const bool hit = client.localPlayer().hp != hpBefore; // server-only damage always corrects
+        if (view().phase == MatchPhase::Playing && !hit) combatCorrections += client.totalCorrections() - c0;
+        reloads += client.localPlayer().mag() > magBefore;
+    }
+    CHECK(view().stage == 1);
+    CHECK(view().phase == MatchPhase::Shop);
+    CHECK(client.localPlayer().money == 300 - kMaxHpPrices[0] + tuningFor(EnemyType::Grunt).bounty);
+    CHECK(reloads >= 1);
+    CHECK(client.localPlayer().reserve[static_cast<std::size_t>(WeaponType::AssaultRifle)] < 60);
+    CHECK(combatCorrections == 0);
+}

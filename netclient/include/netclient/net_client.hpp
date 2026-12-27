@@ -21,6 +21,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,8 +43,12 @@ struct NetStats {
 
 class NetClient {
 public:
-    // `map` must outlive the client (prediction collides against it).
-    NetClient(std::unique_ptr<net::Transport> transport, const Tilemap& map, std::string_view name);
+    // `map` must outlive the client (prediction collides against it). Its
+    // contents may change between stages (Mission mode) while players are frozen.
+    // `expectedMapHash` replaces map.contentHash() in the Welcome check (Mission:
+    // missionHash()).
+    NetClient(std::unique_ptr<net::Transport> transport, const Tilemap& map, std::string_view name,
+              std::optional<std::uint64_t> expectedMapHash = std::nullopt);
     ~NetClient();
     NetClient(const NetClient&) = delete;
     NetClient& operator=(const NetClient&) = delete;
@@ -77,7 +82,7 @@ public:
     const PlayerTuning& tuning() const noexcept { return tuning_; }
     std::uint64_t totalCorrections() const noexcept { return totalCorrections_; }
 
-    void request(net::RequestKind kind);
+    void request(net::RequestKind kind, std::uint8_t arg = 0);
     void disconnect();
 
 private:
@@ -103,6 +108,7 @@ private:
 
     std::unique_ptr<net::Transport> transport_;
     const Tilemap& map_;
+    std::optional<std::uint64_t> expectedMapHash_;
     PlayerTuning tuning_; // must match the server World's (both default)
     net::Name name_;
 

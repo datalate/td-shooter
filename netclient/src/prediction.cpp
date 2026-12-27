@@ -60,7 +60,8 @@ bool Prediction::matches(const Player& a, const Player& b) noexcept {
            a.reloadEmpty == b.reloadEmpty && a.triggerReleased == b.triggerReleased && a.reloadTicks == b.reloadTicks &&
            a.reloadTotal == b.reloadTotal && a.ticksSinceShot == b.ticksSinceShot &&
            std::fabs(a.bloom - b.bloom) <= 1e-4f && a.invulnTicks == b.invulnTicks &&
-           a.spawnProtectTicks == b.spawnProtectTicks;
+           a.spawnProtectTicks == b.spawnProtectTicks && a.maxHp == b.maxHp && a.ownedMask == b.ownedMask &&
+           a.reserve == b.reserve;
 }
 
 bool Prediction::reconcile(const Player& server, Tick inputTick, std::uint64_t seed, const Tilemap& map,
@@ -84,13 +85,14 @@ bool Prediction::reconcile(const Player& server, Tick inputTick, std::uint64_t s
         replayFrom(server, inputTick, seed, map, tuning);
         return true;
     }
-    // Scores, respawn timers etc. are server-only: always take them.
-    e.state.kills = server.kills;
-    e.state.deaths = server.deaths;
-    e.state.respawnTicks = server.respawnTicks;
-    current_.kills = server.kills;
-    current_.deaths = server.deaths;
-    current_.respawnTicks = server.respawnTicks;
+    // Scores, respawn timers, money etc. are server-only: always take them.
+    for (Player* p : {&e.state, &current_}) {
+        p->kills = server.kills;
+        p->deaths = server.deaths;
+        p->respawnTicks = server.respawnTicks;
+        p->money = server.money;
+        p->hpUpgrades = server.hpUpgrades;
+    }
     if (matches(e.state, server)) return false;
 
     e.state = server;

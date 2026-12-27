@@ -191,7 +191,15 @@ void World::damageEnemy(Enemy& e, std::int32_t amount, Vec2 knockback, std::uint
     e.alive = false;
     freeEnemySlots_.push_back(e.id.index);
     --enemiesAlive_;
-    if (killerSlot < players_.size()) players_[killerSlot].kills++;
+    if (killerSlot < players_.size()) {
+        Player& killer = players_[killerSlot];
+        ++killer.kills;
+        if (mission_) {
+            const std::int32_t bounty = e.tuning().bounty;
+            killer.money += bounty;
+            emit({EventType::MoneyEarned, Team::Player, killer.id, e.pos, {}, bounty});
+        }
+    }
 }
 
 } // namespace td

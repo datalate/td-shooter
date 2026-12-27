@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <utility>
 
 namespace td {
 
@@ -68,6 +70,14 @@ void Menu::init(std::string_view defaultName, std::string_view cliName) {
                 if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
                 if (line.starts_with("address=")) address = line.substr(8);
                 else if (line.starts_with("name=")) savedName_ = line.substr(5);
+                else if (line.starts_with("completed=")) {
+                    std::string_view ids = line.substr(10);
+                    while (!ids.empty()) {
+                        const auto comma = ids.find(',');
+                        if (const std::string_view id = ids.substr(0, comma); !id.empty()) completed_.emplace_back(id);
+                        ids = comma == std::string_view::npos ? std::string_view{} : ids.substr(comma + 1);
+                    }
+                }
             }
             SDL_free(data);
         }
@@ -86,6 +96,11 @@ void Menu::savePrefs() const {
     text += address_.view();
     text += "\nname=";
     text += name;
+    text += "\ncompleted=";
+    for (std::size_t i = 0; i < completed_.size(); ++i) {
+        if (i > 0) text += ',';
+        text += completed_[i];
+    }
     text += '\n';
     if (!SDL_SaveFile(path.c_str(), text.data(), text.size()))
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "saving %s: %s", path.c_str(), SDL_GetError());
@@ -111,12 +126,29 @@ void Menu::showScreen(Screen screen) {
 
 void Menu::setError(std::string_view text) { error_.assign(text); }
 
+void Menu::setMissions(std::vector<MissionEntry> missions) { missions_ = std::move(missions); }
+
+bool Menu::completed(std::string_view id) const noexcept {
+    return std::ranges::find(completed_, id) != completed_.end();
+}
+
+void Menu::markCompleted(std::string_view id) {
+    if (id.empty() || completed(id)) return;
+    completed_.emplace_back(id);
+    savePrefs();
+}
+
 std::array<Menu::Rect, Menu::kMaxItems> Menu::layout(Vec2 view) const noexcept {
     const float cx = std::floor(view.x * 0.5f);
     std::array<Rect, kMaxItems> r{};
     if (screen_ == Screen::Main) {
-        for (std::size_t i = 0; i < 3; ++i)
-            r[i] = {{cx - 80.0f, 112.0f + static_cast<float>(i) * 22.0f}, {160.0f, kButtonH}};
+        for (std::size_t i = 0; i < 4; ++i)
+            r[i] = {{cx - 80.0f, 100.0f + static_cast<float>(i) * 22.0f}, {160.0f, kButtonH}};
+    } else if (screen_ == Screen::Missions) {
+        const std::size_t n = missionCount();
+        for (std::size_t i = 0; i < n; ++i)
+            r[i] = {{cx - 120.0f, 92.0f + static_cast<float>(i) * 20.0f}, {240.0f, kButtonH}};
+        r[n] = {{cx - 60.0f, 92.0f + static_cast<float>(n) * 20.0f + 44.0f}, {120.0f, kButtonH}};
     } else {
         const float x = cx - kFieldW * 0.5f;
         r[0] = {{x, 100.0f}, {kFieldW, kFieldH}};
@@ -156,14 +188,26 @@ Menu::Action Menu::activate(std::size_t item) {
     if (screen_ == Screen::Main) {
         switch (item) {
         case 0:
+            showScreen(Screen::Missions);
+            if (missions_.empty()) setError("NO MISSIONS FOUND");
+            return Action::None;
+        case 1:
             if (nameEdited_) savePrefs();
             return Action::SinglePlayer;
-        case 1:
+        case 2:
             showScreen(Screen::Multiplayer);
             return Action::None;
         default:
             return Action::Quit;
         }
+    }
+    if (screen_ == Screen::Missions) {
+        if (item < missionCount()) {
+            missionIndex_ = item;
+            return Action::StartMission;
+        }
+        showScreen(Screen::Main);
+        return Action::None;
     }
     switch (item) {
     case 0:
@@ -172,7 +216,7 @@ Menu::Action Menu::activate(std::size_t item) {
         return tryConnect(); // Enter in a field connects too
     default:
         showScreen(Screen::Main);
-        focus_ = 1;
+        focus_ = 2;
         return Action::None;
     }
 }
@@ -213,8 +257,11 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
         case SDLK_ESCAPE:
             if (event.key.repeat) break;
             if (screen_ == Screen::Main) return Action::Quit;
-            showScreen(Screen::Main);
-            focus_ = 1;
+            {
+                const std::size_t from = screen_ == Screen::Missions ? 0 : 2;
+                showScreen(Screen::Main);
+                focus_ = from;
+            }
             break;
         case SDLK_UP:
             focus_ = (focus_ + n - 1) % n;
@@ -277,10 +324,36 @@ void Menu::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
     };
 
     if (screen_ == Screen::Main) {
-        button(0, "SINGLE PLAYER");
-        button(1, "MULTIPLAYER");
-        button(2, "QUIT");
+        button(0, "MISSIONS");
+        button(1, "SURVIVAL");
+        button(2, "MULTIPLAYER");
+        button(3, "QUIT");
         ui::drawTextCentered(batch, atlas, "ENTER SELECT    ESC QUIT", cx, view.y - 14.0f, ui::kTextDim);
+    } else if (screen_ == Screen::Missions) {
+        ui::drawTextCentered(batch, atlas, "MISSIONS", cx, 78.0f, ui::kTextDim);
+        const std::size_t n = missionCount();
+        std::array<char, 32> buf{};
+        for (std::size_t i = 0; i < n; ++i) {
+            const MissionEntry& m = missions_[i];
+            const Rect& r = rects[i];
+            const bool hl = highlighted(i);
+            if (hl) batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kHighlight);
+            ui::drawText(batch, atlas, m.name, {r.pos.x + 6.0f, r.pos.y + 4.0f}, hl ? ui::kAccent : ui::kText, 2);
+            const auto res = std::format_to_n(buf.data(), buf.size(), "{} STAGES", m.stages);
+            const std::string_view stages{buf.data(), static_cast<std::size_t>(res.out - buf.data())};
+            const bool done = completed(m.id);
+            const std::string_view tag = done ? std::string_view{"COMPLETED"} : stages;
+            ui::drawText(batch, atlas, tag, {r.pos.x + r.size.x - 6.0f - ui::textWidth(tag), r.pos.y + 7.0f},
+                         done ? gpu::Color{150, 210, 120, 255} : ui::kTextDim);
+        }
+        button(n, "BACK");
+        // Description of the highlighted (else the focused) mission.
+        const std::size_t shown = hovered >= 0 && static_cast<std::size_t>(hovered) < n ? static_cast<std::size_t>(hovered)
+                                                                                        : focus_;
+        if (shown < n)
+            ui::drawTextCentered(batch, atlas, missions_[shown].description, cx,
+                                 92.0f + static_cast<float>(n) * 20.0f + 14.0f, ui::kTextDim);
+        ui::drawTextCentered(batch, atlas, "ENTER START    ESC BACK", cx, view.y - 14.0f, ui::kTextDim);
     } else {
         ui::drawTextCentered(batch, atlas, "MULTIPLAYER", cx, 78.0f, ui::kTextDim);
         const auto field = [&](std::size_t i, std::string_view label, std::string_view text,

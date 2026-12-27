@@ -32,8 +32,13 @@ enum class EventType : std::uint8_t {
     WeaponSwitched,    // entity = player, weapon = the one being drawn
     ShellLoaded,       // entity = player, value = rounds now loaded, weapon
     ActionCycled,      // manual action worked after a shot (pump): entity = player, pos, dir = aim, weapon
+    StageStarted,      // mission: value = stage index
+    StageCleared,      // mission: value = stage index
+    MissionComplete,   // mission: value = last stage index
+    MoneyEarned,       // mission: entity = player, pos = where (the kill), value = amount
+    Purchased,         // mission: entity = player, value = ShopItem
 };
-inline constexpr std::uint8_t kEventTypeCount = static_cast<std::uint8_t>(EventType::ActionCycled) + 1;
+inline constexpr std::uint8_t kEventTypeCount = static_cast<std::uint8_t>(EventType::Purchased) + 1;
 
 // Something that happened during a tick. The client consumes these for audio,
 // VFX and HUD; the simulation never depends on them being read.

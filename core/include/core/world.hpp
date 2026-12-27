@@ -1,9 +1,11 @@
 #pragma once
 
+#include "core/enemy_types.hpp"
 #include "core/entity.hpp"
 #include "core/events.hpp"
 #include "core/input.hpp"
 #include "core/math.hpp"
+#include "core/mission.hpp"
 #include "core/player.hpp"
 #include "core/player_sim.hpp"
 #include "core/rng.hpp"
@@ -22,10 +24,11 @@ namespace td {
 
 // ---- Tuning (pixels, seconds, ticks) ---------------------------------------
 
-enum class GameMode : std::uint8_t { Waves, Deathmatch };
+enum class GameMode : std::uint8_t { Waves, Deathmatch, Mission };
 
 // Match rules. Waves: co-op against AI waves, game over when everyone is dead.
 // Deathmatch: free-for-all, respawns, rounds end at a frag or time limit.
+// Mission: predefined stages with a shop in between (see setMission()).
 struct MatchRules {
     GameMode mode = GameMode::Waves;
     std::uint16_t fragLimit = 25;                     // 0 = none
@@ -35,45 +38,14 @@ struct MatchRules {
     std::uint16_t intermissionTicks = 10 * kTickRate;
 };
 
-enum class MatchPhase : std::uint8_t { Playing, Intermission };
+// Mission: Shop (between stages, players not spawned) -> Playing -> StageCleared
+// (a short pause, players still move) -> Shop for the next stage, or MissionComplete.
+enum class MatchPhase : std::uint8_t { Playing, Intermission, StageCleared, Shop, MissionComplete };
 
-enum class EnemyType : std::uint8_t { Grunt, Rusher, Count };
-
-struct EnemyTuning {
-    float speed;
-    float wanderSpeed;
-    float acceleration;
-    std::int32_t hp;
-    float halfExtent;
-    float sightRange;            // how far they can spot you, inside the vision cone
-    float fovHalf;               // radians, half-angle of the vision cone
-    float preferredRange;        // 0 = rush into contact
-    float shootRange;            // 0 = never shoots
-    std::uint16_t shootCooldown; // ticks between bursts (plus random 0..39)
-    std::uint8_t burstCount;
-    std::uint8_t burstInterval;  // ticks between shots in a burst
-    float bulletSpeed;
-    float bulletSpread;          // radians, cone half-angle
-    std::int32_t bulletDamage;
-    std::int32_t contactDamage;
-    std::uint16_t meleeCooldown; // ticks between contact hits
-};
-
-inline constexpr std::array<EnemyTuning, static_cast<std::size_t>(EnemyType::Count)> kEnemyTuning{{
-    // Grunt: keeps distance and fires short bursts.
-    {.speed = 48.0f, .wanderSpeed = 22.0f, .acceleration = 600.0f, .hp = 100, .halfExtent = 5.0f,
-     .sightRange = 165.0f, .fovHalf = 0.95f, .preferredRange = 95.0f, .shootRange = 160.0f, .shootCooldown = 90,
-     .burstCount = 3, .burstInterval = 6, .bulletSpeed = 1000.0f, .bulletSpread = 0.06f, .bulletDamage = 9,
-     .contactDamage = 10, .meleeCooldown = 45},
-    // Rusher: fast melee.
-    {.speed = 82.0f, .wanderSpeed = 30.0f, .acceleration = 900.0f, .hp = 70, .halfExtent = 5.0f,
-     .sightRange = 150.0f, .fovHalf = 0.95f, .preferredRange = 0.0f, .shootRange = 0.0f, .shootCooldown = 0,
-     .burstCount = 0, .burstInterval = 0, .bulletSpeed = 0.0f, .bulletSpread = 0.0f, .bulletDamage = 0,
-     .contactDamage = 22, .meleeCooldown = 40},
-}};
-
-constexpr const EnemyTuning& tuningFor(EnemyType t) noexcept {
-    return kEnemyTuning[static_cast<std::size_t>(t)];
+// Players ignore their inputs (coast to a stop) in these phases. Shared by the
+// World and client prediction.
+constexpr bool phaseFreezesPlayers(MatchPhase p) noexcept {
+    return p != MatchPhase::Playing && p != MatchPhase::StageCleared;
 }
 
 // ---- State -----------------------------------------------------------------
@@ -95,6 +67,7 @@ struct Enemy {
     Vec2 vel;
     Vec2 lastSeen; // last known player position (or noise source) while alert
     Vec2 wanderDir;
+    Vec2 home; // mission: where it was placed; idle enemies stay around it
     float aim = 0.0f;        // facing; turns at a limited rate, defines the vision cone
     float lookAngle = 0.0f;  // facing to turn toward when standing (idle glances, searching)
     float awareness = 0.0f;  // 0..1: fills while the player is visible, 1 = spotted
@@ -156,9 +129,24 @@ public:
     EntityId spawnEnemy(EnemyType type, Vec2 pos, std::optional<float> facing = {});
     void setWavesEnabled(bool enabled) noexcept { wavesEnabled_ = enabled; }
 
+    // Mission mode (rules().mode == Mission). Takes the mission and opens the shop
+    // for its first stage on that stage's map (the briefing). Players added later
+    // get the mission's starting loadout too.
+    void setMission(MissionDef mission);
+    // Shop -> Playing: spawns the players (full health) and the stage's enemies.
+    // Returns false outside the shop.
+    bool startStage();
+    // Shop only: buys `item` for player `slot` (see applyPurchase()).
+    bool buy(std::uint32_t slot, ShopItem item);
+    // Back to the first stage's shop with every player's starting loadout.
+    void restartMission();
+    const MissionDef* mission() const noexcept { return mission_ ? &*mission_ : nullptr; }
+    std::uint32_t stage() const noexcept { return stage_; }
+
     void step(std::span<const PlayerInput> inputs);
 
-    // Events emitted by the most recent step() (cleared at the start of each step).
+    // Events emitted by the most recent step(), plus any emitted since (by
+    // startStage(), buy(), ...). Each step() drops the previous step's events.
     std::span<const Event> events() const noexcept { return events_; }
 
     Tick tick() const noexcept { return tick_; }
@@ -168,7 +156,7 @@ public:
     std::uint32_t enemiesAlive() const noexcept { return enemiesAlive_; }
     std::uint32_t wave() const noexcept { return wave_; }
     std::uint32_t enemiesPendingSpawn() const noexcept { return spawnQueue_; }
-    bool gameOver() const noexcept; // Waves: every player is dead
+    bool gameOver() const noexcept; // Waves, or Mission while Playing: every player is dead
 
     const MatchRules& rules() const noexcept { return rules_; }
     std::uint64_t matchSeed() const noexcept { return seed_; }
@@ -217,6 +205,11 @@ private:
     void stepMatch();
     void endRound();
     void startRound();
+    void clearEnemies() noexcept;
+    void enterShop();
+    void giveMissionLoadout(Player& p) const noexcept;
+    void spawnStageEnemies(const StageDef& stage);
+    void stepMission();
 
     // ai.cpp
     void stepEnemies();
@@ -261,6 +254,10 @@ private:
     static_assert(kMaxPlayers <= 32);
     std::array<PlayerHistory, kMaxRewindTicks + 1> history_{};
 
+    // Mission
+    std::optional<MissionDef> mission_;
+    std::uint32_t stage_ = 0;
+
     // Waves
     bool wavesEnabled_ = true;
     std::uint32_t wave_ = 0;
@@ -275,6 +272,7 @@ private:
     std::vector<std::uint16_t> flowField_; // BFS distance (tiles) to nearest player
     std::vector<std::uint32_t> flowQueue_;
     std::vector<Event> events_;
+    std::size_t stepEventsEnd_ = 0; // events_[0, this) came from the last step()
 };
 
 } // namespace td

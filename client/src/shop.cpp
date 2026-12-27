@@ -1,0 +1,217 @@
+#include "shop.hpp"
+
+#include "core/enemy_types.hpp"
+#include "core/weapons.hpp"
+#include "sprites.hpp"
+#include "text.hpp"
+#include "ui_style.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <string_view>
+
+namespace td {
+
+namespace {
+
+constexpr float kMargin = 24.0f;
+constexpr float kPanelTop = 50.0f;
+constexpr float kRowsTop = 62.0f;
+constexpr float kRowH = 16.0f;
+constexpr float kLeftW = 212.0f;
+constexpr float kButtonW = 140.0f;
+constexpr float kButtonH = 18.0f;
+constexpr gpu::Color kBackdrop{10, 6, 14, 200};
+constexpr gpu::Color kPanel{0, 0, 0, 110};
+constexpr gpu::Color kHighlight{226, 190, 96, 36};
+constexpr gpu::Color kDisabled{96, 94, 88, 255};
+constexpr gpu::Color kMoney{150, 210, 120, 255};
+
+static_assert(sprites::kEnemyByType.size() == kEnemyTypeCount);
+
+template <std::size_t N, class... Args>
+std::string_view fmt(std::array<char, N>& buf, std::format_string<Args...> f, Args&&... args) {
+    const auto res = std::format_to_n(buf.data(), N, f, std::forward<Args>(args)...);
+    return {buf.data(), static_cast<std::size_t>(std::min<std::ptrdiff_t>(res.size, N))};
+}
+
+std::string_view statusText(ShopStatus s) noexcept {
+    switch (s) {
+    case ShopStatus::AlreadyOwned: return "OWNED";
+    case ShopStatus::NotOwned: return "NO GUN";
+    case ShopStatus::Full: return "FULL";
+    case ShopStatus::Maxed: return "MAXED";
+    case ShopStatus::Ok:
+    case ShopStatus::TooExpensive: break;
+    }
+    return {};
+}
+
+} // namespace
+
+void Shop::update(float dt) noexcept {
+    time_ += dt;
+    for (float& b : bought_) b = std::max(0.0f, b - dt);
+    denied_ = std::max(0.0f, denied_ - dt);
+}
+
+void Shop::onPurchased(ShopItem item) noexcept {
+    if (item < ShopItem::Count) bought_[static_cast<std::size_t>(item)] = 0.4f;
+}
+
+std::array<Shop::Rect, Shop::kRows> Shop::layout(Vec2 view) noexcept {
+    std::array<Rect, kRows> r{};
+    for (std::size_t i = 0; i < kShopItemCount; ++i)
+        r[i] = {{kMargin, kRowsTop + static_cast<float>(i) * kRowH}, {kLeftW, kRowH - 2.0f}};
+    r[kStartRow] = {{std::floor(view.x * 0.5f - kButtonW * 0.5f), view.y - 48.0f}, {kButtonW, kButtonH}};
+    return r;
+}
+
+int Shop::hit(Vec2 mouse, Vec2 view) noexcept {
+    const auto rects = layout(view);
+    for (std::size_t i = 0; i < kRows; ++i)
+        if (rects[i].contains(mouse)) return static_cast<int>(i);
+    return -1;
+}
+
+Shop::Result Shop::activate(std::size_t row, const Player& p) noexcept {
+    if (row == kStartRow) return {Action::Start, ShopItem::Count};
+    const auto item = static_cast<ShopItem>(row);
+    if (shopCheck(p, item) != ShopStatus::Ok) {
+        denied_ = 0.3f;
+        return {};
+    }
+    return {Action::Buy, item};
+}
+
+Shop::Result Shop::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 view, const Player& p) {
+    switch (event.type) {
+    case SDL_EVENT_MOUSE_MOTION:
+        if (const int h = hit(mouseVirtual, view); h >= 0) focus_ = static_cast<std::size_t>(h);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (event.button.button != SDL_BUTTON_LEFT) break;
+        if (const int h = hit(mouseVirtual, view); h >= 0) return activate(static_cast<std::size_t>(h), p);
+        break;
+    case SDL_EVENT_KEY_DOWN:
+        switch (event.key.key) {
+        case SDLK_UP:
+        case SDLK_W:
+            focus_ = (focus_ + kRows - 1) % kRows;
+            break;
+        case SDLK_DOWN:
+        case SDLK_S:
+            focus_ = (focus_ + 1) % kRows;
+            break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+        case SDLK_SPACE:
+            return activate(focus_, p); // key repeat buys ammo packs in a row
+        default:
+            break;
+        }
+        break;
+    default:
+        break;
+    }
+    return {};
+}
+
+void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 mouseVirtual, const Player& p,
+                const MissionDef& mission, std::uint32_t stage) const {
+    std::array<char, 64> buf{};
+    const float right = view.x - kMargin;
+    const float cx = std::floor(view.x * 0.5f);
+    batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, kBackdrop);
+
+    // Header: mission, stage, money.
+    ui::drawText(batch, atlas, mission.name, {kMargin, 12.0f}, ui::kText, 2);
+    const std::size_t stageCount = mission.stages.size();
+    const StageDef* st = stage < stageCount ? &mission.stages[stage] : nullptr;
+    ui::drawText(batch, atlas, fmt(buf, "STAGE {}/{}  {}", stage + 1, stageCount, st ? std::string_view{st->name} : ""),
+                 {kMargin, 28.0f}, ui::kAccent);
+    {
+        const std::string_view money = fmt(buf, "${}", p.money);
+        const float shake = denied_ > 0.0f ? std::round(std::sin(time_ * 70.0f) * 2.0f) : 0.0f;
+        ui::drawText(batch, atlas, money, {right - ui::textWidth(money, 2) + shake, 12.0f},
+                     denied_ > 0.0f ? ui::kDanger : kMoney, 2);
+    }
+
+    const auto rects = layout(view);
+    const int hovered = hit(mouseVirtual, view);
+    const std::size_t highlighted = hovered >= 0 ? static_cast<std::size_t>(hovered) : focus_;
+
+    // Left: items.
+    batch.drawRect(gpu::Layer::Ui, atlas, {kMargin - 4.0f, kPanelTop - 4.0f},
+                   {kLeftW + 8.0f, kRowsTop - kPanelTop + kRowH * static_cast<float>(kShopItemCount) + 4.0f}, kPanel);
+    ui::drawText(batch, atlas, "SHOP", {kMargin, kPanelTop}, ui::kTextDim);
+    for (std::size_t i = 0; i < kShopItemCount; ++i) {
+        const auto item = static_cast<ShopItem>(i);
+        const Rect& r = rects[i];
+        const ShopStatus status = shopCheck(p, item);
+        const bool ok = status == ShopStatus::Ok;
+        if (bought_[i] > 0.0f)
+            batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size,
+                           {150, 210, 120, static_cast<std::uint8_t>(bought_[i] / 0.4f * 90.0f)});
+        if (highlighted == i) batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kHighlight);
+        const float ty = r.pos.y + 4.0f;
+        const gpu::Color labelColor = ok ? (highlighted == i ? ui::kAccent : ui::kText) : kDisabled;
+        ui::drawText(batch, atlas, shopItem(item).label, {r.pos.x + 4.0f, ty}, labelColor);
+        const std::string_view status_ = statusText(status);
+        const std::string_view tag = status_.empty() ? fmt(buf, "${}", shopPrice(p, item)) : status_;
+        const gpu::Color tagColor = ok ? kMoney : status == ShopStatus::TooExpensive ? ui::kDanger : kDisabled;
+        ui::drawText(batch, atlas, tag, {r.pos.x + r.size.x - 4.0f - ui::textWidth(tag), ty}, tagColor);
+    }
+
+    // Right: loadout and the stage's enemies.
+    const float rx = kMargin + kLeftW + 20.0f;
+    const float rw = right - rx;
+    batch.drawRect(gpu::Layer::Ui, atlas, {rx - 4.0f, kPanelTop - 4.0f}, {rw + 8.0f, view.y - 60.0f - kPanelTop}, kPanel);
+    ui::drawText(batch, atlas, "LOADOUT", {rx, kPanelTop}, ui::kTextDim);
+    float y = kRowsTop;
+    for (std::size_t w = 0; w < kWeaponCount; ++w) {
+        const bool owned = p.owns(static_cast<WeaponType>(w));
+        ui::drawText(batch, atlas, kWeapons[w].name, {rx, y}, owned ? ui::kText : kDisabled);
+        const std::string_view ammo =
+            !owned ? std::string_view{"-"}
+            : p.reserve[w] < 0 ? fmt(buf, "{}", p.ammo[w])
+                               : fmt(buf, "{} + {}", p.ammo[w], p.reserve[w]);
+        ui::drawText(batch, atlas, ammo, {rx + rw - ui::textWidth(ammo), y}, owned ? ui::kText : kDisabled);
+        y += 10.0f;
+    }
+    ui::drawText(batch, atlas, "MAX HEALTH", {rx, y}, ui::kText);
+    {
+        const std::string_view hp = fmt(buf, "{}", p.maxHp);
+        ui::drawText(batch, atlas, hp, {rx + rw - ui::textWidth(hp), y}, ui::kHealth);
+    }
+
+    y += 20.0f;
+    if (st != nullptr) {
+        const auto roster = st->roster();
+        ui::drawText(batch, atlas, fmt(buf, "HOSTILES  {}", st->enemyCount()), {rx, y}, ui::kTextDim);
+        y += 10.0f;
+        for (std::size_t t = 0; t < kEnemyTypeCount; ++t) {
+            if (roster[t] == 0) continue;
+            const EnemyTuning& et = kEnemyTuning[t];
+            batch.draw(gpu::Layer::Ui, atlas, {sprites::kEnemyByType[t], {rx, y}, 0.0f, gpu::kWhite, {0.0f, 0.0f}});
+            ui::drawText(batch, atlas, et.label, {rx + 20.0f, y + 6.0f}, ui::kText);
+            ui::drawText(batch, atlas, fmt(buf, "X{}", roster[t]), {rx + 88.0f, y + 6.0f}, ui::kAccent);
+            const std::string_view bounty = fmt(buf, "${} EACH", et.bounty);
+            ui::drawText(batch, atlas, bounty, {rx + rw - ui::textWidth(bounty), y + 6.0f}, kMoney);
+            y += 17.0f;
+        }
+    }
+
+    // START STAGE.
+    {
+        const Rect& r = rects[kStartRow];
+        const bool hl = highlighted == kStartRow;
+        if (hl) batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kHighlight);
+        ui::drawTextCentered(batch, atlas, stage == 0 ? "START MISSION" : "START STAGE", cx, r.pos.y + 4.0f,
+                             hl ? ui::kAccent : ui::kText, 2);
+    }
+    ui::drawTextCentered(batch, atlas, "CLICK OR ENTER: BUY / START    ESC PAUSE", cx, view.y - 14.0f, ui::kTextDim);
+}
+
+} // namespace td

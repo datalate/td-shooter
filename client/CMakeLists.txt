@@ -6,6 +6,7 @@ add_executable(td_client
   src/hud.cpp
   src/input_mapper.cpp
   src/menu.cpp
+  src/shop.cpp
   src/text.cpp
   src/vfx.cpp
   src/visibility.cpp

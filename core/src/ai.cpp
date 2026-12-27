@@ -4,6 +4,7 @@
 #include "world_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -41,6 +42,7 @@ constexpr std::uint16_t kSearchTicks = 300;
 constexpr std::uint16_t kInvestigateMaxTicks = 600;
 constexpr float kArriveDist = 10.0f;
 constexpr float kPatrolRadius = 200.0f; // idle enemies further than this drift toward the fight
+constexpr float kHomeRadius = 40.0f;    // mission: idle enemies stay this close to where they were placed
 constexpr float kInvestigateSpeed = 0.65f; // of full speed
 constexpr float kTurnAlert = 9.0f;  // rad/s
 constexpr float kTurnCalm = 3.0f;
@@ -249,7 +251,12 @@ Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
 
     switch (e.state) {
     case AiState::Idle: {
-        if (target && length(target->pos - e.pos) > kPatrolRadius) {
+        if (mission_) {
+            // Placed guards: stroll around their post, head back when they wander off
+            // (or after investigating somewhere else).
+            const Vec2 toHome = e.home - e.pos;
+            if (lengthSq(toHome) > kHomeRadius * kHomeRadius) return normalizeOrZero(toHome) * t.wanderSpeed;
+        } else if (target && length(target->pos - e.pos) > kPatrolRadius) {
             // Far from the action: drift toward it (waves would stall otherwise),
             // facing the walking direction so they can be flanked.
             if (const Vec2 flow = flowDirection(e.pos); lengthSq(flow) > 0.0f) return flow * t.wanderSpeed;
@@ -378,8 +385,12 @@ void World::stepEnemies() {
             const float offset = t.bulletSpread * (rng_.nextFloat() + rng_.nextFloat() - 1.0f);
             const auto lifetime = static_cast<std::uint16_t>(t.shootRange * 1.8f / t.bulletSpeed * static_cast<float>(kTickRate));
             const float angle = e.aim + offset;
+            std::array<float, kMaxPellets> pellets{};
+            pellets[0] = angle;
+            for (std::uint8_t k = 1; k < t.pellets; ++k) pellets[k] = angle + t.pelletSpread * rng_.range(-1.0f, 1.0f);
             fireShot({.team = Team::Enemy,
                       .owner = kNoSlot,
+                      .weapon = t.weapon,
                       .origin = e.pos,
                       .muzzle = muzzle,
                       .angle = angle,
@@ -387,7 +398,7 @@ void World::stepEnemies() {
                       .lifetime = lifetime,
                       .damage = t.bulletDamage,
                       .knockback = 40.0f},
-                     std::span<const float>(&angle, 1));
+                     std::span<const float>(pellets.data(), t.pellets));
             --e.burstLeft;
             e.attackCooldown = e.burstLeft > 0 ? t.burstInterval
                                                : static_cast<std::uint16_t>(t.shootCooldown + rng_.next() % 40);

@@ -3,6 +3,7 @@
 // Authoritative game server: owns the World, talks to clients through a
 // Transport (ENet for dedicated servers, loopback for single player). SDL-free.
 
+#include "core/mission.hpp"
 #include "core/world.hpp"
 #include "net/protocol.hpp"
 #include "net/transport.hpp"
@@ -11,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,8 +25,11 @@ struct ServerConfig {
     std::size_t maxPlayers = World::kMaxPlayers;
     std::uint8_t snapshotInterval = 2; // ticks between snapshots (2 = 30 Hz)
     std::string mapName = "arena";
-    // Single player: honour Pause/Resume/Restart requests (Waves, one client).
+    // Single player: honour Pause/Resume/Restart requests (Waves/Mission, one client).
     bool allowRequests = false;
+    // Mission mode: overrides rules.mode and the map (stage maps come from the
+    // def); Welcome carries missionHash() and mapName should be the mission id.
+    std::optional<MissionDef> mission;
     std::function<void(std::string_view)> log; // optional
 };
 
@@ -72,7 +77,7 @@ private:
     void onPacket(Session& s, std::span<const std::byte> data);
     void onHello(Session& s, const net::Hello& hello);
     void onInput(Session& s, const net::InputMsg& msg);
-    void onRequest(const net::Request& req);
+    void onRequest(const Session& s, const net::Request& req);
     void gatherInputs();
     void recordEvents();
     void sendSnapshots();

@@ -8,11 +8,13 @@
 #include "gpu/renderer.hpp"
 #include "hud.hpp"
 #include "input_mapper.hpp"
+#include "mapio/mission.hpp"
 #include "mapio/tiled.hpp"
 #include "menu.hpp"
 #include "net/transport.hpp"
 #include "netclient/net_client.hpp"
 #include "netclient/view_state.hpp"
+#include "shop.hpp"
 #include "vfx.hpp"
 #include "visibility.hpp"
 #include "weapon_wheel.hpp"
@@ -96,19 +98,28 @@ private:
 
     bool parseArgs(int argc, char* argv[]);
     void loadMap();
+    void loadMissions();
     void startSinglePlayer();
+    void startMission(std::size_t index);
+    bool inMission() const noexcept { return mission_.has_value(); }
+    bool inShop() const noexcept;
+    void syncMissionState();
+    void updateCursor();
     void startOnline(const Endpoint& endpoint);
     void pollConnect();
-    void enterGame(std::unique_ptr<net::Transport> transport);
+    void enterGame(std::unique_ptr<net::Transport> transport, std::optional<std::uint64_t> mapHash = std::nullopt);
+    void panCamera();
     void endSession();
     void returnToMenu(Menu::Screen screen, std::string_view error = {});
     SDL_AppResult handleGameEvent(const SDL_Event& event);
     void iterateMenu(double frameSeconds);
     void drawConnecting(Vec2 viewSize);
-    void startLocalServer();
+    void startLocalServer(std::optional<MissionDef> mission = std::nullopt);
     void onRestarted();
     void handleSimEvent(const Event& e);
     void cycleWeapon(int step) noexcept;
+    bool ownsWeapon(std::size_t w) const noexcept;
+    Vec2 mouseVirtual() const noexcept;
     Vec2 listenerPos() const noexcept;
 
     void buildFrame(const SampledInput& in, float alpha, float frameDt);
@@ -132,6 +143,16 @@ private:
 
     Mode mode_ = Mode::Menu;
     Menu menu_;
+    std::vector<mapio::MissionInfo> missions_; // assets/missions.json
+
+    // Current mission (single player): the def (for the shop) and the stage maps.
+    // map_ is copy-assigned from maps[stage] when the stage changes.
+    std::optional<mapio::LoadedMission> mission_;
+    std::size_t missionIndex_ = 0;
+    std::uint32_t shownStage_ = 0;
+    bool missionSaved_ = false; // completion recorded in the prefs file
+    Shop shop_;
+    bool cursorVisible_ = true;
     float menuTime_ = 0.0f; // drives the background pan
 
     // Launch options.

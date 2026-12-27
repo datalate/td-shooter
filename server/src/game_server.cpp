@@ -20,8 +20,14 @@ GameServer::GameServer(net::Transport& transport, Tilemap map, ServerConfig conf
     : transport_(transport), config_(std::move(config)), world_(config_.seed, config_.rules) {
     config_.maxPlayers = std::clamp<std::size_t>(config_.maxPlayers, 1, World::kMaxPlayers);
     config_.snapshotInterval = std::max<std::uint8_t>(config_.snapshotInterval, 1);
-    mapHash_ = map.contentHash();
-    world_.setMap(std::move(map));
+    if (config_.mission) {
+        mapHash_ = missionHash(*config_.mission);
+        world_.setMission(std::move(*config_.mission));
+        config_.mission.reset();
+    } else {
+        mapHash_ = map.contentHash();
+        world_.setMap(std::move(map));
+    }
     sessions_.reserve(World::kMaxPlayers * 2);
     eventHistory_.resize(kEventHistory);
     snapshot_.players.reserve(World::kMaxPlayers);
@@ -138,7 +144,7 @@ void GameServer::onPacket(Session& s, std::span<const std::byte> data) {
     }
     case net::MsgType::Request: {
         net::Request req;
-        if (s.joined && net::decode(data, req)) onRequest(req);
+        if (s.joined && net::decode(data, req)) onRequest(s, req);
         break;
     }
     default: break; // server-to-client types or garbage: ignore
@@ -215,17 +221,34 @@ void GameServer::onInput(Session& s, const net::InputMsg& msg) {
         s.viewLag = std::min<Tick>(newestInMsg - msg.viewTick, 4u * World::kMaxRewindTicks);
 }
 
-void GameServer::onRequest(const net::Request& req) {
-    if (!config_.allowRequests || world_.rules().mode != GameMode::Waves || playerCount() != 1) return;
+void GameServer::onRequest(const Session& s, const net::Request& req) {
+    const GameMode mode = world_.rules().mode;
+    if (mode == GameMode::Mission) {
+        // Shop requests work for any player (co-op ready); Ready starts the stage
+        // (later in co-op: once everyone is ready).
+        if (req.kind == net::RequestKind::Buy) {
+            if (req.arg < static_cast<std::uint8_t>(ShopItem::Count)) world_.buy(s.slot, static_cast<ShopItem>(req.arg));
+            return;
+        }
+        if (req.kind == net::RequestKind::Ready) {
+            world_.startStage();
+            return;
+        }
+    }
+    const bool singlePlayer = config_.allowRequests && playerCount() == 1;
+    if (!singlePlayer || (mode != GameMode::Waves && mode != GameMode::Mission)) return;
     switch (req.kind) {
     case net::RequestKind::Pause: paused_ = true; break;
     case net::RequestKind::Resume: paused_ = false; break;
     case net::RequestKind::Restart:
         if (world_.gameOver()) {
-            world_.restartWaves();
+            if (mode == GameMode::Mission) world_.restartMission();
+            else world_.restartWaves();
             paused_ = false;
         }
         break;
+    case net::RequestKind::Buy:
+    case net::RequestKind::Ready: break;
     }
 }
 
@@ -297,6 +320,7 @@ void GameServer::sendSnapshots() {
     snap.phase = world_.matchPhase();
     snap.phaseTicks = world_.phaseTicks();
     snap.wave = static_cast<std::uint16_t>(std::min<std::uint32_t>(world_.wave(), 0xffff));
+    snap.stage = static_cast<std::uint8_t>(std::min<std::uint32_t>(world_.stage(), 0xff));
     snap.enemiesRemaining =
         static_cast<std::uint16_t>(std::min<std::uint32_t>(world_.enemiesAlive() + world_.enemiesPendingSpawn(), 0xffff));
     snap.players.clear();

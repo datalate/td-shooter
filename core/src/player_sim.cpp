@@ -19,26 +19,28 @@ void startReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept {
     out.push({EventType::ReloadStarted, Team::Player, p.id, p.pos, {}, p.reloadEmpty ? 1 : 0, p.weapon});
 }
 
-// One reload step finished.
+// One reload step finished. Rounds come out of the spare ammo (infinite outside missions).
 void advanceReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept {
     if (!w.shellFed()) {
         // Tactical reload keeps the chambered round: magazine + 1.
-        p.mag() = p.reloadEmpty ? w.magazine : w.magazine + 1;
+        const std::int32_t target = p.reloadEmpty ? w.magazine : w.magazine + 1;
+        if (target > p.mag()) p.mag() += p.takeSpare(target - p.mag());
         out.push({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, p.reloadEmpty ? 1 : 0, p.weapon});
         p.reloadEmpty = false;
         return;
     }
     // Shell-fed: every step adds one shell.
+    const std::int32_t got = p.takeSpare(1);
     if (p.reloadEmpty) {
         // Port load: the shell went straight into the chamber, action closed. Ready to fire.
-        p.mag() = 1;
+        p.mag() = got;
         p.reloadEmpty = false;
         out.push({EventType::ReloadFinished, Team::Player, p.id, p.pos, {}, 1, p.weapon});
     } else {
-        ++p.mag();
+        p.mag() += got;
         out.push({EventType::ShellLoaded, Team::Player, p.id, p.pos, {}, p.mag(), p.weapon});
     }
-    if (p.mag() < w.magazine) p.reloadTicks = p.reloadTotal = w.shellTicks;
+    if (p.mag() < w.magazine && p.spare() != 0) p.reloadTicks = p.reloadTotal = w.shellTicks;
     else p.reloadTotal = 0;
 }
 
@@ -48,7 +50,7 @@ void stepWeapon(Player& p, const PlayerInput& in, Tick tick, std::uint64_t seed,
     if (!trigger) p.triggerReleased = true;
 
     // Weapon switch: drops any reload in progress, then the new weapon has to be drawn.
-    if (in.weapon < kWeaponCount && in.weapon != static_cast<std::uint8_t>(p.weapon)) {
+    if (in.weapon != static_cast<std::uint8_t>(p.weapon) && p.owns(in.weapon)) {
         p.weapon = static_cast<WeaponType>(in.weapon);
         p.switchTicks = weaponDef(p.weapon).drawTicks;
         p.reloadTicks = p.reloadTotal = 0;
@@ -82,9 +84,17 @@ void stepWeapon(Player& p, const PlayerInput& in, Tick tick, std::uint64_t seed,
         p.reloadTicks = p.reloadTotal = 0;
     }
 
-    const bool wantsReload = in.has(InputButton::Reload) && p.mag() < w.capacity();
-    if (wantsReload || (trigger && p.mag() <= 0 && p.fireCooldown == 0)) {
+    const bool hasSpare = p.spare() != 0;
+    const bool wantsReload = in.has(InputButton::Reload) && p.mag() < w.capacity() && hasSpare;
+    const bool empty = trigger && p.mag() <= 0 && p.fireCooldown == 0;
+    if (wantsReload || (empty && hasSpare)) {
         startReload(p, w, out);
+        return;
+    }
+    if (empty) {
+        // Out of ammo altogether: one click per trigger pull.
+        if (p.triggerReleased) out.push({EventType::DryFire, Team::Player, p.id, p.pos, {}, 0, p.weapon});
+        p.triggerReleased = false;
         return;
     }
 

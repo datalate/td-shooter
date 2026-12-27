@@ -6,21 +6,32 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace td {
 
-// Main menu: single player, or multiplayer with an address (host[:port]) and
-// name field. Event-driven; draws on the UI layer in virtual pixels. Remembers
-// the last address and name in a small prefs file.
+// Main menu: missions (mission select), survival (endless waves), or
+// multiplayer with an address (host[:port]) and name field. Event-driven; draws
+// on the UI layer in virtual pixels. Remembers the last address and name and the
+// completed missions in a small prefs file.
 class Menu {
 public:
-    enum class Action : std::uint8_t { None, SinglePlayer, Connect, Quit };
-    enum class Screen : std::uint8_t { Main, Multiplayer };
+    enum class Action : std::uint8_t { None, StartMission, SinglePlayer, Connect, Quit };
+    enum class Screen : std::uint8_t { Main, Missions, Multiplayer };
+
+    struct MissionEntry {
+        std::string id;
+        std::string name;
+        std::string description;
+        std::size_t stages = 0;
+    };
+    static constexpr std::size_t kMaxMissions = 8;
 
     // Loads the prefs file. The name comes from (in order) `cliName` (--name),
     // the prefs file, then `defaultName`.
@@ -37,11 +48,18 @@ public:
     void draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 mouseVirtual) const;
 
     void setError(std::string_view text);
+    // The mission list (at most kMaxMissions are shown).
+    void setMissions(std::vector<MissionEntry> missions);
+    // Valid after Action::StartMission: index into the mission list.
+    std::size_t missionIndex() const noexcept { return missionIndex_; }
+    // Records a completed mission and saves the prefs file.
+    void markCompleted(std::string_view id);
+    bool completed(std::string_view id) const noexcept;
     // Valid after Action::Connect.
     const Endpoint& endpoint() const noexcept { return endpoint_; }
     std::string_view name() const noexcept { return name_.view(); }
 
-    // Writes the current address and name to the prefs file.
+    // Writes the current address, name and completed missions to the prefs file.
     void savePrefs() const;
 
 private:
@@ -62,10 +80,14 @@ private:
             return p.x >= pos.x && p.y >= pos.y && p.x < pos.x + size.x && p.y < pos.y + size.y;
         }
     };
-    // Main: 0 single player, 1 multiplayer, 2 quit.
+    // Main: 0 missions, 1 survival, 2 multiplayer, 3 quit.
+    // Missions: 0..n-1 the missions, n back.
     // Multiplayer: 0 address, 1 name, 2 connect, 3 back.
-    static constexpr std::size_t kMaxItems = 4;
-    std::size_t itemCount() const noexcept { return screen_ == Screen::Main ? 3 : 4; }
+    static constexpr std::size_t kMaxItems = kMaxMissions + 1;
+    std::size_t missionCount() const noexcept { return std::min(missions_.size(), kMaxMissions); }
+    std::size_t itemCount() const noexcept {
+        return screen_ == Screen::Missions ? missionCount() + 1 : 4;
+    }
     bool isField(std::size_t item) const noexcept { return screen_ == Screen::Multiplayer && item < 2; }
     std::array<Rect, kMaxItems> layout(Vec2 view) const noexcept;
     int hit(Vec2 mouse, Vec2 view) const noexcept;
@@ -83,6 +105,9 @@ private:
     bool nameEdited_ = false;
     std::string savedName_; // the prefs file's name, kept when --name overrides it
     std::string error_;
+    std::vector<MissionEntry> missions_;
+    std::vector<std::string> completed_; // mission ids
+    std::size_t missionIndex_ = 0;
     Endpoint endpoint_;
     SDL_Window* window_ = nullptr;
     float time_ = 0.0f;

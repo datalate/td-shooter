@@ -23,6 +23,17 @@ std::string objectKind(const json& obj) {
     return {};
 }
 
+// A custom property's value, or null.
+const json* property(const json& obj, std::string_view name) {
+    auto props = obj.find("properties");
+    if (props == obj.end() || !props->is_array()) return nullptr;
+    for (const json& prop : *props)
+        if (prop.value("name", "") == name) {
+            if (auto v = prop.find("value"); v != prop.end()) return &*v;
+        }
+    return nullptr;
+}
+
 std::expected<MapData, std::string> parse(const json& root) {
     if (root.value("orientation", "") != "orthogonal") return std::unexpected("map must be orthogonal");
     if (root.value("infinite", false)) return std::unexpected("infinite maps are not supported");
@@ -89,6 +100,15 @@ std::expected<MapData, std::string> parse(const json& root) {
                     out.tilemap.addPlayerSpawn(p);
                 }
                 else if (kind == "enemy_spawn") out.tilemap.addEnemySpawn(p);
+                else if (kind == "enemy") {
+                    const json* typeProp = property(obj, "enemy");
+                    const std::string key = typeProp && typeProp->is_string() ? typeProp->get<std::string>() : "grunt";
+                    const std::optional<EnemyType> enemyType = enemyTypeFromKey(key);
+                    if (!enemyType) return std::unexpected(std::format("unknown enemy type '{}'", key));
+                    const json* facingProp = property(obj, "facing");
+                    const float degrees = facingProp && facingProp->is_number() ? facingProp->get<float>() : 0.0f;
+                    out.enemies.push_back({*enemyType, p, degrees * (3.14159265f / 180.0f)});
+                }
             }
         }
     }
@@ -112,6 +132,12 @@ std::expected<MapData, std::string> parse(const json& root) {
 }
 
 } // namespace
+
+std::optional<EnemyType> enemyTypeFromKey(std::string_view key) noexcept {
+    for (std::size_t i = 0; i < kEnemyTypeCount; ++i)
+        if (key == kEnemyTuning[i].key) return static_cast<EnemyType>(i);
+    return std::nullopt;
+}
 
 std::expected<MapData, std::string> parseTiledMap(std::string_view text) {
     const json root = json::parse(text, nullptr, /*allow_exceptions=*/false);

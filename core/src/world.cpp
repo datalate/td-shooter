@@ -56,6 +56,14 @@ EntityId World::addPlayer() {
         p = Player{};
         p.id = id;
         p.active = true;
+        if (mission_) {
+            giveMissionLoadout(p);
+            // Between stages: spawned when the next stage starts.
+            if (phase_ == MatchPhase::Shop || phase_ == MatchPhase::MissionComplete) {
+                p.pos = p.prevPos = map_.spawnPoint();
+                return p.id;
+            }
+        }
         spawnPlayer(p);
         return p.id;
     }
@@ -70,17 +78,34 @@ void World::removePlayer(std::uint32_t slot) {
 }
 
 void World::spawnPlayer(Player& p) {
+    const Player old = p;
     const EntityId id = p.id;
-    const std::uint32_t kills = p.kills;
-    const std::uint32_t deaths = p.deaths;
     p = Player{};
     p.id = id;
     p.active = true;
     p.alive = true;
-    p.kills = kills;
-    p.deaths = deaths;
-    p.hp = playerTuning_.maxHp;
-    for (std::size_t w = 0; w < kWeaponCount; ++w) p.ammo[w] = kWeapons[w].magazine;
+    p.kills = old.kills;
+    p.deaths = old.deaths;
+    if (mission_) {
+        // The loadout carries over between stages; health is topped up.
+        p.money = old.money;
+        p.maxHp = old.maxHp;
+        p.hpUpgrades = old.hpUpgrades;
+        p.ownedMask = old.ownedMask;
+        p.reserve = old.reserve;
+        p.ammo = old.ammo;
+        p.weapon = old.weapon;
+        if (!p.owns(p.weapon))
+            for (std::size_t w = 0; w < kWeaponCount; ++w)
+                if (p.owns(static_cast<WeaponType>(w))) {
+                    p.weapon = static_cast<WeaponType>(w);
+                    break;
+                }
+    } else {
+        p.maxHp = playerTuning_.maxHp;
+        for (std::size_t w = 0; w < kWeaponCount; ++w) p.ammo[w] = kWeapons[w].magazine;
+    }
+    p.hp = p.maxHp;
     p.pos = p.prevPos = pickSpawn(id.index);
     p.aim = p.pos.x < map_.sizePixels().x * 0.5f ? 0.0f : 3.14159265f; // face into the map
     if (rules_.mode == GameMode::Deathmatch) p.spawnProtectTicks = rules_.spawnProtectTicks;
@@ -117,12 +142,16 @@ Vec2 World::pickSpawn(std::uint32_t forSlot) {
     return spawns[best];
 }
 
-void World::restartWaves() {
+void World::clearEnemies() noexcept {
     for (Enemy& e : enemies_) e.alive = false;
     freeEnemySlots_.clear();
     for (std::uint32_t i = 0; i < kMaxEnemies; ++i) freeEnemySlots_.push_back(static_cast<std::uint32_t>(kMaxEnemies) - 1 - i);
     enemiesAlive_ = 0;
     projectiles_.clear();
+}
+
+void World::restartWaves() {
+    clearEnemies();
     wave_ = 0;
     spawnQueue_ = 0;
     spawnTimer_ = 0;
@@ -141,6 +170,10 @@ std::uint32_t World::roundTicksLeft() const noexcept {
 }
 
 void World::stepMatch() {
+    if (mission_) {
+        stepMission();
+        return;
+    }
     if (rules_.mode != GameMode::Deathmatch) return;
     if (phase_ == MatchPhase::Intermission) {
         if (phaseTicks_ > 0) --phaseTicks_;
@@ -199,7 +232,7 @@ EntityId World::spawnEnemy(EnemyType type, Vec2 pos, std::optional<float> facing
     e.type = type;
     e.alive = true;
     e.hp = e.tuning().hp;
-    e.pos = e.prevPos = e.lastSeen = pos;
+    e.pos = e.prevPos = e.lastSeen = e.home = pos;
     e.strafeSign = (rng_.next() & 1u) ? 1 : -1;
     const float randomFacing = rng_.range(-3.14159265f, 3.14159265f);
     e.aim = e.lookAngle = facing.value_or(randomFacing);
@@ -210,15 +243,16 @@ EntityId World::spawnEnemy(EnemyType type, Vec2 pos, std::optional<float> facing
 }
 
 void World::step(std::span<const PlayerInput> inputs) {
-    events_.clear();
+    // Drop the last step's events; keep those emitted since (startStage(), buy()).
+    events_.erase(events_.begin(), events_.begin() + static_cast<std::ptrdiff_t>(stepEventsEnd_));
 
     const std::size_t n = std::min(inputs.size(), players_.size());
     for (std::size_t i = 0; i < players_.size(); ++i) {
         Player& p = players_[i];
         p.prevPos = p.pos;
         if (!p.active || !p.alive) continue;
-        // Intermission freezes everyone: inputs are ignored (players coast to a stop).
-        const bool frozen = phase_ != MatchPhase::Playing;
+        // Intermission etc. freeze everyone: inputs are ignored (players coast to a stop).
+        const bool frozen = phaseFreezesPlayers(phase_);
         stepPlayer(p, (i < n && !frozen) ? inputs[i] : PlayerInput{});
     }
 
@@ -232,10 +266,15 @@ void World::step(std::span<const PlayerInput> inputs) {
 
     ++tick_;
     recordPlayerHistory();
+    stepEventsEnd_ = events_.size();
 }
 
 bool World::gameOver() const noexcept {
-    if (rules_.mode != GameMode::Waves) return false;
+    if (mission_) {
+        if (phase_ != MatchPhase::Playing) return false;
+    } else if (rules_.mode != GameMode::Waves) {
+        return false;
+    }
     bool any = false;
     for (const Player& p : players_) {
         if (!p.active) continue;
@@ -243,6 +282,148 @@ bool World::gameOver() const noexcept {
         if (p.alive) return false;
     }
     return any;
+}
+
+// ---- Mission -------------------------------------------------------------------
+
+namespace {
+constexpr std::uint16_t kStageClearedTicks = 150;     // "stage clear" pause before the shop
+constexpr std::uint16_t kRandomSpawnMinTiles = 12;    // path distance from the players
+constexpr std::uint16_t kRandomSpawnFallbackTiles = 5; // small maps: accept closer after a while
+constexpr float kRandomSpawnSpacing = 16.0f;          // px between enemies
+} // namespace
+
+void World::setMission(MissionDef mission) {
+    if (mission.stages.empty()) return;
+    mission_ = std::move(mission);
+    rules_.mode = GameMode::Mission;
+    wavesEnabled_ = false;
+    restartMission();
+}
+
+void World::giveMissionLoadout(Player& p) const noexcept {
+    const MissionDef& m = *mission_;
+    p.money = m.startMoney;
+    p.maxHp = p.hp = m.startHp;
+    p.hpUpgrades = 0;
+    p.ownedMask = m.startOwned;
+    p.reserve = m.startReserve;
+    bool picked = false;
+    for (std::size_t w = 0; w < kWeaponCount; ++w) {
+        const bool owned = p.owns(static_cast<WeaponType>(w));
+        p.ammo[w] = owned ? kWeapons[w].magazine : 0;
+        if (owned && !picked) {
+            p.weapon = static_cast<WeaponType>(w);
+            picked = true;
+        }
+    }
+}
+
+void World::restartMission() {
+    if (!mission_) return;
+    stage_ = 0;
+    for (Player& p : players_) {
+        if (!p.active) continue;
+        p.kills = p.deaths = 0;
+        giveMissionLoadout(p);
+    }
+    enterShop();
+}
+
+void World::enterShop() {
+    const StageDef& stage = mission_->stages[stage_];
+    setMap(stage.map);
+    clearEnemies();
+    for (Player& p : players_) {
+        if (!p.active) continue;
+        p.alive = false;
+        p.vel = {};
+        p.pos = p.prevPos = map_.spawnPoint();
+        p.reloadTicks = p.reloadTotal = 0;
+        p.reloadEmpty = false;
+    }
+    for (PlayerHistory& h : history_) h.aliveMask = 0;
+    phase_ = MatchPhase::Shop;
+    phaseTicks_ = 0;
+}
+
+bool World::startStage() {
+    if (!mission_ || phase_ != MatchPhase::Shop) return false;
+    phase_ = MatchPhase::Playing;
+    phaseTicks_ = 0;
+    for (Player& p : players_)
+        if (p.active) spawnPlayer(p);
+    spawnStageEnemies(mission_->stages[stage_]);
+    emit({EventType::StageStarted, Team::Player, {}, {}, {}, static_cast<std::int32_t>(stage_)});
+    return true;
+}
+
+void World::spawnStageEnemies(const StageDef& stage) {
+    for (const EnemyPlacement& e : stage.placed) spawnEnemy(e.type, e.pos, e.facing);
+
+    // Random spawns: floor tiles far enough (by path) from the players, never in
+    // walls or unreachable pockets, spaced apart.
+    rebuildFlowField();
+    const auto tileCount = static_cast<std::uint32_t>(flowField_.size());
+    if (tileCount == 0) return;
+    const int w = map_.width();
+    for (const RandomSpawn& rs : stage.random) {
+        for (std::uint16_t n = 0; n < rs.count; ++n) {
+            for (int attempt = 0; attempt < 256; ++attempt) {
+                const std::uint32_t idx = rng_.next() % tileCount;
+                const std::uint16_t dist = flowField_[idx];
+                const std::uint16_t minDist = attempt < 160 ? kRandomSpawnMinTiles : kRandomSpawnFallbackTiles;
+                if (dist == 0xffff || dist < minDist) continue;
+                const Vec2 pos{(static_cast<float>(static_cast<int>(idx) % w) + 0.5f) * kTileSize,
+                               (static_cast<float>(static_cast<int>(idx) / w) + 0.5f) * kTileSize};
+                bool crowded = false;
+                for (const Enemy& o : enemies_)
+                    if (o.alive && lengthSq(o.pos - pos) < kRandomSpawnSpacing * kRandomSpawnSpacing) crowded = true;
+                if (crowded) continue;
+                spawnEnemy(rs.type, pos);
+                break;
+            }
+        }
+    }
+}
+
+bool World::buy(std::uint32_t slot, ShopItem item) {
+    if (!mission_ || phase_ != MatchPhase::Shop || slot >= players_.size()) return false;
+    Player& p = players_[slot];
+    if (!p.active || !applyPurchase(p, item)) return false;
+    emit({EventType::Purchased, Team::Player, p.id, p.pos, {}, static_cast<std::int32_t>(item)});
+    return true;
+}
+
+void World::stepMission() {
+    switch (phase_) {
+    case MatchPhase::Playing: {
+        ++phaseTicks_;
+        bool anyAlive = false;
+        for (const Player& p : players_) anyAlive = anyAlive || (p.active && p.alive);
+        if (enemiesAlive_ == 0 && anyAlive) {
+            phase_ = MatchPhase::StageCleared;
+            phaseTicks_ = kStageClearedTicks;
+            emit({EventType::StageCleared, Team::Player, {}, {}, {}, static_cast<std::int32_t>(stage_)});
+        }
+        break;
+    }
+    case MatchPhase::StageCleared:
+        if (phaseTicks_ > 0) --phaseTicks_;
+        if (phaseTicks_ > 0) break;
+        if (stage_ + 1 >= mission_->stages.size()) {
+            phase_ = MatchPhase::MissionComplete;
+            emit({EventType::MissionComplete, Team::Player, {}, {}, {}, static_cast<std::int32_t>(stage_)});
+        } else {
+            ++stage_;
+            enterShop();
+        }
+        break;
+    case MatchPhase::Shop:
+    case MatchPhase::MissionComplete:
+    case MatchPhase::Intermission:
+        break;
+    }
 }
 
 std::uint64_t World::stateHash() const noexcept {
@@ -258,6 +439,8 @@ std::uint64_t World::stateHash() const noexcept {
     hashI(h, static_cast<int>(phase_));
     hashI(h, phaseTicks_);
     hashI(h, nextProjectileId_);
+    hashI(h, mission_.has_value());
+    hashI(h, stage_);
     for (const Player& p : players_) {
         if (!p.active) continue;
         hashI(h, p.id.index);
@@ -282,6 +465,11 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, p.deaths);
         hashI(h, p.respawnTicks);
         hashI(h, p.spawnProtectTicks);
+        hashI(h, p.money);
+        hashI(h, p.maxHp);
+        hashI(h, p.hpUpgrades);
+        hashI(h, p.ownedMask);
+        for (const std::int32_t r : p.reserve) hashI(h, r);
     }
     for (const Enemy& e : enemies_) {
         if (!e.alive) continue;
@@ -298,6 +486,7 @@ std::uint64_t World::stateHash() const noexcept {
         hashF(h, e.lookAngle);
         hashF(h, e.awareness);
         hashV(h, e.lastSeen);
+        hashV(h, e.home);
         hashI(h, e.stateTicks);
         hashI(h, e.aggroTicks);
         hashI(h, e.noticing);

@@ -21,7 +21,7 @@
 namespace td::net {
 
 inline constexpr std::uint32_t kProtocolMagic = 0x48534454u; // "TDSH"
-inline constexpr std::uint16_t kProtocolVersion = 2;
+inline constexpr std::uint16_t kProtocolVersion = 3;
 inline constexpr std::uint16_t kDefaultPort = 27015;
 inline constexpr std::size_t kMaxNameLen = 16;
 inline constexpr std::size_t kMaxMapNameLen = 64;
@@ -79,10 +79,12 @@ struct PlayerLeft {
     std::uint8_t slot = 0;
 };
 
-// Single-player (Waves, one local client) only; the server ignores these otherwise.
-enum class RequestKind : std::uint8_t { Pause, Resume, Restart };
+// Pause/Resume/Restart: single player (Waves or Mission, one local client) only.
+// Buy (arg = ShopItem) and Ready (start the stage): Mission mode, Shop phase.
+enum class RequestKind : std::uint8_t { Pause, Resume, Restart, Buy, Ready };
 struct Request {
     RequestKind kind = RequestKind::Pause;
+    std::uint8_t arg = 0;
 };
 
 // The client's inputs for ticks firstTick .. firstTick+count-1 (the newest last).
@@ -102,7 +104,7 @@ void quantizeInput(PlayerInput& in) noexcept;
 
 // SnapshotFlags
 inline constexpr std::uint8_t kSnapPaused = 1u << 0;
-inline constexpr std::uint8_t kSnapGameOver = 1u << 1; // Waves: everyone is dead
+inline constexpr std::uint8_t kSnapGameOver = 1u << 1; // Waves/Mission: everyone is dead
 
 // NetPlayerFlags
 inline constexpr std::uint8_t kPlayerAlive = 1u << 0;
@@ -165,6 +167,7 @@ struct Snapshot {
     std::uint32_t phaseTicks = 0;
     std::uint16_t wave = 0;
     std::uint16_t enemiesRemaining = 0; // alive + pending spawn
+    std::uint8_t stage = 0;             // Mission: current stage index
     bool hasLocal = false;
     Player local; // full precision: exact reconciliation
     std::vector<NetPlayer> players; // every active player, including the local one

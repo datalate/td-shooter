@@ -26,8 +26,9 @@ float lerpAngle(float a, float b, float t) noexcept {
 
 } // namespace
 
-NetClient::NetClient(std::unique_ptr<net::Transport> transport, const Tilemap& map, std::string_view name)
-    : transport_(std::move(transport)), map_(map) {
+NetClient::NetClient(std::unique_ptr<net::Transport> transport, const Tilemap& map, std::string_view name,
+                     std::optional<std::uint64_t> expectedMapHash)
+    : transport_(std::move(transport)), map_(map), expectedMapHash_(expectedMapHash) {
     name_.set(name);
     for (net::Snapshot& s : ring_) {
         s.players.reserve(World::kMaxPlayers);
@@ -65,9 +66,9 @@ void NetClient::disconnect() {
     fail("disconnected");
 }
 
-void NetClient::request(net::RequestKind kind) {
+void NetClient::request(net::RequestKind kind, std::uint8_t arg) {
     if (state_ != ConnectionState::Connected) return;
-    net::encode(net::Request{kind}, buffer_);
+    net::encode(net::Request{kind, arg}, buffer_);
     transport_->send(0, net::Channel::Reliable, buffer_);
 }
 
@@ -174,7 +175,7 @@ void NetClient::onPacket(std::span<const std::byte> data) {
 }
 
 void NetClient::onWelcome(const net::Welcome& w) {
-    if (w.mapHash != map_.contentHash()) {
+    if (w.mapHash != expectedMapHash_.value_or(map_.contentHash())) {
         transport_->disconnect(0);
         fail("server runs a different map");
         return;
@@ -305,7 +306,7 @@ void NetClient::predictTicks(const PlayerInput& rawInput) {
     net::quantizeInput(input); // simulate exactly what the server will receive
 
     const net::Snapshot* snap = latest();
-    const bool frozen = snap && snap->phase != MatchPhase::Playing;
+    const bool frozen = snap && phaseFreezesPlayers(snap->phase);
     PlayerSimOutput out;
     while (static_cast<double>(prediction_.nextTick()) <= predTime_) {
         prediction_.step(input, frozen, welcome_.matchSeed, map_, tuning_, out);
@@ -478,6 +479,7 @@ void NetClient::buildView(ViewState& v) {
     v.phaseTicks = newest->phaseTicks;
     v.wave = newest->wave;
     v.enemiesRemaining = newest->enemiesRemaining;
+    v.stage = newest->stage;
     v.paused = (newest->flags & net::kSnapPaused) != 0;
     v.gameOver = (newest->flags & net::kSnapGameOver) != 0;
 
