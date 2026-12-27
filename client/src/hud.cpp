@@ -1,5 +1,6 @@
 #include "hud.hpp"
 
+#include "core/pickups.hpp"
 #include "core/weapons.hpp"
 #include "text.hpp"
 #include "ui_style.hpp"
@@ -17,6 +18,7 @@ namespace {
 using ui::kAccent;
 using ui::kDanger;
 using ui::kHealth;
+using ui::kOverheal;
 using ui::kText;
 using ui::kTextDim;
 constexpr float kKillFeedSeconds = 6.0f;
@@ -324,11 +326,20 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
             const gpu::Color barColor = frac <= 0.3f ? kDanger : kHealth;
             const float bump = std::round(hpPulse_ * -2.0f);
             constexpr float kBarW = 64.0f;
-            ui::drawText(batch, atlas, fmt(buf, "{}", hp), {6.0f, bottom - 16.0f + bump}, frac <= 0.3f ? kDanger : kText, 2);
+            ui::drawText(batch, atlas, fmt(buf, "{}", hp), {6.0f, bottom - 16.0f + bump},
+                         frac <= 0.3f ? kDanger : hp > maxHp ? kOverheal : kText, 2);
             ui::drawText(batch, atlas, "HP", {6.0f + ui::textWidth(fmt(buf, "{}", hp), 2) + 3.0f, bottom - 11.0f},
                          kTextDim);
             batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {kBarW, 3.0f}, {20, 20, 18, 200});
-            batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {std::round(kBarW * frac), 3.0f}, barColor);
+            batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f}, {std::round(kBarW * std::min(frac, 1.0f)), 3.0f},
+                           barColor);
+            // Medkit overheal (past maxHp, up to medkitHpCap): a second bar over the full one.
+            if (hp > maxHp) {
+                const float over = static_cast<float>(hp - maxHp) /
+                                   static_cast<float>(std::max(1, medkitHpCap(maxHp) - maxHp));
+                batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f},
+                               {std::round(kBarW * std::min(over, 1.0f)), 3.0f}, kOverheal);
+            }
         }
 
         drawWeapon(batch, atlas, p, view);

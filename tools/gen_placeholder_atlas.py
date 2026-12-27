@@ -12,7 +12,7 @@ Layout (cell = 16x16 px, atlas = 128x128):
   row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle),
          heavy (armoured enemy), shotgunner (enemy with a pump shotgun),
          gunman (enemy with a pistol)
-  row 7: pickups (sprites::kPickupByType): M4, Glock, M870, 5.56 can, 9 mm box,
+  row 7: pickups (sprites::kPickupByType): weapon crate, (2 free cells), 5.56 can, 9 mm box,
          12 ga box, medkit; cell (7,7) is the white cell
   (32,48): 3x3 bullet hole decal
   y=32..43: 3x5 bitmap font, ASCII 32..95 in 4x6 cells, 32 glyphs per row
@@ -476,7 +476,7 @@ def write_png(path, pixels):
 
 
 # Row 7: map pickups, drawn as seen from above lying on the floor (dark outline so
-# they read on any tile). Order = PickupType.
+# they read on any tile). Cells 1-2 are free (all guns share the crate in cell 0).
 for cx in range(7):
     assert all(img[112 + y][cx * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 7 is taken"
 
@@ -497,48 +497,26 @@ def outline_cell(cx, cy, c=(14, 14, 14, 255)):
                 put(cx, cy, x + dx, y + dy, c)
 
 
-GUN = (52, 54, 56, 255)
-GUN_HI = (96, 98, 100, 255)
-# M4: receiver, barrel, stock, magazine and a carry handle highlight.
+# Weapon crate (every gun pickup; the world label says which): long wooden
+# case with plank seams, two steel bands, rope handles and a stencil.
+CRATE = (126, 90, 52, 255)
+CRATE_HI = (156, 116, 70, 255)
+CRATE_SEAM = (88, 60, 34, 255)
+BAND = (70, 72, 74, 255)
+box(0, 7, 2, 4, 13, 11, CRATE)
 for x in range(2, 14):
-    put(0, 7, x, 7, GUN)
-for x in range(4, 10):
-    put(0, 7, x, 6, GUN)
-    put(0, 7, x, 8, GUN)
-for x in range(1, 4):
-    put(0, 7, x, 8, GUN)
-put(0, 7, 1, 9, GUN)
-for y in range(9, 12):
-    put(0, 7, 8, y, GUN)
-    put(0, 7, 9, y - 1 if y == 11 else y, GUN)
-for x in range(5, 9):
-    put(0, 7, x, 6, GUN_HI)
-outline_cell(0, 7)
-# Glock: short slide and grip.
-for x in range(5, 11):
-    put(1, 7, x, 6, GUN)
-    put(1, 7, x, 7, GUN)
-for y in range(8, 11):
-    put(1, 7, 6, y, GUN)
-    put(1, 7, 7, y, GUN)
-for x in range(6, 10):
-    put(1, 7, x, 6, GUN_HI)
-outline_cell(1, 7)
-# M870: long barrel over the tube, wooden fore-end and stock.
-WOOD = (120, 78, 42, 255)
-WOOD_HI = (156, 106, 60, 255)
-for x in range(4, 15):
-    put(2, 7, x, 7, GUN)
-for x in range(7, 15):
-    put(2, 7, x, 8, GUN_HI if x % 3 else GUN)
-for x in range(9, 13):
-    put(2, 7, x, 8, WOOD)
-    put(2, 7, x, 9, WOOD)
-for x in range(1, 5):
-    put(2, 7, x, 8, WOOD)
-    put(2, 7, x, 7 if x < 3 else 8, WOOD_HI if x == 2 else WOOD)
-put(2, 7, 1, 9, WOOD)
-outline_cell(2, 7)
+    put(0, 7, x, 4, CRATE_HI)
+    put(0, 7, x, 7, CRATE_SEAM)  # plank seams
+    put(0, 7, x, 9, CRATE_SEAM)
+for y in range(4, 12):
+    put(0, 7, 4, y, BAND)
+    put(0, 7, 11, y, BAND)
+for x in range(6, 10):  # stencil
+    put(0, 7, x, 6, (40, 34, 26, 255))
+put(0, 7, 1, 7, (196, 178, 132, 255))  # rope handles
+put(0, 7, 1, 8, (196, 178, 132, 255))
+put(0, 7, 14, 7, (196, 178, 132, 255))
+put(0, 7, 14, 8, (196, 178, 132, 255))
 # 5.56 ammo can: olive steel with a lid seam, latch and yellow stencil.
 box(3, 7, 3, 5, 12, 10, (78, 88, 52, 255))
 for x in range(3, 13):

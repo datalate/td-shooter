@@ -86,17 +86,24 @@ std::size_t wi(WeaponType w) { return static_cast<std::size_t>(w); }
 
 // ---- applyPickup ------------------------------------------------------------------
 
-TEST_CASE("applyPickup: an unowned gun is given loaded; an owned one gives a magazine of spares") {
+TEST_CASE("applyPickup: an unowned gun comes loaded with a spare magazine; an owned one gives a magazine") {
     Player p = limitedPlayer();
     REQUIRE_FALSE(p.owns(WeaponType::AssaultRifle));
     CHECK(applyPickup(p, PickupType::M4));
     CHECK(p.owns(WeaponType::AssaultRifle));
     CHECK(p.ammo[wi(WeaponType::AssaultRifle)] == weaponDef(WeaponType::AssaultRifle).magazine);
-    CHECK(p.reserve[ai(AmmoType::Rifle556)] == 0);
+    const std::int32_t mag = weaponDef(WeaponType::AssaultRifle).magazine;
+    CHECK(p.reserve[ai(AmmoType::Rifle556)] == mag);
     CHECK(p.weapon == WeaponType::Pistol); // no auto-switch (the input carries the weapon)
 
     CHECK(applyPickup(p, PickupType::M4));
-    CHECK(p.reserve[ai(AmmoType::Rifle556)] == weaponDef(WeaponType::AssaultRifle).magazine);
+    CHECK(p.reserve[ai(AmmoType::Rifle556)] == 2 * mag);
+
+    // A new gun is taken even when its ammo is already full (the gun is the point).
+    p.reserve[ai(AmmoType::Shell12ga)] = maxReserve(AmmoType::Shell12ga);
+    CHECK(applyPickup(p, PickupType::M870));
+    CHECK(p.owns(WeaponType::Shotgun));
+    CHECK(p.reserve[ai(AmmoType::Shell12ga)] == maxReserve(AmmoType::Shell12ga));
 }
 
 TEST_CASE("applyPickup: ammo is clamped to the cap; full or infinite reserve takes nothing") {
@@ -116,17 +123,26 @@ TEST_CASE("applyPickup: ammo is clamped to the cap; full or infinite reserve tak
     CHECK_FALSE(applyPickup(inf, PickupType::M870));
 }
 
-TEST_CASE("applyPickup: a medkit heals up to maxHp and is left at full health") {
+TEST_CASE("applyPickup: a medkit overheals up to 200 (or maxHp if higher) and is left at the cap") {
+    const std::int32_t heal = pickupDef(PickupType::Medkit).amount;
     Player p;
     p.maxHp = 100;
-    p.hp = 100;
-    CHECK_FALSE(applyPickup(p, PickupType::Medkit));
     p.hp = 30;
     CHECK(applyPickup(p, PickupType::Medkit));
-    CHECK(p.hp == 30 + pickupDef(PickupType::Medkit).amount);
-    p.hp = 90;
+    CHECK(p.hp == 30 + heal);
+    p.hp = 100;
     CHECK(applyPickup(p, PickupType::Medkit));
-    CHECK(p.hp == 100);
+    CHECK(p.hp == 100 + heal);
+    p.hp = kMedkitHpCap - 10;
+    CHECK(applyPickup(p, PickupType::Medkit));
+    CHECK(p.hp == kMedkitHpCap);
+    CHECK_FALSE(applyPickup(p, PickupType::Medkit));
+
+    p.maxHp = p.hp = 250; // mission MaxHp upgrades past the cap: heals to maxHp only
+    CHECK_FALSE(applyPickup(p, PickupType::Medkit));
+    p.hp = 240;
+    CHECK(applyPickup(p, PickupType::Medkit));
+    CHECK(p.hp == 250);
 }
 
 TEST_CASE("Pickup keys round-trip and every pickup has a label") {
@@ -193,23 +209,26 @@ TEST_CASE("Deathmatch: walking over a pickup takes it; it respawns after its tim
     CHECK(w.pickupMask() == 1u);
     walk(w, 0.0f);
     CHECK(countEvents(w, EventType::PickedUp) == 1);
-    CHECK(w.players()[0].reserve[ai(AmmoType::Rifle556)] == weaponDef(WeaponType::AssaultRifle).magazine);
+    CHECK(w.players()[0].reserve[ai(AmmoType::Rifle556)] == 2 * weaponDef(WeaponType::AssaultRifle).magazine);
 }
 
-TEST_CASE("Deathmatch: useless pickups stay; the lowest slot wins a tie") {
+TEST_CASE("Deathmatch: the lowest slot wins a tie (useless ones are covered by applyPickup)") {
     World w(5, dmRules());
     Tilemap m = boxMap({kSpawnA, kSpawnA}); // both players spawn on the same point
     m.addPickup({PickupType::M870, kSpawnA});
     m.addPickup({PickupType::Medkit, kSpawnA});
+    m.addPickup({PickupType::Glock, kSpawnA}); // both own it, but it gives 9 mm spares
     w.setMap(std::move(m));
     REQUIRE(w.addPlayer().index == 0);
     REQUIRE(w.addPlayer().index == 1);
     REQUIRE(w.players()[1].pos.x == doctest::Approx(kSpawnA.x));
     walk(w, 0.0f);
-    CHECK(countEvents(w, EventType::PickedUp) == 1);
+    CHECK(countEvents(w, EventType::PickedUp) == 3); // all to slot 0 (the medkit overheals)
     CHECK(w.players()[0].owns(WeaponType::Shotgun));
     CHECK_FALSE(w.players()[1].owns(WeaponType::Shotgun));
-    CHECK(w.pickupMask() == 0b10u); // the medkit is left: both are at full health
+    CHECK(w.players()[0].hp == 100 + pickupDef(PickupType::Medkit).amount);
+    CHECK(w.players()[1].hp == 100);
+    CHECK(w.pickupMask() == 0u);
 }
 
 TEST_CASE("Waves: pickups are disabled") {

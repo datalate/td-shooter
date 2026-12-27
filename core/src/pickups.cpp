@@ -26,6 +26,7 @@ bool applyPickup(Player& p, PickupType type) noexcept {
         if (!p.owns(d.weapon)) {
             p.ownedMask = static_cast<std::uint8_t>(p.ownedMask | (1u << static_cast<unsigned>(d.weapon)));
             p.ammo[static_cast<std::size_t>(d.weapon)] = w.magazine;
+            addReserve(p, w.ammo, w.magazine); // comes with a spare magazine
             return true;
         }
         return addReserve(p, w.ammo, w.magazine);
@@ -33,8 +34,8 @@ bool applyPickup(Player& p, PickupType type) noexcept {
     case PickupKind::Ammo:
         return addReserve(p, d.ammo, d.amount);
     case PickupKind::Health:
-        if (p.hp >= p.maxHp) return false;
-        p.hp = std::min(p.maxHp, p.hp + d.amount);
+        if (p.hp >= medkitHpCap(p.maxHp)) return false;
+        p.hp = std::min(medkitHpCap(p.maxHp), p.hp + d.amount);
         return true;
     }
     return false;

@@ -84,9 +84,16 @@ struct Skill {
     float turnRate;    // rad/s aiming speed while engaging
     float aimError;    // radians, at a standing target
     float moveError;   // extra radians at a target running at full speed
+    // Pickups: better bots look for them more often, from farther away, and top
+    // up earlier (good ones stack medkits past full health).
+    int pickupInterval; // ticks between looks for a useful pickup
+    float pickupRange;  // px (straight line) a pickup is considered from
+    float ammoWant;     // go for ammo below this fraction of the carry limit
+    float hpWant;       // go for medkits below this fraction of maxHp
     explicit Skill(float s)
         : reaction(lerpf(0.55f, 0.15f, s)), turnRate(lerpf(3.5f, 12.0f, s)), aimError(lerpf(0.16f, 0.03f, s)),
-          moveError(lerpf(0.18f, 0.05f, s)) {}
+          moveError(lerpf(0.18f, 0.05f, s)), pickupInterval(static_cast<int>(lerpf(240.0f, 8.0f, s))),
+          pickupRange(lerpf(64.0f, 900.0f, s)), ammoWant(lerpf(0.1f, 0.9f, s)), hpWant(lerpf(0.3f, 1.8f, s)) {}
 };
 
 // Distance-to-goal field over the tiles (BFS, 8-connected without cutting
@@ -171,17 +178,20 @@ struct Bot {
     int pickupCheck = 0;   // ticks until the next look for a useful pickup
     std::uint32_t pickedUp = 0; // collected, for the summary
 
-    // Would picking it up help? Guns we lack, ammo we're low on, health when hurt.
-    static bool wants(const td::Player& me, td::PickupType type) {
+    // Would picking it up help (by this bot's standards)? Guns it lacks, ammo it's
+    // low on, health when hurt.
+    static bool wants(const td::Player& me, td::PickupType type, const Skill& skill) {
         const td::PickupDef& d = td::pickupDef(type);
         auto low = [&](td::AmmoType a) {
             const std::int32_t r = me.reserve[static_cast<std::size_t>(a)];
-            return r >= 0 && r < td::ammoDef(a).maxReserve / 2;
+            return r >= 0 && static_cast<float>(r) < static_cast<float>(td::ammoDef(a).maxReserve) * skill.ammoWant;
         };
         switch (d.kind) {
         case td::PickupKind::Weapon: return !me.owns(d.weapon) || low(td::weaponDef(d.weapon).ammo);
         case td::PickupKind::Ammo: return low(d.ammo);
-        case td::PickupKind::Health: return me.hp < me.maxHp * 7 / 10;
+        case td::PickupKind::Health:
+            return me.hp < td::medkitHpCap(me.maxHp) &&
+                   static_cast<float>(me.hp) < static_cast<float>(me.maxHp) * skill.hpWant;
         }
         return false;
     }
@@ -196,14 +206,15 @@ struct Bot {
         return static_cast<std::uint8_t>(me.weapon);
     }
 
-    // Heads for the nearest wanted pickup (straight-line distance); false if none.
-    bool seekPickup(const td::Tilemap& map, const td::Player& me, int tx, int ty) {
+    // Heads for the nearest wanted pickup in range (straight-line distance); false if none.
+    bool seekPickup(const td::Tilemap& map, const td::Player& me, const Skill& skill, int tx, int ty) {
         const std::vector<td::PickupSpawn>& pickups = map.pickups();
         int best = -1;
         float bestDist = 0.0f;
         for (std::size_t i = 0; i < pickups.size() && i < td::kMaxPickups; ++i) {
-            if (((view.pickupMask >> i) & 1u) == 0 || !wants(me, pickups[i].type)) continue;
+            if (((view.pickupMask >> i) & 1u) == 0 || !wants(me, pickups[i].type, skill)) continue;
             const float d = td::length(pickups[i].pos - me.pos);
+            if (d > skill.pickupRange) continue;
             if (best < 0 || d < bestDist) {
                 best = static_cast<int>(i);
                 bestDist = d;
@@ -255,19 +266,19 @@ struct Bot {
         const bool hurt = me.hp < lastHp;
         lastHp = me.hp;
 
-        // Pickups first: head for a useful one (re-checked a few times a second);
+        // Pickups first: head for a useful one (re-checked every skill.pickupInterval);
         // drop the goal once it's gone or no longer needed.
         const int tx = static_cast<int>(me.pos.x / td::kTileSize), ty = static_cast<int>(me.pos.y / td::kTileSize);
         if (pickupGoal >= 0) {
             const auto i = static_cast<std::size_t>(pickupGoal);
-            if (i >= map.pickups().size() || ((view.pickupMask >> i) & 1u) == 0 || !wants(me, map.pickups()[i].type)) {
+            if (i >= map.pickups().size() || ((view.pickupMask >> i) & 1u) == 0 || !wants(me, map.pickups()[i].type, skill)) {
                 pickupGoal = -1;
                 goalTicks = 0;
             }
         }
         if (--pickupCheck <= 0) {
-            pickupCheck = 20;
-            if (!seekPickup(map, me, tx, ty) && pickupGoal >= 0) {
+            pickupCheck = skill.pickupInterval;
+            if (!seekPickup(map, me, skill, tx, ty) && pickupGoal >= 0) {
                 pickupGoal = -1;
                 goalTicks = 0;
             }

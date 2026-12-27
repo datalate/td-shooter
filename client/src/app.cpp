@@ -42,6 +42,8 @@ constexpr std::uint8_t kShadowAlpha = 70;
 static_assert(sprites::kPickupByType.size() == kPickupTypeCount);
 constexpr float kPickupGlintRate = 1.3f; // rad/s of the glint wave (a short flash each ~5 s)
 constexpr float kPickupGlint = 0.55f;    // peak flash toward white
+constexpr gpu::Color kPickupWeaponTag{226, 190, 96, 220}; // world labels under pickups
+constexpr gpu::Color kPickupAmmoTag{190, 188, 176, 200};
 constexpr float kEnemyFadeIn = 0.4f; // s
 constexpr float kMuzzleToPort = 7.0f; // px back from the muzzle to the ejection port
 
@@ -968,6 +970,12 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
         const float wave = std::sin(time * kPickupGlintRate + static_cast<float>(i) * 1.7f);
         d.flash = wave > 0.0f ? kPickupGlint * wave * wave * wave * wave * wave * wave : 0.0f;
         batch.draw(gpu::Layer::Actors, atlas, d);
+        // Label under it (guns and ammo; the medkit's cross speaks for itself).
+        const PickupDef& def = pickupDef(pk.type);
+        if (def.tag[0] != '\0')
+            ui::drawTextCentered(batch, atlas, def.tag, std::round(pk.pos.x), std::round(pk.pos.y) + 6.0f,
+                                 def.kind == PickupKind::Weapon ? kPickupWeaponTag : kPickupAmmoTag, 1, true,
+                                 gpu::Layer::Actors);
     }
 
     for (std::size_t slot = 0; slot < view_.players.size(); ++slot) {

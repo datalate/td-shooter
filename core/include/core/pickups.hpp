@@ -25,7 +25,8 @@ enum class PickupKind : std::uint8_t { Weapon, Ammo, Health };
 
 struct PickupDef {
     const char* key;   // Tiled "item" property
-    const char* label; // HUD
+    const char* label; // HUD toast
+    const char* tag;   // world label under the pickup ("" = none)
     PickupKind kind;
     WeaponType weapon = WeaponType::AssaultRifle; // Weapon
     AmmoType ammo = AmmoType::Rifle556;           // Ammo
@@ -34,19 +35,19 @@ struct PickupDef {
 };
 
 inline constexpr std::array<PickupDef, kPickupTypeCount> kPickups{{
-    {.key = "m4", .label = "M4", .kind = PickupKind::Weapon, .weapon = WeaponType::AssaultRifle,
+    {.key = "m4", .label = "M4", .tag = "M4", .kind = PickupKind::Weapon, .weapon = WeaponType::AssaultRifle,
      .respawnTicks = 30 * kTickRate},
-    {.key = "glock", .label = "GLOCK 17", .kind = PickupKind::Weapon, .weapon = WeaponType::Pistol,
+    {.key = "glock", .label = "GLOCK 17", .tag = "GLOCK", .kind = PickupKind::Weapon, .weapon = WeaponType::Pistol,
      .respawnTicks = 30 * kTickRate},
-    {.key = "m870", .label = "M870", .kind = PickupKind::Weapon, .weapon = WeaponType::Shotgun,
+    {.key = "m870", .label = "M870", .tag = "M870", .kind = PickupKind::Weapon, .weapon = WeaponType::Shotgun,
      .respawnTicks = 30 * kTickRate},
-    {.key = "ammo_556", .label = "5.56", .kind = PickupKind::Ammo, .ammo = AmmoType::Rifle556, .amount = 60,
+    {.key = "ammo_556", .label = "5.56", .tag = "5.56", .kind = PickupKind::Ammo, .ammo = AmmoType::Rifle556, .amount = 60,
      .respawnTicks = 20 * kTickRate},
-    {.key = "ammo_9mm", .label = "9MM", .kind = PickupKind::Ammo, .ammo = AmmoType::Pistol9mm, .amount = 34,
+    {.key = "ammo_9mm", .label = "9MM", .tag = "9MM", .kind = PickupKind::Ammo, .ammo = AmmoType::Pistol9mm, .amount = 34,
      .respawnTicks = 20 * kTickRate},
-    {.key = "ammo_12ga", .label = "12GA", .kind = PickupKind::Ammo, .ammo = AmmoType::Shell12ga, .amount = 14,
+    {.key = "ammo_12ga", .label = "12GA", .tag = "12GA", .kind = PickupKind::Ammo, .ammo = AmmoType::Shell12ga, .amount = 14,
      .respawnTicks = 20 * kTickRate},
-    {.key = "medkit", .label = "HP", .kind = PickupKind::Health, .amount = 50, .respawnTicks = 25 * kTickRate},
+    {.key = "medkit", .label = "HP", .tag = "", .kind = PickupKind::Health, .amount = 50, .respawnTicks = 25 * kTickRate},
 }};
 
 constexpr const PickupDef& pickupDef(PickupType t) noexcept { return kPickups[static_cast<std::size_t>(t)]; }
@@ -56,6 +57,10 @@ struct PickupSpawn {
     Vec2 pos;
 };
 
+// Medkits heal past maxHp, up to this (or maxHp if that is higher).
+inline constexpr std::int32_t kMedkitHpCap = 200;
+constexpr std::int32_t medkitHpCap(std::int32_t maxHp) noexcept { return maxHp > kMedkitHpCap ? maxHp : kMedkitHpCap; }
+
 // Half size of a pickup's collection box (the player's box must overlap it).
 inline constexpr float kPickupHalfExtent = 4.0f;
 
@@ -64,9 +69,10 @@ inline constexpr std::uint8_t kDeathmatchStartOwned = 1u << static_cast<unsigned
 inline constexpr std::array<std::int32_t, kAmmoCount> kDeathmatchStartReserve{0, 34, 0};
 
 // Gives `p` what the pickup holds. Returns false (and changes nothing) if it
-// would give nothing: an infinite or full reserve, full health.
-// Weapons: an unowned gun comes with a full magazine (never switched to: the
-// input carries the selected weapon); an owned one gives a magazine of spare rounds.
+// would give nothing: an infinite or full reserve, health at medkitHpCap.
+// Weapons: an unowned gun comes loaded plus a spare magazine (never switched to:
+// the input carries the selected weapon); an owned one gives a magazine of spares.
+// Medkits overheal: +amount up to medkitHpCap(maxHp).
 bool applyPickup(Player& p, PickupType type) noexcept;
 
 } // namespace td
