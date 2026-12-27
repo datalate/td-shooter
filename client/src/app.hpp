@@ -176,6 +176,9 @@ private:
     std::unique_ptr<netclient::NetClient> net_;
     netclient::ViewState view_;
     std::uint8_t latchedButtons_ = 0; // presses not yet consumed by a sim tick
+    // The trigger is ignored until the mouse button is released after a menu /
+    // shop / pause click, so the click that starts a stage doesn't also fire.
+    bool fireBlocked_ = true;
     std::uint8_t selectedWeapon_ = 0; // WeaponType sent with every input (wheel / number keys)
     bool hadLocal_ = false;
     bool wasGameOver_ = false;

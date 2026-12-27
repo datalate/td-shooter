@@ -100,7 +100,7 @@ Snapshot sampleSnapshot() {
     ev.event = {EventType::PlayerKilled, Team::Player, {2, 5}, {100.0f, 50.0f}, {0.6f, -0.8f}, kNoSlot};
     s.events.push_back(ev);
     ev.tick = 1234;
-    ev.event = {EventType::ActionCycled, Team::Player, {}, {}, {}, 3, WeaponType::Shotgun};
+    ev.event = {EventType::ActionCycled, Team::Player, {}, {}, {}, 3, WeaponType::Shotgun, 2};
     s.events.push_back(ev);
     return s;
 }
@@ -375,6 +375,8 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.events[0].event.weapon == WeaponType::AssaultRifle);
     CHECK(d.events[1].event.type == EventType::ActionCycled);
     CHECK(d.events[1].event.weapon == WeaponType::Shotgun);
+    CHECK(d.events[0].event.source == kNoSlot);
+    CHECK(d.events[1].event.source == 2);
 
     // Decoding into a used snapshot replaces its contents.
     REQUIRE(decode(asBytes(buf), d));

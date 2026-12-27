@@ -152,7 +152,9 @@ bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::ui
     p.hp -= amount;
     p.invulnTicks = playerTuning_.invulnTicks;
     p.vel += knockback;
-    emit({EventType::PlayerHurt, Team::Player, p.id, p.pos, normalizeOrZero(knockback), p.hp});
+    Event hurt{EventType::PlayerHurt, Team::Player, p.id, p.pos, normalizeOrZero(knockback), p.hp};
+    hurt.source = attackerSlot;
+    emit(hurt);
     if (p.hp <= 0) {
         p.hp = 0;
         p.alive = false;
@@ -183,11 +185,15 @@ void World::damageEnemy(Enemy& e, std::int32_t amount, Vec2 knockback, std::uint
     alertEnemy(e, sourcePos, 0.8f);
     e.lookAngle = detail::angleOf(sourcePos - e.pos);
 
+    Event ev{EventType::EnemyHurt, Team::Enemy, e.id, e.pos, dir, e.hp};
+    ev.source = killerSlot;
     if (e.hp > 0) {
-        emit({EventType::EnemyHurt, Team::Enemy, e.id, e.pos, dir, e.hp});
+        emit(ev);
         return;
     }
-    emit({EventType::EnemyDied, Team::Enemy, e.id, e.pos, dir, static_cast<std::int32_t>(e.type)});
+    ev.type = EventType::EnemyDied;
+    ev.value = static_cast<std::int32_t>(e.type);
+    emit(ev);
     e.alive = false;
     freeEnemySlots_.push_back(e.id.index);
     --enemiesAlive_;

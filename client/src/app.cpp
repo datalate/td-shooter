@@ -554,6 +554,7 @@ SDL_AppResult App::iterate() {
     lastCounter_ = now;
 
     if (mode_ != Mode::Game) {
+        fireBlocked_ = true;
         iterateMenu(frameSeconds);
         renderer_.render();
         updateFrameStats(frameSeconds, static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_);
@@ -575,6 +576,13 @@ SDL_AppResult App::iterate() {
     // events are consumed right after (they only live until the next update).
     PlayerInput send = in.input;
     send.weapon = selectedWeapon_;
+    if (paused_ || inShop()) fireBlocked_ = true;
+    else if (!in.input.has(InputButton::Fire)) fireBlocked_ = false;
+    if (fireBlocked_) {
+        constexpr auto fire = static_cast<std::uint8_t>(InputButton::Fire);
+        send.buttons &= static_cast<std::uint8_t>(~fire);
+        latchedButtons_ &= static_cast<std::uint8_t>(~fire);
+    }
     if (paused_) {
         send.moveX = send.moveY = 0.0f;
         send.buttons = 0;
@@ -718,6 +726,7 @@ void App::handleSimEvent(const Event& e) {
         break;
     case EventType::EnemyDied:
         audio_.playAt(Sound::EnemyDie, e.pos, listener, 0.8f);
+        if (e.source == slot) audio_.play(Sound::KillConfirm, 0.55f);
         vfx_.bloodDeath(e.pos, e.dir);
         break;
     case EventType::EnemySpawned:
@@ -756,7 +765,8 @@ void App::handleSimEvent(const Event& e) {
         audio_.play(Sound::WaveClear, 0.6f);
         break;
     case EventType::PlayerKilled:
-        break; // HUD kill feed only
+        if (e.value == slot && e.entity.index != slot) audio_.play(Sound::KillConfirm, 0.55f);
+        break; // otherwise HUD kill feed only
     case EventType::StageStarted:
         audio_.play(Sound::WaveStart, 0.7f);
         break;
@@ -830,6 +840,7 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
         opt.showScores = keys[SDL_SCANCODE_TAB];
         opt.tuning = net_->tuning();
         opt.stageCount = mission_ ? static_cast<std::uint32_t>(mission_->def.stages.size()) : 0;
+        opt.playerScreen = renderer_.camera().worldToVirtual(playerPos);
         hud_.draw(batch, atlas, view_, opt);
         if (alive && !paused_) drawCrosshair(in);
     }
@@ -884,6 +895,7 @@ void App::drawCrosshair(const SampledInput& in) {
     }};
     for (const auto& [pos, size] : parts) batch.drawRect(gpu::Layer::Ui, atlas, pos + Vec2{1.0f, 1.0f}, size, {0, 0, 0, 150});
     for (const auto& [pos, size] : parts) batch.drawRect(gpu::Layer::Ui, atlas, pos, size, {235, 235, 225, 230});
+    hud_.drawHitMarker(batch, atlas, c);
 }
 
 void App::drawTiles() {

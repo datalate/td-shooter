@@ -463,6 +463,7 @@ void encode(const Snapshot& m, std::vector<std::byte>& out) {
         w.i16(quantizeDir(e.dir.y));
         w.i16(clampI16(e.value));
         w.u8(static_cast<std::uint8_t>(e.weapon));
+        w.u8(e.source);
     }
 }
 
@@ -545,7 +546,7 @@ bool decode(std::span<const std::byte> data, Snapshot& out) {
     }
 
     const std::uint8_t nEvents = r.u8();
-    if (static_cast<std::size_t>(nEvents) * 21 > r.remaining()) return false;
+    if (static_cast<std::size_t>(nEvents) * 22 > r.remaining()) return false;
     for (std::uint8_t i = 0; i < nEvents; ++i) {
         SnapEvent& se = out.events.emplace_back();
         const std::uint16_t age = r.u16();
@@ -567,6 +568,7 @@ bool decode(std::span<const std::byte> data, Snapshot& out) {
         const std::uint8_t weapon = r.u8();
         if (!enumInRange(weapon, WeaponType::Count)) return false;
         e.weapon = static_cast<WeaponType>(weapon);
+        e.source = r.u8();
     }
     return r.ok() && r.atEnd();
 }

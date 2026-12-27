@@ -125,7 +125,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - Economy on `Player` (hashed, in the full-player snapshot): `money`, `maxHp`, `hpUpgrades`, `ownedMask`, `reserve[]` (−1 = infinite, used in Waves/DM). Reloads draw from the reserve, an empty gun with no reserve dry-fires, unowned guns can't be selected (all in `simulatePlayer`, so prediction agrees). Full heal at every stage start. Kills pay `bounty`, and clearing a stage pays every player `kStageClearBonus` ($200); both emit `MoneyEarned`.
   - The client copy-assigns the stage's `MapData` into `App::map_` when `view.stage` changes (the NetClient keeps a reference to that Tilemap).
   - Content comes from `tools/gen_mission_maps.py`: `assets/maps/m<mission>_s<stage>.tmj` (named by position in the mission's level list, so reordering renumbers files) and `assets/missions.json` (DOCKLANDS 6 stages, THE COMPOUND 7; the user aims for 6–8 stages per mission; start 100 HP and a Glock). The M4 is priced high in the shop ($1500, mags $35) because it otherwise makes missions too easy; the gun itself is unchanged so DM feels the same. Difficulty ramp agreed with the user: early stages use gunmen (pistol) and rushers; M4 grunts arrive mid-mission, shotgunners and heavies only late. Enemy shots sound like their `weapon` (the M4 has its own enemy variant), so new guns can get new enemy types by adding a `kEnemyTuning` row plus a sprite in `kEnemyByType`.
-- **Protocol version:** `kProtocolVersion` is 4 (v3: missions, i.e. Request arg, Snapshot stage, economy fields in the full player; v4: the God request). Bump it whenever the wire format changes.
+- **Protocol version:** `kProtocolVersion` is 5 (v3: missions, i.e. Request arg, Snapshot stage, economy fields in the full player; v4: the God request; v5: `Event::source`, the player slot behind EnemyHurt/EnemyDied/PlayerHurt). Bump it whenever the wire format changes.
 - **Map identity:** Welcome carries `Tilemap::contentHash()`. The client loads the map locally and refuses on mismatch.
 
 ## Gameplay systems (current state)
@@ -157,6 +157,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - Seen wall tiles are lit as whole tiles: open faces are sampled, and inner corner pieces light up when the floor at the corner is visible. The user specifically wanted the corner pieces lit.
   - Fog tint: `kFogTint` in `gpu/renderer.cpp`.
   - Fog turns off when the player is dead.
+- **Combat feedback (HUD):** red arcs around the local player point toward where each hit came from (`PlayerHurt.dir` is the hit's travel direction; `Hud::drawDamageDirections`). Hits by the local player (`Event::source`) flash white diagonal ticks on the crosshair; kills flash larger red ones and play `kill_confirm` (`Hud::drawHitMarker`). After any menu/shop/pause click, the trigger stays blocked until LMB is released (`App::fireBlocked_`), so START STAGE doesn't fire a shot.
 
 ## History and direction
 - **Approved by the user:**

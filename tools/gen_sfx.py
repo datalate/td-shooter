@@ -336,6 +336,15 @@ def main():
     mix_into(draw, metal_click(rng, [2600, 4200, 6100], 0.006), 0.14, 0.6)
     write("weapon_draw", fade_out(draw, 0.04), 0.45)
 
+    # Kill confirm (UI cue, not a world sound): a muted low knock with a soft
+    # tick on top. Own RNG so adding it doesn't change the sounds above.
+    krng = random.Random(4242)
+    kc = silence(0.25)
+    mix_into(kc, env(sweep(0.2, 150, 72, 0.025), 0.05, 0.001), 0.0, 1.0)
+    mix_into(kc, env(lowpass(noise(krng, 0.06), 500), 0.012, 0.0005), 0.0, 0.5)
+    mix_into(kc, env(partials(0.05, [1900, 2850], krng, 0.02), 0.01, 0.0003), 0.0, 0.18)
+    write("kill_confirm", fade_out(kc, 0.05), 0.6)
+
     print(f"wrote sounds to {OUT}")
 
 

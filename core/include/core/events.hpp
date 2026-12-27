@@ -18,10 +18,10 @@ enum class EventType : std::uint8_t {
     ReloadStarted,     // value = 1 for an empty reload (bolt release at the end), weapon
     ReloadFinished,    // value = 1 for an empty reload (shell-fed: the pump stroke after the first shell), weapon
     ProjectileHitWall, // pos = impact, dir = surface normal, value = owner slot (kNoSlot = enemy)
-    EnemyHurt,         // pos = enemy, dir = hit direction, value = remaining hp
-    EnemyDied,         // value = EnemyType
+    EnemyHurt,         // pos = enemy, dir = hit direction, value = remaining hp, source = shooter slot
+    EnemyDied,         // value = EnemyType, source = killer slot
     EnemySpawned,      // value = EnemyType
-    PlayerHurt,        // value = remaining hp
+    PlayerHurt,        // value = remaining hp, dir = hit direction (away from the attacker), source = attacker slot
     PlayerDied,
     WaveStarted,       // value = wave number
     WaveCleared,       // value = wave number
@@ -50,6 +50,7 @@ struct Event {
     Vec2 dir;
     std::int32_t value = 0;
     WeaponType weapon = WeaponType::AssaultRifle; // Shot, Reload*, WeaponSwitched, ShellLoaded, ActionCycled
+    std::uint8_t source = kNoSlot; // player who caused it (EnemyHurt, EnemyDied, PlayerHurt); kNoSlot = AI / world
 };
 
 } // namespace td

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <string_view>
 
 namespace td {
@@ -21,6 +22,12 @@ using ui::kTextDim;
 constexpr float kKillFeedSeconds = 6.0f;
 constexpr float kMoneyPopupSeconds = 1.6f;
 constexpr gpu::Color kMoney{150, 210, 120, 255};
+constexpr float kHitDirSeconds = 1.6f;   // damage direction arc lifetime (full strength the first third)
+constexpr float kHitDirMerge = 0.35f;    // radians: a new hit this close to an arc refreshes it
+constexpr float kHitDirRadius = 26.0f;   // virtual px from the player
+constexpr float kHitDirHalfArc = 0.42f;  // radians
+constexpr float kHitMarkerSeconds = 0.16f;
+constexpr float kKillMarkerSeconds = 0.5f;
 
 // Mission: phases where the player is legitimately not spawned (no death screen).
 bool betweenStages(const netclient::ViewState& v) noexcept {
@@ -107,13 +114,36 @@ void Hud::onEvent(const Event& e, std::uint8_t localSlot) noexcept {
         if (local) {
             damageFlash_ = 1.0f;
             hpPulse_ = 1.0f;
+            if (e.dir.x != 0.0f || e.dir.y != 0.0f) {
+                // dir is the way the hit travelled; the attacker is the other way.
+                const float a = std::atan2(-e.dir.y, -e.dir.x);
+                std::size_t i = 0;
+                for (; i < hitDirCount_; ++i) {
+                    const float d = std::remainder(hitDirs_[i].angle - a, 2.0f * std::numbers::pi_v<float>);
+                    if (std::abs(d) < kHitDirMerge) break;
+                }
+                if (i == hitDirCount_) hitDirCount_ = std::min(hitDirCount_ + 1, kHitDirections);
+                i = std::min(i, hitDirCount_ - 1);
+                std::move_backward(hitDirs_.begin(), hitDirs_.begin() + static_cast<std::ptrdiff_t>(i),
+                                   hitDirs_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+                hitDirs_[0] = {a, 0.0f};
+            }
+        } else if (e.source == localSlot) {
+            hitMarker_ = kHitMarkerSeconds;
         }
+        break;
+    case EventType::EnemyHurt:
+        if (e.source == localSlot) hitMarker_ = kHitMarkerSeconds;
+        break;
+    case EventType::EnemyDied:
+        if (e.source == localSlot) killMarker_ = kKillMarkerSeconds;
         break;
     case EventType::WeaponSwitched:
         if (local) weaponList_ = 2.0f;
         break;
     case EventType::PlayerKilled: {
         if (local) killedBy_ = static_cast<std::uint8_t>(e.value);
+        else if (e.value == localSlot) killMarker_ = kKillMarkerSeconds;
         std::move_backward(kills_.begin(), kills_.end() - 1, kills_.end());
         kills_[0] = {static_cast<std::uint8_t>(e.value), static_cast<std::uint8_t>(e.entity.index), 0.0f};
         killCount_ = std::min(killCount_ + 1, kKillFeed);
@@ -173,12 +203,63 @@ void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Playe
     if (loading) reloadBar(reloadT);
 }
 
+// Red arcs around the player on the side the hits came from.
+void Hud::drawDamageDirections(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 center) const {
+    constexpr int kSteps = 24;
+    for (std::size_t i = 0; i < hitDirCount_; ++i) {
+        const HitDirection& h = hitDirs_[i];
+        const float fade = std::clamp((kHitDirSeconds - h.age) / (kHitDirSeconds * (2.0f / 3.0f)), 0.0f, 1.0f);
+        // Pops out slightly when fresh.
+        const float radius = kHitDirRadius + 4.0f * std::max(0.0f, 1.0f - h.age * 6.0f);
+        for (int s = 0; s <= kSteps; ++s) {
+            const float t = static_cast<float>(s) / static_cast<float>(kSteps) * 2.0f - 1.0f; // -1..1
+            const float a = h.angle + t * kHitDirHalfArc;
+            const float taper = 1.0f - t * t; // strongest in the middle
+            const float r = radius + 2.0f * taper; // bulges outward: reads as a pointer
+            const Vec2 pt{std::round(center.x + std::cos(a) * r - 1.0f), std::round(center.y + std::sin(a) * r - 1.0f)};
+            const float k = fade * (0.35f + 0.65f * taper);
+            batch.drawRect(gpu::Layer::Ui, atlas, pt + Vec2{1.0f, 1.0f}, {2.0f, 2.0f}, {0, 0, 0, alpha(k * 0.6f)});
+            batch.drawRect(gpu::Layer::Ui, atlas, pt, {2.0f, 2.0f}, {235, 40, 30, alpha(k)});
+        }
+    }
+}
+
+// Four diagonal ticks around the crosshair: small and white for a hit, larger,
+// red and spreading for a kill.
+void Hud::drawHitMarker(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 c) const {
+    const bool kill = killMarker_ > 0.0f;
+    if (!kill && hitMarker_ <= 0.0f) return;
+    const float t = kill ? 1.0f - killMarker_ / kKillMarkerSeconds : 1.0f - hitMarker_ / kHitMarkerSeconds;
+    const float a = kill ? std::min(1.0f, (1.0f - t) * 2.5f) : 1.0f - t * t;
+    const int inner = kill ? 4 + static_cast<int>(std::lround(t * 4.0f)) : 3;
+    const int len = kill ? 5 : 3;
+    const float size = kill ? 2.0f : 1.0f;
+    const gpu::Color col = kill ? gpu::Color{240, 50, 40, alpha(a)} : gpu::Color{255, 255, 255, alpha(a)};
+    const gpu::Color shadow{0, 0, 0, alpha(a * 0.6f)};
+    constexpr std::array<std::pair<float, float>, 4> kDiag{{{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}};
+    for (int pass = 0; pass < 2; ++pass) {
+        const gpu::Color color = pass == 0 ? shadow : col;
+        const Vec2 off = pass == 0 ? Vec2{1.0f, 1.0f} : Vec2{};
+        for (const auto& [sx, sy] : kDiag) {
+            for (int k = inner; k < inner + len; ++k) {
+                const float d = static_cast<float>(k);
+                const Vec2 pt{c.x + sx * d - (sx < 0 ? size - 1.0f : 0.0f), c.y + sy * d - (sy < 0 ? size - 1.0f : 0.0f)};
+                batch.drawRect(gpu::Layer::Ui, atlas, pt + off, {size, size}, color);
+            }
+        }
+    }
+}
+
 void Hud::update(float dt, const netclient::ViewState& view) noexcept {
     time_ += dt;
     bannerTime_ = std::max(0.0f, bannerTime_ - dt);
     damageFlash_ = std::max(0.0f, damageFlash_ - dt * 3.0f);
     hpPulse_ = std::max(0.0f, hpPulse_ - dt * 4.0f);
     weaponList_ = std::max(0.0f, weaponList_ - dt);
+    hitMarker_ = std::max(0.0f, hitMarker_ - dt);
+    killMarker_ = std::max(0.0f, killMarker_ - dt);
+    for (std::size_t i = 0; i < hitDirCount_; ++i) hitDirs_[i].age += dt;
+    while (hitDirCount_ > 0 && hitDirs_[hitDirCount_ - 1].age > kHitDirSeconds) --hitDirCount_;
     for (std::size_t i = 0; i < killCount_; ++i) kills_[i].age += dt;
     while (killCount_ > 0 && kills_[killCount_ - 1].age > kKillFeedSeconds) --killCount_;
     for (std::size_t i = 0; i < moneyCount_; ++i) money_[i].age += dt;
@@ -210,6 +291,7 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
 
     if (p.god) ui::drawTextCentered(batch, atlas, "GOD MODE", view.x * 0.5f, 6.0f, kDanger);
 
+    if (p.alive) drawDamageDirections(batch, atlas, opt.playerScreen);
     if (p.alive) {
         // Health, bottom-left: number + bar. Low health turns the bar red.
         {

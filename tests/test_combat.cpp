@@ -112,6 +112,9 @@ TEST_CASE("Bullets kill an enemy and credit the player") {
         const Vec2 target = w.enemies()[enemy.index].pos;
         const std::array in{aimAt(w, target, true)};
         w.step(in);
+        for (const Event& e : w.events()) {
+            if (e.type == EventType::EnemyHurt || e.type == EventType::EnemyDied) CHECK(e.source == 0); // HUD hit / kill markers
+        }
         died = countEvents(w, EventType::EnemyDied) > 0;
     }
     CHECK(died);
@@ -139,6 +142,13 @@ TEST_CASE("Enemies see, chase and hurt the player") {
     bool hurt = false;
     for (int t = 0; t < 600 && !hurt; ++t) {
         w.step({});
+        for (const Event& e : w.events()) {
+            if (e.type != EventType::PlayerHurt) continue;
+            CHECK(e.source == kNoSlot); // an AI, not a player
+            // dir is the way the hit travelled: from the rusher toward the player (HUD direction arc).
+            const Vec2 fromAttacker = normalizeOrZero(w.players()[0].pos - w.enemies()[0].pos);
+            CHECK(e.dir.x * fromAttacker.x + e.dir.y * fromAttacker.y > 0.5f);
+        }
         hurt = countEvents(w, EventType::PlayerHurt) > 0;
     }
     CHECK(hurt);

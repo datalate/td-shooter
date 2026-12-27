@@ -23,11 +23,14 @@ public:
         bool showScores = false; // Tab held
         PlayerTuning tuning;
         std::uint32_t stageCount = 0; // Mission: number of stages
+        Vec2 playerScreen;            // local player, virtual pixels (damage direction arcs)
     };
 
     void reset() noexcept;
     void onEvent(const Event& e, std::uint8_t localSlot) noexcept;
     void update(float dt, const netclient::ViewState& view) noexcept;
+    // Hit / kill confirmation around the crosshair at c (virtual pixels).
+    void drawHitMarker(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 c) const;
     void draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
               const Options& opt) const;
     // The pause / menu overlay (also drawn by itself over the mission shop).
@@ -40,6 +43,7 @@ private:
     void showBanner(std::string_view text, float seconds) noexcept;
     void drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
                         Vec2 size) const;
+    void drawDamageDirections(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 center) const;
     void drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Player& p, Vec2 view) const;
     void drawScoreboard(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
                         Vec2 size, float top) const;
@@ -71,6 +75,17 @@ private:
     std::array<MoneyPopup, kMoneyPopups> money_{};
     std::size_t moneyCount_ = 0;
     float time_ = 0.0f;
+    // Where recent hits on the local player came from (world angle toward the
+    // attacker), newest first.
+    struct HitDirection {
+        float angle = 0.0f;
+        float age = 0.0f;
+    };
+    static constexpr std::size_t kHitDirections = 6;
+    std::array<HitDirection, kHitDirections> hitDirs_{};
+    std::size_t hitDirCount_ = 0;
+    float hitMarker_ = 0.0f;  // seconds left: the local player hit something
+    float killMarker_ = 0.0f; // seconds left: the local player killed something
 };
 
 } // namespace td
