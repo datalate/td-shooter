@@ -349,8 +349,11 @@ Vec2 App::mouseVirtual() const noexcept {
 // Mission: follow the server's stage (swap the map), record completion, and keep
 // the selected weapon one the player owns.
 void App::syncMissionState() {
-    if (const Player* lp = view_.local(); lp != nullptr && !lp->owns(static_cast<WeaponType>(selectedWeapon_)))
+    if (const Player* lp = view_.local(); lp != nullptr && !lp->owns(static_cast<WeaponType>(selectedWeapon_))) {
+        SDL_Log("TDDBG select %s -> %s (not owned; alive=%d owned=%u hp=%d)", kWeapons[selectedWeapon_].name, // TEMP
+                weaponDef(lp->weapon).name, lp->alive ? 1 : 0, static_cast<unsigned>(lp->ownedMask), lp->hp);
         selectedWeapon_ = static_cast<std::uint8_t>(lp->weapon);
+    }
     if (!mission_) return;
     if (view_.stage != shownStage_ && view_.stage < mission_->maps.size()) {
         // Copy-assigned in place: the NetClient holds a reference to map_.tilemap.
@@ -456,7 +459,16 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         if (paused_) break;
         const int notches =
             event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.integer_y : event.wheel.integer_y;
-        if (const int step = weaponStepFromWheel(notches); step != 0) cycleWeapon(step);
+        // TEMP (weapon switch diagnosis): log every wheel event.
+        SDL_Log("TDDBG wheel y=%.3f integer_y=%d which=%u flipped=%d lmb=%d", static_cast<double>(event.wheel.y),
+                event.wheel.integer_y, static_cast<unsigned>(event.wheel.which),
+                event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? 1 : 0,
+                (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0 ? 1 : 0);
+        if (const int step = weaponStepFromWheel(notches); step != 0) {
+            const std::uint8_t before = selectedWeapon_;
+            cycleWeapon(step);
+            if (selectedWeapon_ != before) SDL_Log("TDDBG select %s -> %s (wheel)", kWeapons[before].name, kWeapons[selectedWeapon_].name);
+        }
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -493,8 +505,10 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         case SDLK_2:
         case SDLK_3:
             if (const auto w = static_cast<std::size_t>(kWeaponSlots[static_cast<std::size_t>(event.key.key - SDLK_1)]);
-                !paused_ && ownsWeapon(w))
+                !paused_ && ownsWeapon(w)) {
+                if (selectedWeapon_ != w) SDL_Log("TDDBG select %s -> %s (key)", kWeapons[selectedWeapon_].name, kWeapons[w].name); // TEMP
                 selectedWeapon_ = static_cast<std::uint8_t>(w);
+            }
             break;
         case SDLK_F3:
             showDebug_ = !showDebug_;
