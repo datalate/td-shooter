@@ -214,6 +214,9 @@ private:
 
     // Debug frame-time graph + net stats (F3).
     bool showDebug_ = false;
+    // --debug: general diagnostic logging (SDL_Log, "debug:" prefix). Gate any
+    // verbose/diagnostic output on this.
+    bool debugLog_ = false;
     std::array<float, 240> frameTimesMs_{};
     std::size_t frameTimeHead_ = 0;
 

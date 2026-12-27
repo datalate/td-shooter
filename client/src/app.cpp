@@ -147,10 +147,12 @@ bool App::parseArgs(int argc, char* argv[]) {
             }
         } else if (arg == "--name" && hasValue) {
             cliName_ = argv[++i];
+        } else if (arg == "--debug") {
+            debugLog_ = true;
         } else if (arg.starts_with("-psn")) {
             // macOS Finder launch argument.
         } else {
-            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME]");
+            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug]");
             return false;
         }
     }
@@ -350,8 +352,9 @@ Vec2 App::mouseVirtual() const noexcept {
 // the selected weapon one the player owns.
 void App::syncMissionState() {
     if (const Player* lp = view_.local(); lp != nullptr && !lp->owns(static_cast<WeaponType>(selectedWeapon_))) {
-        SDL_Log("TDDBG select %s -> %s (not owned; alive=%d owned=%u hp=%d)", kWeapons[selectedWeapon_].name, // TEMP
-                weaponDef(lp->weapon).name, lp->alive ? 1 : 0, static_cast<unsigned>(lp->ownedMask), lp->hp);
+        if (debugLog_)
+            SDL_Log("debug: select %s -> %s (not owned; alive=%d owned=%u hp=%d)", kWeapons[selectedWeapon_].name,
+                    weaponDef(lp->weapon).name, lp->alive ? 1 : 0, static_cast<unsigned>(lp->ownedMask), lp->hp);
         selectedWeapon_ = static_cast<std::uint8_t>(lp->weapon);
     }
     if (!mission_) return;
@@ -459,15 +462,17 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         if (paused_) break;
         const int notches =
             event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.integer_y : event.wheel.integer_y;
-        // TEMP (weapon switch diagnosis): log every wheel event.
-        SDL_Log("TDDBG wheel y=%.3f integer_y=%d which=%u flipped=%d lmb=%d", static_cast<double>(event.wheel.y),
-                event.wheel.integer_y, static_cast<unsigned>(event.wheel.which),
-                event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? 1 : 0,
-                (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0 ? 1 : 0);
+        // Debug log: every wheel event (diagnoses flaky wheels / scroll acceleration).
+        if (debugLog_)
+            SDL_Log("debug: wheel y=%.3f integer_y=%d which=%u flipped=%d lmb=%d", static_cast<double>(event.wheel.y),
+                    event.wheel.integer_y, static_cast<unsigned>(event.wheel.which),
+                    event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? 1 : 0,
+                    (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0 ? 1 : 0);
         if (const int step = weaponStepFromWheel(notches); step != 0) {
             const std::uint8_t before = selectedWeapon_;
             cycleWeapon(step);
-            if (selectedWeapon_ != before) SDL_Log("TDDBG select %s -> %s (wheel)", kWeapons[before].name, kWeapons[selectedWeapon_].name);
+            if (debugLog_ && selectedWeapon_ != before)
+                SDL_Log("debug: select %s -> %s (wheel)", kWeapons[before].name, kWeapons[selectedWeapon_].name);
         }
         break;
     }
@@ -506,7 +511,8 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         case SDLK_3:
             if (const auto w = static_cast<std::size_t>(kWeaponSlots[static_cast<std::size_t>(event.key.key - SDLK_1)]);
                 !paused_ && ownsWeapon(w)) {
-                if (selectedWeapon_ != w) SDL_Log("TDDBG select %s -> %s (key)", kWeapons[selectedWeapon_].name, kWeapons[w].name); // TEMP
+                if (debugLog_ && selectedWeapon_ != w)
+                    SDL_Log("debug: select %s -> %s (key)", kWeapons[selectedWeapon_].name, kWeapons[w].name);
                 selectedWeapon_ = static_cast<std::uint8_t>(w);
             }
             break;
