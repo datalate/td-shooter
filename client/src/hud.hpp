@@ -74,6 +74,14 @@ private:
     static constexpr std::size_t kMoneyPopups = 4;
     std::array<MoneyPopup, kMoneyPopups> money_{};
     std::size_t moneyCount_ = 0;
+    // Things the local player picked up, above the weapon list, newest first.
+    struct PickupToast {
+        PickupType type = PickupType::Medkit;
+        float age = 0.0f;
+    };
+    static constexpr std::size_t kPickupToasts = 3;
+    std::array<PickupToast, kPickupToasts> pickups_{};
+    std::size_t pickupCount_ = 0;
     float time_ = 0.0f;
     // Where recent hits on the local player came from (world angle toward the
     // attacker), newest first.

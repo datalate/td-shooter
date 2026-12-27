@@ -13,6 +13,7 @@ add_executable(td_tests
   test_visibility.cpp
   test_address.cpp
   test_mission.cpp
+  test_pickups.cpp
   ${PROJECT_SOURCE_DIR}/client/src/visibility.cpp)
 target_link_libraries(td_tests PRIVATE td::core td::mapio td::net td::netclient td::server td::options doctest::doctest)
 

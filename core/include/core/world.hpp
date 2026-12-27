@@ -6,6 +6,7 @@
 #include "core/input.hpp"
 #include "core/math.hpp"
 #include "core/mission.hpp"
+#include "core/pickups.hpp"
 #include "core/player.hpp"
 #include "core/player_sim.hpp"
 #include "core/rng.hpp"
@@ -156,6 +157,8 @@ public:
     std::span<const Enemy> enemies() const noexcept { return enemies_; } // check .alive
     std::span<const Projectile> projectiles() const noexcept { return projectiles_; }
     std::uint32_t enemiesAlive() const noexcept { return enemiesAlive_; }
+    // Bit i: map pickup i (map().pickups()[i]) is there to be picked up. Always 0 in Waves.
+    std::uint64_t pickupMask() const noexcept;
     std::uint32_t wave() const noexcept { return wave_; }
     std::uint32_t enemiesPendingSpawn() const noexcept { return spawnQueue_; }
     bool gameOver() const noexcept; // Waves, or Mission while Playing: every player is dead
@@ -212,6 +215,12 @@ private:
     void giveMissionLoadout(Player& p) const noexcept;
     void spawnStageEnemies(const StageDef& stage);
     void stepMission();
+    // Deathmatch on a map with pickups: spawn with a pistol and find the rest.
+    bool limitedLoadout() const noexcept;
+
+    // world.cpp: pickups
+    void resetPickups() noexcept;
+    void stepPickups();
 
     // ai.cpp
     void stepEnemies();
@@ -255,6 +264,12 @@ private:
     };
     static_assert(kMaxPlayers <= 32);
     std::array<PlayerHistory, kMaxRewindTicks + 1> history_{};
+
+    // Pickups, indexed like map_.pickups(): 0 = available, >0 = ticks until it
+    // respawns, kPickupGone = taken for good (missions).
+    static constexpr std::uint16_t kPickupGone = 0xffff;
+    std::array<std::uint16_t, kMaxPickups> pickupTimer_{};
+    bool pickupsEnabled_ = true;
 
     // Mission
     std::optional<MissionDef> mission_;

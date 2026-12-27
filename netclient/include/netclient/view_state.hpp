@@ -32,6 +32,7 @@ struct ViewState {
     std::uint32_t wave = 0;
     std::uint32_t enemiesRemaining = 0;
     std::uint32_t stage = 0; // Mission: current stage index
+    std::uint64_t pickupMask = 0; // bit i: map pickup i is there (render time; own pickups at once)
     bool paused = false;
     bool gameOver = false;
 

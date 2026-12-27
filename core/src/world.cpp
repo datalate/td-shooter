@@ -29,6 +29,7 @@ void hashI(std::uint64_t& h, std::int64_t v) noexcept { hashU64(h, static_cast<s
 World::World(std::uint64_t seed, MatchRules rules)
     : seed_(seed), rules_(rules), rng_(seed), players_(kMaxPlayers), enemies_(kMaxEnemies) {
     wavesEnabled_ = rules_.mode == GameMode::Waves;
+    pickupsEnabled_ = rules_.mode != GameMode::Waves;
     for (std::uint32_t i = 0; i < kMaxPlayers; ++i) players_[i].id = EntityId{i, 0};
     freeEnemySlots_.reserve(kMaxEnemies);
     for (std::uint32_t i = 0; i < kMaxEnemies; ++i) {
@@ -47,6 +48,7 @@ void World::setMap(Tilemap map) {
     const auto tiles = static_cast<std::size_t>(map_.width()) * static_cast<std::size_t>(map_.height());
     flowField_.assign(tiles, 0xffff);
     flowQueue_.assign(tiles, 0);
+    resetPickups();
 }
 
 EntityId World::addPlayer() {
@@ -112,6 +114,13 @@ void World::spawnPlayer(Player& p) {
                     p.weapon = static_cast<WeaponType>(w);
                     break;
                 }
+    } else if (limitedLoadout()) {
+        p.maxHp = playerTuning_.maxHp;
+        p.ownedMask = kDeathmatchStartOwned;
+        p.reserve = kDeathmatchStartReserve;
+        for (std::size_t w = 0; w < kWeaponCount; ++w)
+            p.ammo[w] = p.owns(static_cast<WeaponType>(w)) ? kWeapons[w].magazine : 0;
+        p.weapon = WeaponType::Pistol;
     } else {
         p.maxHp = playerTuning_.maxHp;
         for (std::size_t w = 0; w < kWeaponCount; ++w) p.ammo[w] = kWeapons[w].magazine;
@@ -167,6 +176,7 @@ void World::restartWaves() {
     spawnQueue_ = 0;
     spawnTimer_ = 0;
     intermission_ = 90;
+    resetPickups();
     for (Player& p : players_) {
         if (!p.active) continue;
         p.kills = p.deaths = 0;
@@ -223,6 +233,7 @@ void World::startRound() {
     phase_ = MatchPhase::Playing;
     phaseTicks_ = 0;
     projectiles_.clear();
+    resetPickups();
     for (Player& p : players_) {
         if (!p.active) continue;
         p.kills = p.deaths = 0;
@@ -266,6 +277,7 @@ void World::step(std::span<const PlayerInput> inputs) {
         const bool frozen = phaseFreezesPlayers(phase_);
         stepPlayer(p, (i < n && !frozen) ? inputs[i] : PlayerInput{});
     }
+    stepPickups();
 
     if (tick_ % 10 == 0) rebuildFlowField();
     rebuildEnemyGrid();
@@ -295,6 +307,49 @@ bool World::gameOver() const noexcept {
     return any;
 }
 
+// ---- Pickups -------------------------------------------------------------------
+
+bool World::limitedLoadout() const noexcept {
+    return rules_.mode == GameMode::Deathmatch && !map_.pickups().empty();
+}
+
+void World::resetPickups() noexcept { pickupTimer_.fill(0); }
+
+std::uint64_t World::pickupMask() const noexcept {
+    if (!pickupsEnabled_) return 0;
+    std::uint64_t mask = 0;
+    const std::size_t n = std::min(map_.pickups().size(), kMaxPickups);
+    for (std::size_t i = 0; i < n; ++i)
+        if (pickupTimer_[i] == 0) mask |= std::uint64_t{1} << i;
+    return mask;
+}
+
+void World::stepPickups() {
+    if (!pickupsEnabled_) return;
+    if (phase_ != MatchPhase::Playing && phase_ != MatchPhase::StageCleared) return;
+    const std::span<const PickupSpawn> pickups = map_.pickups();
+    const std::size_t n = std::min(pickups.size(), kMaxPickups);
+    for (std::size_t i = 0; i < n; ++i) {
+        std::uint16_t& timer = pickupTimer_[i];
+        if (timer == kPickupGone) continue;
+        if (timer > 0) {
+            --timer;
+            continue;
+        }
+        const PickupSpawn& pk = pickups[i];
+        const Aabb box{pk.pos, {kPickupHalfExtent, kPickupHalfExtent}};
+        for (Player& p : players_) {
+            if (!p.active || !p.alive || !overlaps(p.bounds(playerTuning_), box)) continue;
+            if (!applyPickup(p, pk.type)) continue;
+            timer = mission_ ? kPickupGone : std::max<std::uint16_t>(pickupDef(pk.type).respawnTicks, 1);
+            Event e{EventType::PickedUp, Team::Player, p.id, pk.pos, {}, static_cast<std::int32_t>(pk.type)};
+            e.source = static_cast<std::uint8_t>(p.id.index);
+            emit(e);
+            break;
+        }
+    }
+}
+
 // ---- Mission -------------------------------------------------------------------
 
 namespace {
@@ -309,6 +364,7 @@ void World::setMission(MissionDef mission) {
     mission_ = std::move(mission);
     rules_.mode = GameMode::Mission;
     wavesEnabled_ = false;
+    pickupsEnabled_ = true;
     restartMission();
 }
 
@@ -463,6 +519,8 @@ std::uint64_t World::stateHash() const noexcept {
     hashI(h, nextProjectileId_);
     hashI(h, mission_.has_value());
     hashI(h, stage_);
+    hashI(h, pickupsEnabled_);
+    for (std::size_t i = 0; i < map_.pickups().size() && i < kMaxPickups; ++i) hashI(h, pickupTimer_[i]);
     for (const Player& p : players_) {
         if (!p.active) continue;
         hashI(h, p.id.index);

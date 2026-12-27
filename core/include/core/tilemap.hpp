@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/math.hpp"
+#include "core/pickups.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -48,9 +49,13 @@ public:
     const std::vector<Vec2>& enemySpawns() const noexcept { return enemySpawns_; }
     void addEnemySpawn(Vec2 p) { enemySpawns_.push_back(p); }
 
+    // Map pickups (at most kMaxPickups), indexed like World's pickup state.
+    const std::vector<PickupSpawn>& pickups() const noexcept { return pickups_; }
+    void addPickup(PickupSpawn p) { pickups_.push_back(p); }
+
     static int toTile(float worldCoord) noexcept;
 
-    // FNV-1a over the size and solidity: client and server check they play the same map.
+    // FNV-1a over the size, solidity and pickups: client and server check they play the same map.
     std::uint64_t contentHash() const noexcept;
 
 private:
@@ -64,6 +69,7 @@ private:
     Vec2 spawn_{};
     std::vector<Vec2> enemySpawns_;
     std::vector<Vec2> playerSpawns_;
+    std::vector<PickupSpawn> pickups_;
 };
 
 // True if the box overlaps any solid tile.

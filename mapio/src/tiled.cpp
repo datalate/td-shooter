@@ -71,6 +71,7 @@ std::expected<MapData, std::string> parse(const json& root) {
     const auto cellCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     bool hasCollisionLayer = false;
     std::vector<std::uint32_t> collision;
+    std::vector<PickupSpawn> pickups; // validated once the walls are known
 
     for (const json& layer : root.at("layers")) {
         const std::string type = layer.value("type", "");
@@ -108,6 +109,12 @@ std::expected<MapData, std::string> parse(const json& root) {
                     const json* facingProp = property(obj, "facing");
                     const float degrees = facingProp && facingProp->is_number() ? facingProp->get<float>() : 0.0f;
                     out.enemies.push_back({*enemyType, p, degrees * (3.14159265f / 180.0f)});
+                } else if (kind == "pickup") {
+                    const json* itemProp = property(obj, "item");
+                    const std::string key = itemProp && itemProp->is_string() ? itemProp->get<std::string>() : "";
+                    const std::optional<PickupType> pickupType = pickupTypeFromKey(key);
+                    if (!pickupType) return std::unexpected(std::format("unknown pickup item '{}'", key));
+                    pickups.push_back({*pickupType, p});
                 }
             }
         }
@@ -128,6 +135,14 @@ std::expected<MapData, std::string> parse(const json& root) {
             if (solid) out.tilemap.set(x, y, Tile::Wall);
         }
     }
+    if (pickups.size() > kMaxPickups)
+        return std::unexpected(std::format("too many pickups ({}, at most {})", pickups.size(), kMaxPickups));
+    for (const PickupSpawn& pk : pickups) {
+        if (out.tilemap.solid(Tilemap::toTile(pk.pos.x), Tilemap::toTile(pk.pos.y)))
+            return std::unexpected(std::format("pickup '{}' at ({}, {}) is inside a wall", pickupDef(pk.type).key,
+                                               pk.pos.x, pk.pos.y));
+        out.tilemap.addPickup(pk);
+    }
     return out;
 }
 
@@ -136,6 +151,12 @@ std::expected<MapData, std::string> parse(const json& root) {
 std::optional<EnemyType> enemyTypeFromKey(std::string_view key) noexcept {
     for (std::size_t i = 0; i < kEnemyTypeCount; ++i)
         if (key == kEnemyTuning[i].key) return static_cast<EnemyType>(i);
+    return std::nullopt;
+}
+
+std::optional<PickupType> pickupTypeFromKey(std::string_view key) noexcept {
+    for (std::size_t i = 0; i < kPickupTypeCount; ++i)
+        if (key == kPickups[i].key) return static_cast<PickupType>(i);
     return std::nullopt;
 }
 

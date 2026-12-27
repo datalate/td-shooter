@@ -179,6 +179,7 @@ void Snapshot::clear() noexcept {
     wave = 0;
     enemiesRemaining = 0;
     stage = 0;
+    pickupMask = 0;
     hasLocal = false;
     local = {};
     players.clear();
@@ -400,6 +401,7 @@ void encode(const Snapshot& m, std::vector<std::byte>& out) {
     w.u16(m.wave);
     w.u16(m.enemiesRemaining);
     w.u8(m.stage);
+    w.u64(m.pickupMask);
     w.u8(m.hasLocal ? 1 : 0);
     if (m.hasLocal) writePlayerFull(w, m.local);
 
@@ -487,6 +489,7 @@ bool decode(std::span<const std::byte> data, Snapshot& out) {
     out.wave = r.u16();
     out.enemiesRemaining = r.u16();
     out.stage = r.u8();
+    out.pickupMask = r.u64();
     out.hasLocal = r.u8() != 0;
     if (out.hasLocal) readPlayerFull(r, out.local);
     if (!r.ok()) return false;

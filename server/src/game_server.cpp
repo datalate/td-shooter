@@ -324,6 +324,7 @@ void GameServer::sendSnapshots() {
     snap.phaseTicks = world_.phaseTicks();
     snap.wave = static_cast<std::uint16_t>(std::min<std::uint32_t>(world_.wave(), 0xffff));
     snap.stage = static_cast<std::uint8_t>(std::min<std::uint32_t>(world_.stage(), 0xff));
+    snap.pickupMask = world_.pickupMask();
     snap.enemiesRemaining =
         static_cast<std::uint16_t>(std::min<std::uint32_t>(world_.enemiesAlive() + world_.enemiesPendingSpawn(), 0xffff));
     snap.players.clear();

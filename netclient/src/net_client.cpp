@@ -4,6 +4,7 @@
 #include "core/weapons.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -434,8 +435,18 @@ void NetClient::releaseEvents() {
         // interpolated entities they belong to.
         const bool aboutUs = se.event.team == Team::Player && se.event.entity.index == localIndex &&
                              se.event.type != EventType::Shot;
-        if (aboutUs || static_cast<double>(se.tick) <= renderTime_ + 1.0)
+        if (aboutUs || static_cast<double>(se.tick) <= renderTime_ + 1.0) {
             events_.push_back(se.event);
+            if (aboutUs && se.event.type == EventType::PickedUp) {
+                const std::vector<PickupSpawn>& pickups = map_.pickups();
+                for (std::size_t k = 0; k < pickups.size() && k < kMaxPickups; ++k) {
+                    if (pickups[k].pos.x != se.event.pos.x || pickups[k].pos.y != se.event.pos.y) continue;
+                    takenMask_ |= std::uint64_t{1} << k;
+                    takenTick_[k] = se.tick;
+                    break;
+                }
+            }
+        }
         else
             pending_[keep++] = se;
     }
@@ -473,6 +484,7 @@ void NetClient::buildView(ViewState& v) {
     targets_.clear();
     const net::Snapshot* newest = latest();
     v.hasLocal = prediction_.started();
+    v.pickupMask = 0;
     if (!newest) return;
 
     v.phase = newest->phase;
@@ -498,6 +510,14 @@ void NetClient::buildView(ViewState& v) {
     float t = 1.0f;
     if (a) t = static_cast<float>(std::clamp((renderTime_ - a->tick) / static_cast<double>(b->tick - a->tick), 0.0, 1.0));
     const bool useA = a && t < 0.5f; // discrete state: nearest snapshot
+
+    // Pickups as of render time, minus the ones we just took ourselves.
+    const net::Snapshot& discrete = useA ? *a : *b;
+    for (std::uint64_t m = takenMask_; m != 0; m &= m - 1) {
+        const auto k = static_cast<std::size_t>(std::countr_zero(m));
+        if (discrete.tick >= takenTick_[k]) takenMask_ &= ~(std::uint64_t{1} << k);
+    }
+    v.pickupMask = discrete.pickupMask & ~takenMask_;
 
     const bool dm = welcome_.rules.mode == GameMode::Deathmatch;
     const PlayerTuning& pt = tuning_;

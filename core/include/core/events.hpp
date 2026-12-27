@@ -37,8 +37,9 @@ enum class EventType : std::uint8_t {
     MissionComplete,   // mission: value = last stage index
     MoneyEarned,       // mission: entity = player, pos = where (the kill), value = amount
     Purchased,         // mission: entity = player, value = ShopItem
+    PickedUp,          // entity = player, pos = pickup, value = PickupType, source = player slot
 };
-inline constexpr std::uint8_t kEventTypeCount = static_cast<std::uint8_t>(EventType::Purchased) + 1;
+inline constexpr std::uint8_t kEventTypeCount = static_cast<std::uint8_t>(EventType::PickedUp) + 1;
 
 // Something that happened during a tick. The client consumes these for audio,
 // VFX and HUD; the simulation never depends on them being read.
@@ -50,7 +51,7 @@ struct Event {
     Vec2 dir;
     std::int32_t value = 0;
     WeaponType weapon = WeaponType::AssaultRifle; // Shot, Reload*, WeaponSwitched, ShellLoaded, ActionCycled
-    std::uint8_t source = kNoSlot; // player who caused it (EnemyHurt, EnemyDied, PlayerHurt); kNoSlot = AI / world
+    std::uint8_t source = kNoSlot; // player who caused it (EnemyHurt, EnemyDied, PlayerHurt, PickedUp); kNoSlot = AI / world
 };
 
 } // namespace td

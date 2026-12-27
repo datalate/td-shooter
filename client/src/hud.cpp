@@ -21,6 +21,7 @@ using ui::kText;
 using ui::kTextDim;
 constexpr float kKillFeedSeconds = 6.0f;
 constexpr float kMoneyPopupSeconds = 1.6f;
+constexpr float kPickupToastSeconds = 1.8f;
 constexpr gpu::Color kMoney{150, 210, 120, 255};
 constexpr float kHitDirSeconds = 0.8f;   // damage direction arc lifetime (full strength the first third)
 constexpr float kHitDirMerge = 0.35f;    // radians: a new hit this close to an arc refreshes it
@@ -105,6 +106,13 @@ void Hud::onEvent(const Event& e, std::uint8_t localSlot) noexcept {
             moneyCount_ = std::min(moneyCount_ + 1, kMoneyPopups);
         }
         break;
+    case EventType::PickedUp:
+        if (local && e.value >= 0 && static_cast<std::size_t>(e.value) < kPickupTypeCount) {
+            std::move_backward(pickups_.begin(), pickups_.end() - 1, pickups_.end());
+            pickups_[0] = {static_cast<PickupType>(e.value), 0.0f};
+            pickupCount_ = std::min(pickupCount_ + 1, kPickupToasts);
+        }
+        break;
     case EventType::RoundStarted:
         showBanner("FIGHT", 1.5f);
         kills_ = {};
@@ -174,6 +182,20 @@ void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Playe
             ui::drawText(batch, atlas, s, {x, bottom - 36.0f}, withAlpha(current ? kText : kTextDim, current ? a : a * 0.6f));
             x -= 8.0f;
         }
+    }
+
+    // Pickup toasts: "M4 [1]" (weapon, with its key), "5.56 AMMO", "MEDKIT".
+    for (std::size_t i = 0; i < pickupCount_; ++i) {
+        const PickupToast& t = pickups_[i];
+        const PickupDef& d = pickupDef(t.type);
+        const float a = std::min(1.0f, (kPickupToastSeconds - t.age) * 3.0f);
+        const std::string_view s =
+            d.kind == PickupKind::Weapon ? fmt(buf, "{} [{}]", d.label, static_cast<int>(d.weapon) + 1)
+            : d.kind == PickupKind::Ammo ? fmt(buf, "{} AMMO", d.label)
+                                         : std::string_view{"MEDKIT"};
+        const float y = std::round(bottom - 46.0f - static_cast<float>(i) * 8.0f - std::min(t.age * 20.0f, 3.0f));
+        ui::drawText(batch, atlas, s, {right - ui::textWidth(s), y},
+                     withAlpha(d.kind == PickupKind::Health ? kHealth : kText, a));
     }
 
     const auto reloadBar = [&](float t) {
@@ -263,6 +285,8 @@ void Hud::update(float dt, const netclient::ViewState& view) noexcept {
     while (killCount_ > 0 && kills_[killCount_ - 1].age > kKillFeedSeconds) --killCount_;
     for (std::size_t i = 0; i < moneyCount_; ++i) money_[i].age += dt;
     while (moneyCount_ > 0 && money_[moneyCount_ - 1].age > kMoneyPopupSeconds) --moneyCount_;
+    for (std::size_t i = 0; i < pickupCount_; ++i) pickups_[i].age += dt;
+    while (pickupCount_ > 0 && pickups_[pickupCount_ - 1].age > kPickupToastSeconds) --pickupCount_;
 
     const Player* p = view.local();
     const bool dead = p && p->active && !p->alive && !betweenStages(view);

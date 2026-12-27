@@ -32,6 +32,9 @@ enum class Sound : std::uint8_t {
     ShellCasing,
     WeaponDraw,
     KillConfirm, // UI cue: the local player killed someone
+    PickupGun,
+    PickupAmmo,
+    PickupMed,
     Count,
 };
 

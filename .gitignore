@@ -3,3 +3,4 @@
 compile_commands.json
 CMakeUserPresets.json
 /dist/
+/tools/__pycache__/

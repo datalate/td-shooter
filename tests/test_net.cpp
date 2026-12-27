@@ -27,6 +27,7 @@ Snapshot sampleSnapshot() {
     s.wave = 3;
     s.enemiesRemaining = 9;
     s.stage = 3;
+    s.pickupMask = 0x8000'0000'0000'0005u;
     s.hasLocal = true;
     s.local.id = {2, 5};
     s.local.pos = {123.456f, 78.9f};
@@ -329,6 +330,7 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.local.kills == 7);
     CHECK(d.local.deaths == 4);
     CHECK(d.stage == 3);
+    CHECK(d.pickupMask == s.pickupMask);
     CHECK(d.local.money == 1234);
     CHECK(d.local.maxHp == 150);
     CHECK(d.local.hpUpgrades == 2);

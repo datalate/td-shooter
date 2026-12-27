@@ -115,13 +115,14 @@ struct Harness {
     std::vector<std::unique_ptr<Client>> clients;
     double nextServerTickMs = 0.0;
 
-    Harness(net::LinkSim link, MatchRules rules) : network(link, &clockMs) {
+    Harness(net::LinkSim link, MatchRules rules, const Tilemap& map = arenaBox())
+        : network(link, &clockMs), clientMap(map) {
         serverTransport = network.listen();
         server::ServerConfig cfg;
         cfg.rules = rules;
         cfg.seed = 77;
         cfg.snapshotInterval = 2;
-        server = std::make_unique<server::GameServer>(*serverTransport, arenaBox(), cfg);
+        server = std::make_unique<server::GameServer>(*serverTransport, map, cfg);
     }
 
     Client& connect(const char* name, double fps) {
@@ -260,6 +261,51 @@ TEST_CASE("Netloop: switching guns and firing over a lossy link predicts without
     bool heard = false;
     for (const Event& e : b.events) heard |= e.type == EventType::Shot && e.value == sa && e.weapon == WeaponType::Shotgun;
     CHECK(heard);
+}
+
+TEST_CASE("Netloop: a Deathmatch pickup vanishes at once for the taker and lands in the predicted state") {
+    Tilemap map = arenaBox();
+    const Vec2 m4Pos = kSpawnA + Vec2{40.0f, 24.0f};
+    const Vec2 medPos = kSpawnB; // stays: everyone is at full health
+    map.addPickup({PickupType::M4, m4Pos});
+    map.addPickup({PickupType::Medkit, medPos});
+    Harness h(kBadLink, duelRules(), map);
+    auto& a = h.connect("alice", 144.0);
+    h.run(1500.0);
+    REQUIRE(a.net->hasLocalPlayer());
+    CHECK(a.view.pickupMask == 0b11u);
+    CHECK_FALSE(a.net->localPlayer().owns(WeaponType::AssaultRifle)); // Glock start on pickup maps
+
+    // Walk to the M4; the view drops it on the frame the pickup event arrives.
+    bool got = false;
+    for (int f = 0; f < 60 * 5 && !got; ++f) {
+        const Vec2 d = m4Pos - a.net->localPlayer().pos;
+        const float len = length(d);
+        a.input = {};
+        if (len > 0.5f) {
+            a.input.moveX = d.x / len;
+            a.input.moveY = d.y / len;
+        }
+        a.input.weapon = static_cast<std::uint8_t>(WeaponType::Pistol);
+        net::quantizeInput(a.input);
+        h.run(1000.0 / 60.0);
+        if (Harness::count(a, EventType::PickedUp, static_cast<std::int32_t>(PickupType::M4)) > 0) {
+            got = true;
+            CHECK((a.view.pickupMask & 1u) == 0u);
+            CHECK((a.view.pickupMask & 2u) != 0u);
+        }
+    }
+    REQUIRE(got);
+    a.input = {};
+    a.input.weapon = static_cast<std::uint8_t>(WeaponType::AssaultRifle);
+    h.run(1000.0);
+    const Player& server = h.server->world().players()[a.net->localSlot()];
+    CHECK(server.owns(WeaponType::AssaultRifle));
+    CHECK(a.net->localPlayer().owns(WeaponType::AssaultRifle));
+    CHECK(a.net->localPlayer().weapon == WeaponType::AssaultRifle);
+    CHECK(a.net->localPlayer().ammo == server.ammo);
+    CHECK(a.net->localPlayer().reserve == server.reserve);
+    CHECK(a.view.pickupMask == 0b10u); // still gone (30 s respawn)
 }
 
 TEST_CASE("Netloop: a kill shows up on both clients, the round ends at the frag limit") {

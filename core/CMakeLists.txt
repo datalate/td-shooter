@@ -2,6 +2,7 @@ add_library(game_core STATIC
   src/ai.cpp
   src/collision.cpp
   src/mission.cpp
+  src/pickups.cpp
   src/player_sim.cpp
   src/spatial_grid.cpp
   src/tilemap.cpp

@@ -3,9 +3,10 @@
 
 Each level has one player_spawn and placed "enemy" point objects (custom
 properties: enemy = grunt|rusher|heavy|shotgunner|gunman, facing = degrees, 0 = east,
-90 = south). Random spawns per stage are listed in missions.json; the game puts
+90 = south), plus a few one-time item pickups in later stages (type "pickup",
+string property item = medkit, ...). Random spawns per stage are listed in missions.json; the game puts
 them on reachable floor far from the player. Fails if an enemy is unreachable,
-inside a wall or too close to the player spawn.
+inside a wall or too close to the player spawn, or a pickup is unreachable.
 """
 import json
 import sys
@@ -28,9 +29,13 @@ class Level:
         self.player = None
         self.enemies = []  # (type, tx, ty, facing degrees)
         self.random = []   # (type, count)
+        self.pickups = []  # (item key, tx, ty); one-time in missions, so used sparingly
 
     def enemy(self, kind, tx, ty, face):
         self.enemies.append((kind, tx, ty, FACING[face]))
+
+    def pickup(self, item, tx, ty):
+        self.pickups.append((item, tx, ty))
 
     def distances(self):
         m = self.m
@@ -55,6 +60,9 @@ class Level:
                 sys.exit(f"{self.file}: {kind} at {tx},{ty} is unreachable or inside a wall")
             if d < MIN_ENEMY_DISTANCE:
                 sys.exit(f"{self.file}: {kind} at {tx},{ty} is only {d} tiles from the player")
+        for item, tx, ty in self.pickups:
+            if (int(tx), int(ty)) not in dist:
+                sys.exit(f"{self.file}: pickup {item} at {tx},{ty} is unreachable or inside a wall")
         if not self.enemies and not self.random:
             sys.exit(f"{self.file}: no enemies")
 
@@ -66,6 +74,9 @@ class Level:
                 {"name": "enemy", "type": "string", "value": kind},
                 {"name": "facing", "type": "float", "value": face},
             ]))
+        for item, tx, ty in self.pickups:
+            objects.append(point(len(objects) + 1, "pickup", tx, ty,
+                                 [{"name": "item", "type": "string", "value": item}]))
         self.m.write_tmj(ROOT / "assets" / "maps" / self.file, self.seed, objects, object_layer="objects")
 
     def stage_json(self):
@@ -167,6 +178,7 @@ def warehouse():
     L.enemy("rusher", 38.5, 18.5, "W")
     L.enemy("rusher", 47.5, 30.5, "N")
     L.random = [("gunman", 2)]
+    L.pickup("medkit", 49.5, 6.5)
     return L
 
 def dry_dock():
@@ -197,6 +209,7 @@ def dry_dock():
     L.enemy("rusher", 48.5, 35.5, "W")
     L.enemy("rusher", 36.5, 16.5, "S")
     L.random = [("gunman", 2)]
+    L.pickup("medkit", 5.5, 12.5)
     return L
 
 
@@ -229,6 +242,7 @@ def freighter():
     L.enemy("rusher", 56.5, 30.5, "N")
     L.enemy("shotgunner", 58.5, 24.5, "W")
     L.random = [("rusher", 2), ("grunt", 1)]
+    L.pickup("medkit", 12.5, 31.5)
     return L
 
 
@@ -342,6 +356,7 @@ def armory():
     L.enemy("rusher", 48.5, 40.5, "W")
     L.enemy("rusher", 12.5, 40.5, "E")
     L.random = [("gunman", 2)]
+    L.pickup("medkit", 50.5, 28.5)
     return L
 
 
@@ -371,6 +386,7 @@ def motor_pool():
     L.enemy("gunman", 53.5, 37.5, "W")
     L.enemy("heavy", 31.5, 11.5, "S")
     L.random = [("rusher", 4), ("gunman", 1)]
+    L.pickup("medkit", 59.5, 22.5)
     return L
 
 def comms_tower():
@@ -402,6 +418,7 @@ def comms_tower():
     L.enemy("rusher", 40.5, 4.5, "W")
     L.enemy("shotgunner", 24.5, 34.5, "N")
     L.random = [("rusher", 3), ("gunman", 1)]
+    L.pickup("medkit", 12.5, 6.5)
     return L
 
 
@@ -439,6 +456,8 @@ def command_bunker():
     L.enemy("heavy", 55.5, 40.5, "N")
     L.enemy("heavy", 58.5, 35.5, "W")
     L.random = [("rusher", 4), ("gunman", 2)]
+    L.pickup("medkit", 28.5, 13.5)
+    L.pickup("medkit", 60.5, 41.5)
     return L
 
 

@@ -1,0 +1,338 @@
+// Item pickups: applyPickup rules, World collection / respawn / priority, the
+// mission one-time rule, the Deathmatch start loadout, and Tiled parsing.
+
+#include "core/mission.hpp"
+#include "core/pickups.hpp"
+#include "core/world.hpp"
+#include "mapio/tiled.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <format>
+#include <string>
+
+using namespace td;
+
+namespace {
+
+constexpr Vec2 kSpawnA{100.0f, 160.0f};
+constexpr Vec2 kSpawnB{500.0f, 160.0f};
+constexpr Vec2 kRight{24.0f, 0.0f}; // pickups placed this far right of a spawn
+
+Tilemap boxMap(std::initializer_list<Vec2> spawns = {kSpawnA, kSpawnB}) {
+    Tilemap m(40, 20, Tile::Floor);
+    for (int x = 0; x < 40; ++x) {
+        m.set(x, 0, Tile::Wall);
+        m.set(x, 19, Tile::Wall);
+    }
+    for (int y = 0; y < 20; ++y) {
+        m.set(0, y, Tile::Wall);
+        m.set(39, y, Tile::Wall);
+    }
+    m.setSpawnPoint(*spawns.begin());
+    for (const Vec2 s : spawns) m.addPlayerSpawn(s);
+    return m;
+}
+
+MatchRules dmRules() {
+    MatchRules r;
+    r.mode = GameMode::Deathmatch;
+    r.spawnProtectTicks = 0;
+    return r;
+}
+
+int countEvents(const World& w, EventType t) {
+    int n = 0;
+    for (const Event& e : w.events()) n += e.type == t;
+    return n;
+}
+
+// Steps with every player walking `dir` (+1 right, -1 left, 0 idle).
+void walk(World& w, float dir, int ticks = 1) {
+    for (int t = 0; t < ticks; ++t) {
+        std::array<PlayerInput, 2> in{};
+        for (std::size_t i = 0; i < in.size() && i < w.players().size(); ++i) {
+            in[i].tick = w.tick();
+            in[i].moveX = dir;
+            in[i].weapon = static_cast<std::uint8_t>(w.players()[i].weapon);
+        }
+        w.step(std::span(in.data(), std::min(in.size(), w.players().size())));
+    }
+}
+
+// Walks right until slot 0 picks something up; returns the ticks it took (-1 = never).
+int walkUntilPickup(World& w, int budget = 120) {
+    for (int t = 0; t < budget; ++t) {
+        walk(w, 1.0f);
+        if (countEvents(w, EventType::PickedUp) > 0) return t;
+    }
+    return -1;
+}
+
+Player limitedPlayer() {
+    Player p;
+    p.ownedMask = kDeathmatchStartOwned;
+    p.reserve = kDeathmatchStartReserve;
+    p.ammo = {0, 17, 0};
+    p.weapon = WeaponType::Pistol;
+    return p;
+}
+
+std::size_t ai(AmmoType a) { return static_cast<std::size_t>(a); }
+std::size_t wi(WeaponType w) { return static_cast<std::size_t>(w); }
+
+} // namespace
+
+// ---- applyPickup ------------------------------------------------------------------
+
+TEST_CASE("applyPickup: an unowned gun is given loaded; an owned one gives a magazine of spares") {
+    Player p = limitedPlayer();
+    REQUIRE_FALSE(p.owns(WeaponType::AssaultRifle));
+    CHECK(applyPickup(p, PickupType::M4));
+    CHECK(p.owns(WeaponType::AssaultRifle));
+    CHECK(p.ammo[wi(WeaponType::AssaultRifle)] == weaponDef(WeaponType::AssaultRifle).magazine);
+    CHECK(p.reserve[ai(AmmoType::Rifle556)] == 0);
+    CHECK(p.weapon == WeaponType::Pistol); // no auto-switch (the input carries the weapon)
+
+    CHECK(applyPickup(p, PickupType::M4));
+    CHECK(p.reserve[ai(AmmoType::Rifle556)] == weaponDef(WeaponType::AssaultRifle).magazine);
+}
+
+TEST_CASE("applyPickup: ammo is clamped to the cap; full or infinite reserve takes nothing") {
+    Player p = limitedPlayer();
+    const std::int32_t cap = maxReserve(AmmoType::Pistol9mm);
+    CHECK(applyPickup(p, PickupType::Ammo9mm));
+    CHECK(p.reserve[ai(AmmoType::Pistol9mm)] == kDeathmatchStartReserve[ai(AmmoType::Pistol9mm)] +
+                                                    pickupDef(PickupType::Ammo9mm).amount);
+    p.reserve[ai(AmmoType::Pistol9mm)] = cap - 1;
+    CHECK(applyPickup(p, PickupType::Ammo9mm));
+    CHECK(p.reserve[ai(AmmoType::Pistol9mm)] == cap);
+    CHECK_FALSE(applyPickup(p, PickupType::Ammo9mm));
+    CHECK_FALSE(applyPickup(p, PickupType::Glock)); // owned and its ammo is full
+
+    Player inf; // Waves/DM-without-pickups default: everything owned, infinite reserve
+    CHECK_FALSE(applyPickup(inf, PickupType::Ammo556));
+    CHECK_FALSE(applyPickup(inf, PickupType::M870));
+}
+
+TEST_CASE("applyPickup: a medkit heals up to maxHp and is left at full health") {
+    Player p;
+    p.maxHp = 100;
+    p.hp = 100;
+    CHECK_FALSE(applyPickup(p, PickupType::Medkit));
+    p.hp = 30;
+    CHECK(applyPickup(p, PickupType::Medkit));
+    CHECK(p.hp == 30 + pickupDef(PickupType::Medkit).amount);
+    p.hp = 90;
+    CHECK(applyPickup(p, PickupType::Medkit));
+    CHECK(p.hp == 100);
+}
+
+TEST_CASE("Pickup keys round-trip and every pickup has a label") {
+    for (std::size_t i = 0; i < kPickupTypeCount; ++i) {
+        const auto t = static_cast<PickupType>(i);
+        CHECK(mapio::pickupTypeFromKey(pickupDef(t).key) == t);
+        CHECK(std::string(pickupDef(t).label).size() > 0);
+    }
+    CHECK_FALSE(mapio::pickupTypeFromKey("bazooka").has_value());
+}
+
+// ---- World --------------------------------------------------------------------------
+
+TEST_CASE("Deathmatch: maps with pickups start players on a Glock; maps without keep every gun") {
+    {
+        World w(5, dmRules());
+        Tilemap m = boxMap();
+        m.addPickup({PickupType::M4, kSpawnA + kRight});
+        w.setMap(std::move(m));
+        REQUIRE(w.addPlayer().valid());
+        const Player& p = w.players()[0];
+        CHECK(p.ownedMask == kDeathmatchStartOwned);
+        CHECK(p.reserve == kDeathmatchStartReserve);
+        CHECK(p.weapon == WeaponType::Pistol);
+        CHECK(p.mag() == weaponDef(WeaponType::Pistol).magazine);
+    }
+    {
+        World w(5, dmRules());
+        w.setMap(boxMap());
+        REQUIRE(w.addPlayer().valid());
+        const Player& p = w.players()[0];
+        CHECK(p.ownedMask == kAllWeapons);
+        CHECK(p.reserve[ai(AmmoType::Rifle556)] < 0);
+    }
+}
+
+TEST_CASE("Deathmatch: walking over a pickup takes it; it respawns after its timer") {
+    World w(5, dmRules());
+    Tilemap m = boxMap();
+    m.addPickup({PickupType::M4, kSpawnA + kRight});
+    w.setMap(std::move(m));
+    REQUIRE(w.addPlayer().valid());
+    REQUIRE(w.players()[0].pos.x == doctest::Approx(kSpawnA.x));
+    CHECK(w.pickupMask() == 1u);
+
+    REQUIRE(walkUntilPickup(w) >= 0);
+    const Event* ev = nullptr;
+    for (const Event& e : w.events())
+        if (e.type == EventType::PickedUp) ev = &e;
+    REQUIRE(ev != nullptr);
+    CHECK(ev->entity.index == 0);
+    CHECK(ev->source == 0);
+    CHECK(ev->value == static_cast<std::int32_t>(PickupType::M4));
+    CHECK(ev->pos.x == doctest::Approx(kSpawnA.x + kRight.x));
+    CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
+    CHECK(w.pickupMask() == 0u);
+
+    // Stand on it: it comes back after exactly respawnTicks, then is taken again
+    // (an owned M4 gives a magazine of spare 5.56).
+    const int respawn = pickupDef(PickupType::M4).respawnTicks;
+    walk(w, 0.0f, respawn - 1);
+    CHECK(w.pickupMask() == 0u);
+    walk(w, 0.0f);
+    CHECK(w.pickupMask() == 1u);
+    walk(w, 0.0f);
+    CHECK(countEvents(w, EventType::PickedUp) == 1);
+    CHECK(w.players()[0].reserve[ai(AmmoType::Rifle556)] == weaponDef(WeaponType::AssaultRifle).magazine);
+}
+
+TEST_CASE("Deathmatch: useless pickups stay; the lowest slot wins a tie") {
+    World w(5, dmRules());
+    Tilemap m = boxMap({kSpawnA, kSpawnA}); // both players spawn on the same point
+    m.addPickup({PickupType::M870, kSpawnA});
+    m.addPickup({PickupType::Medkit, kSpawnA});
+    w.setMap(std::move(m));
+    REQUIRE(w.addPlayer().index == 0);
+    REQUIRE(w.addPlayer().index == 1);
+    REQUIRE(w.players()[1].pos.x == doctest::Approx(kSpawnA.x));
+    walk(w, 0.0f);
+    CHECK(countEvents(w, EventType::PickedUp) == 1);
+    CHECK(w.players()[0].owns(WeaponType::Shotgun));
+    CHECK_FALSE(w.players()[1].owns(WeaponType::Shotgun));
+    CHECK(w.pickupMask() == 0b10u); // the medkit is left: both are at full health
+}
+
+TEST_CASE("Waves: pickups are disabled") {
+    World w(5, MatchRules{});
+    Tilemap m = boxMap();
+    m.addPickup({PickupType::Medkit, kSpawnA});
+    w.setMap(std::move(m));
+    REQUIRE(w.addPlayer().valid());
+    walk(w, 0.0f, 3);
+    CHECK(w.pickupMask() == 0u);
+    CHECK(countEvents(w, EventType::PickedUp) == 0);
+}
+
+TEST_CASE("Mission: pickups are one-time; a restart puts them back") {
+    MissionDef def;
+    def.id = "test";
+    def.startHp = 5000;
+    StageDef s;
+    s.name = "ONE";
+    s.map = boxMap({kSpawnA});
+    s.map.addPickup({PickupType::Ammo9mm, kSpawnA + kRight});
+    s.placed.push_back({EnemyType::Grunt, {560.0f, 280.0f}, 0.0f}); // far away, keeps the stage going
+    def.stages.push_back(std::move(s));
+
+    MatchRules rules;
+    rules.mode = GameMode::Mission;
+    World w(3, rules);
+    w.setMission(std::move(def));
+    REQUIRE(w.addPlayer().valid());
+    CHECK(w.pickupMask() == 1u); // visible in the shop, but nobody is there to take it
+    REQUIRE(w.startStage());
+    REQUIRE(walkUntilPickup(w) >= 0);
+    CHECK(w.players()[0].reserve[ai(AmmoType::Pistol9mm)] ==
+          34 + pickupDef(PickupType::Ammo9mm).amount);
+    walk(w, -1.0f, 30);
+    walk(w, 0.0f, pickupDef(PickupType::Ammo9mm).respawnTicks + 30);
+    REQUIRE(w.matchPhase() == MatchPhase::Playing);
+    CHECK(w.pickupMask() == 0u);
+
+    w.restartMission();
+    CHECK(w.pickupMask() == 1u);
+}
+
+TEST_CASE("Pickups: same seed and inputs give identical state hashes") {
+    auto run = [] {
+        World w(9, dmRules());
+        Tilemap m = boxMap();
+        m.addPickup({PickupType::M4, kSpawnA + kRight});
+        m.addPickup({PickupType::Ammo12ga, kSpawnB + kRight});
+        w.setMap(std::move(m));
+        REQUIRE(w.addPlayer().valid());
+        REQUIRE(w.addPlayer().valid());
+        walk(w, 1.0f, 60);
+        walk(w, 0.0f, 100);
+        return w.stateHash();
+    };
+    const std::uint64_t a = run();
+    CHECK(a == run());
+}
+
+// ---- Tiled ----------------------------------------------------------------------------
+
+namespace {
+
+std::string pickupMapJson(const std::string& objects) {
+    return R"({"orientation":"orthogonal","width":4,"height":3,"tilewidth":16,"tileheight":16,
+      "tilesets":[{"firstgid":1,"columns":8,
+                   "tiles":[{"id":2,"properties":[{"name":"solid","type":"bool","value":true}]}]}],
+      "layers":[
+        {"type":"tilelayer","name":"ground","width":4,"height":3,"data":[1,1,1,1, 1,1,1,1, 1,1,1,1]},
+        {"type":"tilelayer","name":"walls","width":4,"height":3,"data":[3,3,3,3, 0,0,0,0, 3,3,3,3]},
+        {"type":"objectgroup","name":"spawns","objects":[
+          {"type":"player_spawn","point":true,"x":8,"y":24})" +
+           objects + "]}]}";
+}
+
+std::string pickupObject(const char* item, float x, float y) {
+    return std::format(R"(,{{"type":"pickup","point":true,"x":{},"y":{},
+      "properties":[{{"name":"item","type":"string","value":"{}"}}]}})",
+                       x, y, item);
+}
+
+} // namespace
+
+TEST_CASE("Tiled map: pickup objects are parsed and change the content hash") {
+    auto plain = mapio::parseTiledMap(pickupMapJson(""));
+    REQUIRE(plain.has_value());
+    CHECK(plain->tilemap.pickups().empty());
+
+    auto with = mapio::parseTiledMap(pickupMapJson(pickupObject("medkit", 24, 24) + pickupObject("ammo_12ga", 40, 24)));
+    REQUIRE_MESSAGE(with.has_value(), (with ? std::string{} : with.error()));
+    const auto pickups = with->tilemap.pickups();
+    REQUIRE(pickups.size() == 2);
+    CHECK(pickups[0].type == PickupType::Medkit);
+    CHECK(pickups[0].pos.x == doctest::Approx(24.0f));
+    CHECK(pickups[1].type == PickupType::Ammo12ga);
+    CHECK(with->tilemap.contentHash() != plain->tilemap.contentHash());
+
+    auto moved = mapio::parseTiledMap(pickupMapJson(pickupObject("medkit", 25, 24) + pickupObject("ammo_12ga", 40, 24)));
+    REQUIRE(moved.has_value());
+    CHECK(moved->tilemap.contentHash() != with->tilemap.contentHash());
+}
+
+TEST_CASE("Tiled map: bad pickups are rejected") {
+    CHECK_FALSE(mapio::parseTiledMap(pickupMapJson(pickupObject("bazooka", 24, 24))).has_value());
+    CHECK_FALSE(mapio::parseTiledMap(pickupMapJson(pickupObject("medkit", 24, 8))).has_value()); // in a wall
+    CHECK_FALSE(mapio::parseTiledMap(pickupMapJson(
+                    R"(,{"type":"pickup","point":true,"x":24,"y":24})")).has_value()); // no item
+    std::string many;
+    for (std::size_t i = 0; i <= kMaxPickups; ++i) many += pickupObject("medkit", 24, 24);
+    CHECK_FALSE(mapio::parseTiledMap(pickupMapJson(many)).has_value());
+    many.clear();
+    for (std::size_t i = 0; i < kMaxPickups; ++i) many += pickupObject("medkit", 24, 24);
+    CHECK(mapio::parseTiledMap(pickupMapJson(many)).has_value());
+}
+
+TEST_CASE("Shipped arena has deathmatch pickups of every kind but the starting Glock") {
+    auto result = mapio::loadTiledMapFile(TD_SOURCE_ASSET_DIR "/maps/arena.tmj");
+    REQUIRE(result.has_value());
+    std::array<int, kPickupTypeCount> count{};
+    for (const PickupSpawn& p : result->tilemap.pickups()) ++count[static_cast<std::size_t>(p.type)];
+    for (std::size_t i = 0; i < kPickupTypeCount; ++i) {
+        INFO(pickupDef(static_cast<PickupType>(i)).key);
+        if (static_cast<PickupType>(i) != PickupType::Glock) CHECK(count[i] > 0);
+    }
+}

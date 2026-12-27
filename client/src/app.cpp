@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +39,9 @@ constexpr float kPlayerTracerLen = 22.0f; // px
 constexpr float kEnemyTracerLen = 18.0f;
 constexpr float kTracerHeadLen = 6.0f; // bright front part; the rest is a faint tail
 constexpr std::uint8_t kShadowAlpha = 70;
+static_assert(sprites::kPickupByType.size() == kPickupTypeCount);
+constexpr float kPickupGlintRate = 1.3f; // rad/s of the glint wave (a short flash each ~5 s)
+constexpr float kPickupGlint = 0.55f;    // peak flash toward white
 constexpr float kEnemyFadeIn = 0.4f; // s
 constexpr float kMuzzleToPort = 7.0f; // px back from the muzzle to the ejection port
 
@@ -781,6 +785,16 @@ void App::handleSimEvent(const Event& e) {
         audio_.play(Sound::ReloadEnd, 0.6f, 1.3f);
         shop_.onPurchased(static_cast<ShopItem>(e.value));
         break;
+    case EventType::PickedUp: {
+        if (e.value < 0 || static_cast<std::size_t>(e.value) >= kPickupTypeCount) break;
+        const PickupKind kind = pickupDef(static_cast<PickupType>(e.value)).kind;
+        const Sound sound = kind == PickupKind::Weapon ? Sound::PickupGun
+                            : kind == PickupKind::Ammo ? Sound::PickupAmmo
+                                                       : Sound::PickupMed;
+        if (local) audio_.play(sound, 0.7f);
+        else audio_.playAt(sound, e.pos, listener, 0.45f);
+        break;
+    }
     }
 }
 
@@ -939,6 +953,23 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
 
     const bool dm = view_.rules.mode == GameMode::Deathmatch;
     const float time = static_cast<float>(SDL_GetTicks()) * 0.001f;
+
+    // Pickups: under everyone, with a faint shadow and an occasional glint
+    // (staggered per pickup so they don't all flash together).
+    const std::vector<PickupSpawn>& pickups = map_.tilemap.pickups();
+    for (std::uint64_t m = view_.pickupMask; m != 0; m &= m - 1) {
+        const auto i = static_cast<std::size_t>(std::countr_zero(m));
+        if (i >= pickups.size()) break;
+        const PickupSpawn& pk = pickups[i];
+        batch.draw(gpu::Layer::Actors, atlas,
+                   {sprites::kPuff, roundVec(pk.pos + Vec2{0.0f, 2.0f}), 0.0f,
+                    {0, 0, 0, static_cast<std::uint8_t>(kShadowAlpha / 2)}, {0.5f, 0.5f}, {2.0f, 0.8f}});
+        gpu::SpriteDraw d{sprites::kPickupByType[static_cast<std::size_t>(pk.type)], roundVec(pk.pos), 0.0f};
+        const float wave = std::sin(time * kPickupGlintRate + static_cast<float>(i) * 1.7f);
+        d.flash = wave > 0.0f ? kPickupGlint * wave * wave * wave * wave * wave * wave : 0.0f;
+        batch.draw(gpu::Layer::Actors, atlas, d);
+    }
+
     for (std::size_t slot = 0; slot < view_.players.size(); ++slot) {
         const Player& p = view_.players[slot];
         if (!p.active || !p.alive) continue;

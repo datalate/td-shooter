@@ -33,11 +33,16 @@ struct MapData {
 
 // "grunt" -> EnemyType::Grunt etc. (EnemyTuning::key).
 std::optional<EnemyType> enemyTypeFromKey(std::string_view key) noexcept;
+// "medkit" -> PickupType::Medkit etc. (PickupDef::key).
+std::optional<PickupType> pickupTypeFromKey(std::string_view key) noexcept;
 
 // Parses a Tiled JSON map (.tmj) with one embedded tileset, 16x16 tiles and
 // CSV/array layer data. Solid tiles come from a tile layer named "collision" if
 // present, otherwise from tileset tiles with a bool property "solid" = true.
 // Spawns come from objects whose type/class/name is "player_spawn" or "enemy_spawn".
+// Pickups: objects of type "pickup" with the string property "item" (a PickupDef
+// key: m4, glock, m870, ammo_556, ammo_9mm, ammo_12ga, medkit); at most
+// kMaxPickups, never on a solid tile.
 std::expected<MapData, std::string> parseTiledMap(std::string_view json);
 
 // Reads and parses a .tmj file from disk (std::ifstream; for server/tools/tests).

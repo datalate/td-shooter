@@ -167,6 +167,60 @@ struct Bot {
     float hurtLook = 0.0f;     // direction to turn after being shot by an unseen player
     float hurtLookTimer = 0.0f;
     bool reported = false;
+    int pickupGoal = -1;   // map pickup index the bot is heading for, or -1 (wandering)
+    int pickupCheck = 0;   // ticks until the next look for a useful pickup
+    std::uint32_t pickedUp = 0; // collected, for the summary
+
+    // Would picking it up help? Guns we lack, ammo we're low on, health when hurt.
+    static bool wants(const td::Player& me, td::PickupType type) {
+        const td::PickupDef& d = td::pickupDef(type);
+        auto low = [&](td::AmmoType a) {
+            const std::int32_t r = me.reserve[static_cast<std::size_t>(a)];
+            return r >= 0 && r < td::ammoDef(a).maxReserve / 2;
+        };
+        switch (d.kind) {
+        case td::PickupKind::Weapon: return !me.owns(d.weapon) || low(td::weaponDef(d.weapon).ammo);
+        case td::PickupKind::Ammo: return low(d.ammo);
+        case td::PickupKind::Health: return me.hp < me.maxHp * 7 / 10;
+        }
+        return false;
+    }
+
+    // Best gun with rounds left: M4, then the shotgun, then the pistol.
+    static std::uint8_t bestWeapon(const td::Player& me) {
+        for (const td::WeaponType w : {td::WeaponType::AssaultRifle, td::WeaponType::Shotgun, td::WeaponType::Pistol}) {
+            const auto i = static_cast<std::size_t>(w);
+            const std::int32_t spare = me.reserve[static_cast<std::size_t>(td::weaponDef(w).ammo)];
+            if (me.owns(w) && (me.ammo[i] > 0 || spare != 0)) return static_cast<std::uint8_t>(w);
+        }
+        return static_cast<std::uint8_t>(me.weapon);
+    }
+
+    // Heads for the nearest wanted pickup (straight-line distance); false if none.
+    bool seekPickup(const td::Tilemap& map, const td::Player& me, int tx, int ty) {
+        const std::vector<td::PickupSpawn>& pickups = map.pickups();
+        int best = -1;
+        float bestDist = 0.0f;
+        for (std::size_t i = 0; i < pickups.size() && i < td::kMaxPickups; ++i) {
+            if (((view.pickupMask >> i) & 1u) == 0 || !wants(me, pickups[i].type)) continue;
+            const float d = td::length(pickups[i].pos - me.pos);
+            if (best < 0 || d < bestDist) {
+                best = static_cast<int>(i);
+                bestDist = d;
+            }
+        }
+        if (best < 0) return false;
+        if (best == pickupGoal) return true;
+        const td::Vec2 pos = pickups[static_cast<std::size_t>(best)].pos;
+        const int gx = static_cast<int>(pos.x / td::kTileSize), gy = static_cast<int>(pos.y / td::kTileSize);
+        path.build(map, gx, gy);
+        if (path.at(map, tx, ty) == PathField::kUnreachable) return false;
+        pickupGoal = best;
+        goal = pos;
+        goalTicks = 600;
+        stuckTicks = 0;
+        return true;
+    }
 
     bool canSee(const td::Tilemap& map, const td::Player& me, const td::Player& p) const {
         const td::Vec2 d = p.pos - me.pos;
@@ -201,9 +255,29 @@ struct Bot {
         const bool hurt = me.hp < lastHp;
         lastHp = me.hp;
 
-        // Wander: walk toward a random open point; re-pick when there, stuck or bored.
+        // Pickups first: head for a useful one (re-checked a few times a second);
+        // drop the goal once it's gone or no longer needed.
         const int tx = static_cast<int>(me.pos.x / td::kTileSize), ty = static_cast<int>(me.pos.y / td::kTileSize);
-        if (--goalTicks <= 0 || td::length(goal - me.pos) < 12.0f || stuckTicks > 30) {
+        if (pickupGoal >= 0) {
+            const auto i = static_cast<std::size_t>(pickupGoal);
+            if (i >= map.pickups().size() || ((view.pickupMask >> i) & 1u) == 0 || !wants(me, map.pickups()[i].type)) {
+                pickupGoal = -1;
+                goalTicks = 0;
+            }
+        }
+        if (--pickupCheck <= 0) {
+            pickupCheck = 20;
+            if (!seekPickup(map, me, tx, ty) && pickupGoal >= 0) {
+                pickupGoal = -1;
+                goalTicks = 0;
+            }
+        }
+        // Wander: walk toward a random open point; re-pick when there, stuck or bored.
+        if (pickupGoal >= 0 && stuckTicks > 30) {
+            pickupGoal = -1; // can't get there: wander for a bit
+            pickupCheck = 180;
+        }
+        if (pickupGoal < 0 && (--goalTicks <= 0 || td::length(goal - me.pos) < 12.0f || stuckTicks > 30)) {
             for (int tries = 0; tries < 20; ++tries) {
                 const int gx = static_cast<int>(rng.range(0.0f, static_cast<float>(map.width())));
                 const int gy = static_cast<int>(rng.range(0.0f, static_cast<float>(map.height())));
@@ -310,6 +384,7 @@ struct Bot {
             }
         }
         in.aimAngle = facing;
+        in.weapon = bestWeapon(me);
         if (me.mag() == 0 && me.reloadTicks == 0) in.set(td::InputButton::Reload);
         return in;
     }
@@ -383,6 +458,8 @@ int main(int argc, char* argv[]) {
             Bot& b = bots[i];
             b.net->update(frameDt, b.think(map, skill, static_cast<float>(frameDt)));
             b.net->buildView(b.view);
+            for (const td::Event& e : b.net->events())
+                if (e.type == td::EventType::PickedUp && e.entity.index == b.net->localSlot()) ++b.pickedUp;
             if (b.net->state() == td::netclient::ConnectionState::Disconnected) {
                 if (!b.reported) std::println("td_bots: bot{} disconnected: {}", i + 1, b.net->disconnectReason());
                 b.reported = true;
@@ -398,9 +475,9 @@ int main(int argc, char* argv[]) {
     }
     for (Bot& b : bots) {
         const td::Player* me = b.view.local();
-        if (me) std::println("td_bots: {} kills {} deaths {} corrections {} travelled {:.0f} px",
+        if (me) std::println("td_bots: {} kills {} deaths {} corrections {} travelled {:.0f} px pickups {}",
                              b.net->playerName(b.net->localSlot()), me->kills, me->deaths, b.net->totalCorrections(),
-                             b.travelled);
+                             b.travelled, b.pickedUp);
         b.net->disconnect();
     }
     return 0;

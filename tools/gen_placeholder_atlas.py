@@ -12,6 +12,8 @@ Layout (cell = 16x16 px, atlas = 128x128):
   row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle),
          heavy (armoured enemy), shotgunner (enemy with a pump shotgun),
          gunman (enemy with a pistol)
+  row 7: pickups (sprites::kPickupByType): M4, Glock, M870, 5.56 can, 9 mm box,
+         12 ga box, medkit; cell (7,7) is the white cell
   (32,48): 3x3 bullet hole decal
   y=32..43: 3x5 bitmap font, ASCII 32..95 in 4x6 cells, 32 glyphs per row
   y=48: HUD icons (heart full/empty 7x6, ammo pip full/empty 2x4, puff 5x5)
@@ -472,6 +474,102 @@ def write_png(path, pixels):
     png += chunk(b"IEND", b"")
     path.write_bytes(png)
 
+
+# Row 7: map pickups, drawn as seen from above lying on the floor (dark outline so
+# they read on any tile). Order = PickupType.
+for cx in range(7):
+    assert all(img[112 + y][cx * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 7 is taken"
+
+
+def box(cx, cy, x0, y0, x1, y1, fill, outline=(14, 14, 14, 255)):
+    for y in range(y0 - 1, y1 + 2):
+        for x in range(x0 - 1, x1 + 2):
+            inside = x0 <= x <= x1 and y0 <= y <= y1
+            put(cx, cy, x, y, fill if inside else outline)
+
+
+def outline_cell(cx, cy, c=(14, 14, 14, 255)):
+    """Dark 1 px outline around every opaque pixel of the cell."""
+    solid = {(x, y) for y in range(CELL) for x in range(CELL) if img[cy * CELL + y][cx * CELL + x][3] > 0}
+    for x, y in list(solid):
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            if (x + dx, y + dy) not in solid:
+                put(cx, cy, x + dx, y + dy, c)
+
+
+GUN = (52, 54, 56, 255)
+GUN_HI = (96, 98, 100, 255)
+# M4: receiver, barrel, stock, magazine and a carry handle highlight.
+for x in range(2, 14):
+    put(0, 7, x, 7, GUN)
+for x in range(4, 10):
+    put(0, 7, x, 6, GUN)
+    put(0, 7, x, 8, GUN)
+for x in range(1, 4):
+    put(0, 7, x, 8, GUN)
+put(0, 7, 1, 9, GUN)
+for y in range(9, 12):
+    put(0, 7, 8, y, GUN)
+    put(0, 7, 9, y - 1 if y == 11 else y, GUN)
+for x in range(5, 9):
+    put(0, 7, x, 6, GUN_HI)
+outline_cell(0, 7)
+# Glock: short slide and grip.
+for x in range(5, 11):
+    put(1, 7, x, 6, GUN)
+    put(1, 7, x, 7, GUN)
+for y in range(8, 11):
+    put(1, 7, 6, y, GUN)
+    put(1, 7, 7, y, GUN)
+for x in range(6, 10):
+    put(1, 7, x, 6, GUN_HI)
+outline_cell(1, 7)
+# M870: long barrel over the tube, wooden fore-end and stock.
+WOOD = (120, 78, 42, 255)
+WOOD_HI = (156, 106, 60, 255)
+for x in range(4, 15):
+    put(2, 7, x, 7, GUN)
+for x in range(7, 15):
+    put(2, 7, x, 8, GUN_HI if x % 3 else GUN)
+for x in range(9, 13):
+    put(2, 7, x, 8, WOOD)
+    put(2, 7, x, 9, WOOD)
+for x in range(1, 5):
+    put(2, 7, x, 8, WOOD)
+    put(2, 7, x, 7 if x < 3 else 8, WOOD_HI if x == 2 else WOOD)
+put(2, 7, 1, 9, WOOD)
+outline_cell(2, 7)
+# 5.56 ammo can: olive steel with a lid seam, latch and yellow stencil.
+box(3, 7, 3, 5, 12, 10, (78, 88, 52, 255))
+for x in range(3, 13):
+    put(3, 7, x, 5, (104, 116, 70, 255))
+for x in range(5, 9):
+    put(3, 7, x, 8, (200, 180, 70, 255))
+put(3, 7, 11, 7, (40, 44, 30, 255))
+put(3, 7, 11, 8, (40, 44, 30, 255))
+# 9 mm box: small cardboard box with a blue band.
+box(4, 7, 5, 6, 11, 10, (176, 146, 98, 255))
+for y in range(6, 11):
+    put(4, 7, 8, y, (60, 84, 150, 255))
+for x in range(5, 12):
+    put(4, 7, x, 6, (198, 170, 120, 255))
+# 12 ga box: red box, open, brass shell heads showing.
+box(5, 7, 4, 5, 11, 10, (150, 32, 28, 255))
+for y in (6, 8):
+    for x in range(5, 11, 2):
+        put(5, 7, x, y, (214, 176, 80, 255))
+        put(5, 7, x + 1, y, (120, 92, 40, 255))
+# Medkit: white case, red cross, grey handle.
+box(6, 7, 3, 5, 12, 11, (226, 226, 220, 255))
+for i in range(-2, 3):
+    put(6, 7, 7 + i, 8, (196, 30, 30, 255))
+    put(6, 7, 8 + i, 8, (196, 30, 30, 255))
+    put(6, 7, 7, 8 + i, (196, 30, 30, 255))
+    put(6, 7, 8, 8 + i, (196, 30, 30, 255))
+for x in range(6, 10):
+    put(6, 7, x, 4, (110, 110, 110, 255))
+put(6, 7, 6, 3, (14, 14, 14, 255))
+put(6, 7, 9, 3, (14, 14, 14, 255))
 
 out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "assets/sprites/atlas.png"
 out.parent.mkdir(parents=True, exist_ok=True)

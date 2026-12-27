@@ -345,6 +345,36 @@ def main():
     mix_into(kc, env(partials(0.05, [1900, 2850], krng, 0.02), 0.01, 0.0003), 0.0, 0.18)
     write("kill_confirm", fade_out(kc, 0.05), 0.6)
 
+    # Pickups. Own RNG so they don't change the sounds above.
+    prng = random.Random(5150)
+    # Gun picked up: grabbed off the floor (cloth/gear rustle), then the action
+    # checked with a two-part metallic clack.
+    gun = silence(0.42)
+    mix_into(gun, env(biquad(noise(prng, 0.16), "bp", 750, 0.9), 0.04, 0.02), 0.0, 0.45)
+    mix_into(gun, metal_click(prng, [1400, 2500, 3800, 5200], 0.012), 0.15, 0.9)
+    mix_into(gun, scrape(prng, 0.06, 1600), 0.17, 0.3)
+    mix_into(gun, metal_click(prng, [1200, 2200, 3500, 4900], 0.015), 0.26, 1.1)
+    mix_into(gun, env(lowpass(noise(prng, 0.04), 450), 0.01, 0.0003), 0.26, 0.5)
+    write("pickup_gun", fade_out(gun, 0.04), 0.6)
+
+    # Ammo picked up: a cardboard/metal box lifted, rounds shifting inside.
+    ammo = silence(0.38)
+    mix_into(ammo, env(biquad(noise(prng, 0.08), "bp", 600, 1.2), 0.02, 0.003), 0.0, 0.6)
+    for k in range(7):
+        at = 0.04 + k * prng.uniform(0.018, 0.034)
+        mix_into(ammo, env(partials(0.05, [prng.uniform(3200, 4200), prng.uniform(5600, 7200)], prng, 0.04),
+                           0.008, 0.0002), at, prng.uniform(0.25, 0.5))
+    mix_into(ammo, env(lowpass(noise(prng, 0.05), 700), 0.015, 0.0005), 0.25, 0.55)
+    write("pickup_ammo", fade_out(ammo, 0.04), 0.5)
+
+    # Medkit: a velcro rip and a soft fabric pouch thump.
+    med = silence(0.4)
+    rip = highpass(noise(prng, 0.2), 1800)
+    rip = [x * (0.55 + 0.45 * math.sin(TAU * 70 * i / RATE)) for i, x in enumerate(rip)]  # velcro grain
+    mix_into(med, env(rip, 0.07, 0.03), 0.0, 0.5)
+    mix_into(med, env(lowpass(noise(prng, 0.08), 400), 0.025, 0.002), 0.24, 0.8)
+    write("pickup_med", fade_out(med, 0.05), 0.5)
+
     print(f"wrote sounds to {OUT}")
 
 

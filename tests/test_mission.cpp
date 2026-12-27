@@ -263,6 +263,11 @@ TEST_CASE("Shipped missions (assets/missions.json) load") {
         REQUIRE(w.addPlayer().valid());
         for (std::size_t s = 0; s < loaded->def.stages.size(); ++s) {
             INFO(info.id << " stage " << s);
+            // Pickups are used sparingly: a medkit or two from stage 4 on, none earlier.
+            const auto pickups = loaded->def.stages[s].map.pickups();
+            if (s >= 3) CHECK(!pickups.empty());
+            else CHECK(pickups.empty());
+            CHECK(pickups.size() <= 2);
             // Jump to stage s by restarting there: clear stages via the public flow is
             // covered elsewhere, here only the spawn counts matter.
             MissionDef single = loaded->def;

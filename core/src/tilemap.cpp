@@ -1,5 +1,6 @@
 #include "core/tilemap.hpp"
 
+#include <bit>
 #include <cmath>
 
 namespace td {
@@ -26,6 +27,14 @@ std::uint64_t Tilemap::contentHash() const noexcept {
     for (int i = 0; i < 4; ++i) mix((static_cast<std::uint32_t>(width_) >> (i * 8)) & 0xffu);
     for (int i = 0; i < 4; ++i) mix((static_cast<std::uint32_t>(height_) >> (i * 8)) & 0xffu);
     for (const Tile t : tiles_) mix(static_cast<std::uint64_t>(t));
+    // Pickups (none on older maps: the hash stays the same for them).
+    for (const PickupSpawn& p : pickups_) {
+        mix(static_cast<std::uint64_t>(p.type));
+        for (const float f : {p.pos.x, p.pos.y}) {
+            const auto bits = std::bit_cast<std::uint32_t>(f);
+            for (int i = 0; i < 4; ++i) mix((bits >> (i * 8)) & 0xffu);
+        }
+    }
     return h;
 }
 

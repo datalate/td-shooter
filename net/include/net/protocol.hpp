@@ -21,7 +21,7 @@
 namespace td::net {
 
 inline constexpr std::uint32_t kProtocolMagic = 0x48534454u; // "TDSH"
-inline constexpr std::uint16_t kProtocolVersion = 5;
+inline constexpr std::uint16_t kProtocolVersion = 6; // v6: pickups (Snapshot::pickupMask, Event PickedUp)
 inline constexpr std::uint16_t kDefaultPort = 27015;
 inline constexpr std::size_t kMaxNameLen = 16;
 inline constexpr std::size_t kMaxMapNameLen = 64;
@@ -168,6 +168,7 @@ struct Snapshot {
     std::uint16_t wave = 0;
     std::uint16_t enemiesRemaining = 0; // alive + pending spawn
     std::uint8_t stage = 0;             // Mission: current stage index
+    std::uint64_t pickupMask = 0;       // World::pickupMask(): bit i = map pickup i is available
     bool hasLocal = false;
     Player local; // full precision: exact reconciliation
     std::vector<NetPlayer> players; // every active player, including the local one

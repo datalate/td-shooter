@@ -145,6 +145,10 @@ private:
 
     std::vector<net::SnapEvent> pending_; // server events waiting for renderTime
     std::vector<Event> events_;
+    // Pickups the local player took (their PickedUp event is shown at once):
+    // hidden until the render-time snapshot catches up with the tick they went.
+    std::uint64_t takenMask_ = 0;
+    std::array<Tick, kMaxPickups> takenTick_{};
     std::uint32_t ticksThisUpdate_ = 0;
 
     net::InputMsg inputMsg_;

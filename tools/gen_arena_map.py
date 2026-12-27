@@ -3,10 +3,13 @@
 
 Layers: "ground" (floor variants), "decor" (grime, cracks, rubble, trash),
 "shadows" (soft shadows cast by walls, light from the top-left), "walls" (solid
-via tileset property), "spawns" (point objects: player_spawn / enemy_spawn).
+via tileset property), "spawns" (point objects: player_spawn / enemy_spawn, plus deathmatch item
+pickups: type "pickup" with a string property "item").
 The embedded tileset references ../sprites/atlas.png (8 columns of 16x16).
-Fails if any spawn point is unreachable from the player spawn.
+Fails if any spawn or pickup is unreachable from the player spawn, or a pickup
+sits within 5 tiles of a player spawn.
 """
+import math
 import sys
 from pathlib import Path
 
@@ -50,18 +53,35 @@ dm_spawns = [(11.5, 7.5), (50.5, 9.5), (8.5, 33.5), (52.5, 36.5), (31.5, 12.5), 
              (5.5, 22.5), (58.5, 22.5), (20.5, 2.5), (43.5, 41.5), (22.5, 21.5), (41.5, 21.5)]
 enemy_spawns = [(2.5, 2.5), (31.5, 2.5), (61.5, 2.5), (2.5, 21.5), (61.5, 21.5),
                 (2.5, 41.5), (31.5, 41.5), (61.5, 41.5), (11.5, 9.5), (48.5, 37.5)]
+# Deathmatch pickups (ignored in Waves). Players spawn with only a Glock, so the
+# M4s and shotguns sit in contested spots away from the spawns.
+pickups = [("m4", 15.5, 11.5), ("m4", 48.5, 32.5),
+           ("m870", 31.5, 4.5), ("m870", 31.5, 39.5),
+           ("ammo_556", 25.5, 5.5), ("ammo_556", 38.5, 38.5), ("ammo_556", 56.5, 15.5),
+           ("ammo_9mm", 5.5, 15.5), ("ammo_9mm", 24.5, 27.5), ("ammo_9mm", 47.5, 25.5),
+           ("ammo_12ga", 38.5, 15.5), ("ammo_12ga", 13.5, 36.5), ("ammo_12ga", 56.5, 6.5),
+           ("medkit", 2.5, 12.5), ("medkit", 61.5, 32.5), ("medkit", 37.5, 27.5)]
 
 reach = m.reachable_from(int(player_spawn[0]), int(player_spawn[1]))
 for kind, spawns in (("enemy", enemy_spawns), ("player", dm_spawns)):
     for sx, sy in spawns:
         if (int(sx), int(sy)) not in reach:
             sys.exit(f"{kind} spawn {sx},{sy} is unreachable or inside a wall")
+for item, px, py in pickups:
+    if (int(px), int(py)) not in reach:
+        sys.exit(f"pickup {item} at {px},{py} is unreachable or inside a wall")
+    for sx, sy in [player_spawn] + dm_spawns:
+        if math.hypot(px - sx, py - sy) < 5.0:
+            sys.exit(f"pickup {item} at {px},{py} is too close to the spawn at {sx},{sy}")
 
 # The first player_spawn is the single-player spawn; all of them are used in deathmatch.
 objects = [point(1, "player_spawn", *player_spawn)]
 objects += [point(len(objects) + 1, "enemy_spawn", *p) for p in enemy_spawns]
 objects += [point(len(objects) + i + 1, "player_spawn", *p) for i, p in enumerate(dm_spawns)]
+objects += [point(len(objects) + i + 1, "pickup", px, py, [{"name": "item", "type": "string", "value": item}])
+            for i, (item, px, py) in enumerate(pickups)]
 
 out = Path(__file__).resolve().parent.parent / "assets" / "maps" / "arena.tmj"
 m.write_tmj(out, 7, objects)
-print(f"wrote {out} ({W}x{H}, {len(enemy_spawns)} enemy spawns, {1 + len(dm_spawns)} player spawns)")
+print(f"wrote {out} ({W}x{H}, {len(enemy_spawns)} enemy spawns, {1 + len(dm_spawns)} player spawns, "
+      f"{len(pickups)} pickups)")
