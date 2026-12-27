@@ -405,6 +405,11 @@ void World::stepMission() {
             phase_ = MatchPhase::StageCleared;
             phaseTicks_ = kStageClearedTicks;
             emit({EventType::StageCleared, Team::Player, {}, {}, {}, static_cast<std::int32_t>(stage_)});
+            for (Player& p : players_) {
+                if (!p.active) continue;
+                p.money += kStageClearBonus;
+                emit({EventType::MoneyEarned, Team::Player, p.id, p.pos, {}, kStageClearBonus});
+            }
         }
         break;
     }

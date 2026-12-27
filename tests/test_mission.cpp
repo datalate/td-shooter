@@ -331,7 +331,7 @@ TEST_CASE("Mission: clearing stages pays bounties, goes through the shop and com
     const std::int32_t earned1 = clearStage(w);
     REQUIRE(w.matchPhase() == MatchPhase::StageCleared);
     CHECK(countEvents(w, EventType::StageCleared) == 1);
-    CHECK(earned1 == tuningFor(EnemyType::Grunt).bounty + tuningFor(EnemyType::Rusher).bounty);
+    CHECK(earned1 == tuningFor(EnemyType::Grunt).bounty + tuningFor(EnemyType::Rusher).bounty + kStageClearBonus);
     CHECK(w.players()[0].money == earned1);
     CHECK(w.players()[0].kills == 2);
 
@@ -346,7 +346,7 @@ TEST_CASE("Mission: clearing stages pays bounties, goes through the shop and com
     REQUIRE(w.startStage());
     CHECK(w.players()[0].hp == w.players()[0].maxHp); // full heal
     const std::int32_t earned2 = clearStage(w);
-    CHECK(earned2 == tuningFor(EnemyType::Shotgunner).bounty);
+    CHECK(earned2 == tuningFor(EnemyType::Shotgunner).bounty + kStageClearBonus);
     idle(w, 200);
     CHECK(w.matchPhase() == MatchPhase::MissionComplete);
     CHECK_FALSE(w.gameOver());
@@ -458,7 +458,7 @@ TEST_CASE("Shop: purchases go through the World only in the shop") {
     REQUIRE(w.buy(0, ShopItem::M4));
     CHECK(countEvents(w, EventType::Purchased) == 1);
     CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
-    CHECK(w.players()[0].money == 100);
+    CHECK(w.players()[0].money == 1000 - shopItem(ShopItem::M4).price);
     CHECK_FALSE(w.buy(0, ShopItem::M870)); // too expensive
     REQUIRE(w.startStage());
     CHECK_FALSE(w.buy(0, ShopItem::AmmoGlock)); // not while playing

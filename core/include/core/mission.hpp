@@ -75,15 +75,17 @@ struct ShopItemDef {
 };
 
 inline constexpr std::array<ShopItemDef, kShopItemCount> kShopItems{{
-    {"M4 CARBINE", ShopKind::Weapon, WeaponType::AssaultRifle, 900},
-    {"M870 SHOTGUN", ShopKind::Weapon, WeaponType::Shotgun, 600},
-    {"M4 MAGAZINE", ShopKind::Ammo, WeaponType::AssaultRifle, 45},
-    {"GLOCK MAGAZINE", ShopKind::Ammo, WeaponType::Pistol, 20},
-    {"12GA SHELLS X7", ShopKind::Ammo, WeaponType::Shotgun, 35},
+    {"M4 CARBINE", ShopKind::Weapon, WeaponType::AssaultRifle, 800},
+    {"M870 SHOTGUN", ShopKind::Weapon, WeaponType::Shotgun, 500},
+    {"M4 MAGAZINE", ShopKind::Ammo, WeaponType::AssaultRifle, 23},
+    {"GLOCK MAGAZINE", ShopKind::Ammo, WeaponType::Pistol, 10},
+    {"12GA SHELLS X7", ShopKind::Ammo, WeaponType::Shotgun, 18},
     {"MAX HEALTH +25", ShopKind::MaxHp, WeaponType::AssaultRifle, 0},
 }};
 
 inline constexpr std::int32_t kMaxHpStep = 25;
+// Paid to every player in the mission when a stage is cleared.
+inline constexpr std::int32_t kStageClearBonus = 200;
 inline constexpr std::array<std::int32_t, 4> kMaxHpPrices{150, 250, 350, 450};
 inline constexpr std::uint8_t kMaxHpUpgrades = static_cast<std::uint8_t>(kMaxHpPrices.size());
 
