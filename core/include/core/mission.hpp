@@ -91,7 +91,7 @@ inline constexpr std::uint8_t kMaxHpUpgrades = static_cast<std::uint8_t>(kMaxHpP
 
 constexpr const ShopItemDef& shopItem(ShopItem i) noexcept { return kShopItems[static_cast<std::size_t>(i)]; }
 // Spare rounds a player can carry for a weapon.
-constexpr std::int32_t maxReserve(WeaponType w) noexcept { return weaponDef(w).magazine * 5; }
+constexpr std::int32_t maxReserve(WeaponType w) noexcept { return weaponDef(w).magazine * 10; }
 // Rounds in one ammo pack: a magazine's worth (shotgun: 7 shells).
 constexpr std::int32_t ammoPackRounds(WeaponType w) noexcept { return weaponDef(w).magazine; }
 
