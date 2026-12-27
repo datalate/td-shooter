@@ -56,7 +56,7 @@ MissionDef strongMission(std::vector<StageDef> stages) {
     m.name = "TEST";
     m.startHp = 5000;
     m.startOwned = kAllWeapons;
-    m.startReserve = {maxReserve(WeaponType::AssaultRifle), 0, 0};
+    m.startReserve = {maxReserve(AmmoType::Rifle556), 0, 0};
     m.stages = std::move(stages);
     return m;
 }
@@ -128,7 +128,7 @@ std::string readAsset(const std::string& relative) {
 
 const char* kMissionJson = R"({ "missions": [
   { "id": "alpha", "name": "ALPHA", "description": "First.",
-    "start": { "money": 100, "hp": 60, "weapons": ["glock", "m870"], "reserve": { "glock": 17, "m870": 7 } },
+    "start": { "money": 100, "hp": 60, "weapons": ["glock", "m870"], "reserve": { "9mm": 17, "12ga": 7 } },
     "stages": [ { "name": "ONE", "map": "maps/a.tmj" },
                 { "name": "TWO", "map": "maps/b.tmj", "random": [ { "enemy": "heavy", "count": 2 } ] } ] },
   { "id": "beta", "name": "BETA", "description": "Second.",
@@ -164,8 +164,8 @@ TEST_CASE("Mission list: parses missions, defaults and stages") {
     CHECK(a.startMoney == 100);
     CHECK(a.startHp == 60);
     CHECK(a.startOwned == (weaponBit(WeaponType::Pistol) | weaponBit(WeaponType::Shotgun)));
-    CHECK(a.startReserve[static_cast<std::size_t>(WeaponType::Pistol)] == 17);
-    CHECK(a.startReserve[static_cast<std::size_t>(WeaponType::Shotgun)] == 7);
+    CHECK(a.startReserve[static_cast<std::size_t>(AmmoType::Pistol9mm)] == 17);
+    CHECK(a.startReserve[static_cast<std::size_t>(AmmoType::Shell12ga)] == 7);
     REQUIRE(a.stages.size() == 2);
     CHECK(a.stages[1].map == "maps/b.tmj");
     REQUIRE(a.stages[1].random.size() == 1);
@@ -363,7 +363,7 @@ TEST_CASE("Mission: dying fails it; restart goes back to stage 1 with the starti
     m.stages = {stage("A", {{EnemyType::Rusher, {80.0f, 168.0f}, 3.14f}}),
                 stage("B", {{EnemyType::Rusher, {80.0f, 168.0f}, 3.14f}})};
     World w = missionWorld(m);
-    REQUIRE(w.buy(0, ShopItem::AmmoGlock));
+    REQUIRE(w.buy(0, ShopItem::Ammo9mm));
     CHECK(w.players()[0].money < 200);
     REQUIRE(w.startStage());
 
@@ -412,7 +412,7 @@ TEST_CASE("Mission: every owned gun starts a stage reloaded from its spare round
     clearStage(w);
     constexpr auto rifle = static_cast<std::size_t>(WeaponType::AssaultRifle);
     const std::int32_t mag = w.players()[0].ammo[rifle];
-    const std::int32_t spare = w.players()[0].reserve[rifle];
+    const std::int32_t spare = w.players()[0].reserve[static_cast<std::size_t>(AmmoType::Rifle556)];
     const std::int32_t cap = weaponDef(WeaponType::AssaultRifle).magazine;
     REQUIRE(mag < cap); // shots were fired
     REQUIRE(spare >= cap - mag);
@@ -420,7 +420,7 @@ TEST_CASE("Mission: every owned gun starts a stage reloaded from its spare round
     REQUIRE(w.matchPhase() == MatchPhase::Shop);
     REQUIRE(w.startStage());
     CHECK(w.players()[0].ammo[rifle] == cap);
-    CHECK(w.players()[0].reserve[rifle] == spare - (cap - mag)); // nothing created from thin air
+    CHECK(w.players()[0].reserve[static_cast<std::size_t>(AmmoType::Rifle556)] == spare - (cap - mag)); // nothing created from thin air
 }
 
 TEST_CASE("God mode: no damage, kept across stages") {
@@ -452,11 +452,11 @@ TEST_CASE("Shop: prices, ownership, caps and effects") {
     p.ammo = {0, 17, 0};
 
     CHECK(shopCheck(p, ShopItem::M870) == ShopStatus::TooExpensive);
-    CHECK(shopCheck(p, ShopItem::AmmoM870) == ShopStatus::NotOwned);
-    CHECK_FALSE(applyPurchase(p, ShopItem::AmmoGlock));
+    CHECK(shopCheck(p, ShopItem::Ammo12ga) == ShopStatus::NotOwned);
+    CHECK_FALSE(applyPurchase(p, ShopItem::Ammo9mm));
 
     p.money = 10000;
-    CHECK(shopCheck(p, ShopItem::AmmoM870) == ShopStatus::NotOwned);
+    CHECK(shopCheck(p, ShopItem::Ammo12ga) == ShopStatus::NotOwned);
     REQUIRE(applyPurchase(p, ShopItem::M870));
     CHECK(p.money == 10000 - shopItem(ShopItem::M870).price);
     CHECK(p.owns(WeaponType::Shotgun));
@@ -464,12 +464,11 @@ TEST_CASE("Shop: prices, ownership, caps and effects") {
     CHECK(shopCheck(p, ShopItem::M870) == ShopStatus::AlreadyOwned);
 
     // Ammo packs up to the reserve cap.
-    const auto glock = static_cast<std::size_t>(WeaponType::Pistol);
     int packs = 0;
-    while (applyPurchase(p, ShopItem::AmmoGlock)) ++packs;
-    CHECK(packs == maxReserve(WeaponType::Pistol) / ammoPackRounds(WeaponType::Pistol));
-    CHECK(p.reserve[glock] == maxReserve(WeaponType::Pistol));
-    CHECK(shopCheck(p, ShopItem::AmmoGlock) == ShopStatus::Full);
+    while (applyPurchase(p, ShopItem::Ammo9mm)) ++packs;
+    CHECK(packs == maxReserve(AmmoType::Pistol9mm) / ammoPackRounds(AmmoType::Pistol9mm));
+    CHECK(p.reserve[static_cast<std::size_t>(AmmoType::Pistol9mm)] == maxReserve(AmmoType::Pistol9mm));
+    CHECK(shopCheck(p, ShopItem::Ammo9mm) == ShopStatus::Full);
 
     // Max health: rising prices, capped; raises hp along with the max.
     std::int32_t lastPrice = 0;
@@ -499,7 +498,7 @@ TEST_CASE("Shop: purchases go through the World only in the shop") {
     CHECK(w.players()[0].money == 1800 - shopItem(ShopItem::M4).price);
     CHECK_FALSE(w.buy(0, ShopItem::M870)); // too expensive
     REQUIRE(w.startStage());
-    CHECK_FALSE(w.buy(0, ShopItem::AmmoGlock)); // not while playing
+    CHECK_FALSE(w.buy(0, ShopItem::Ammo9mm)); // not while playing
     // Bought guns survive the stage start.
     CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
 }
@@ -537,7 +536,7 @@ TEST_CASE("Limited ammo: reloads draw from the reserve; empty means a dry fire")
     stepWith(false, true);
     for (int i = 0; i < 300 && p.reloadTicks > 0; ++i) stepWith(false, false);
     CHECK(p.ammo[glock] == 5);
-    CHECK(p.reserve[glock] == 0);
+    CHECK(p.reserve[static_cast<std::size_t>(AmmoType::Pistol9mm)] == 0);
 
     for (int i = 0; i < 100 && p.ammo[glock] > 0; ++i) stepWith(i % 2 == 0, false);
     REQUIRE(p.ammo[glock] == 0);

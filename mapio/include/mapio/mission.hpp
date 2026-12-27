@@ -28,16 +28,16 @@ struct MissionInfo {
     std::int32_t startMoney = 0;
     std::int32_t startHp = 100;
     std::uint8_t startOwned = weaponBit(WeaponType::Pistol);
-    std::array<std::int32_t, kWeaponCount> startReserve{0, 34, 0};
+    std::array<std::int32_t, kAmmoCount> startReserve{0, 34, 0}; // per AmmoType
     std::vector<MissionStageInfo> stages;
 };
 
 // Format:
 // { "missions": [ { "id": "m1", "name": "...", "description": "...",
-//     "start": { "money": 0, "hp": 100, "weapons": ["glock"], "reserve": { "glock": 34 } },
+//     "start": { "money": 0, "hp": 100, "weapons": ["glock"], "reserve": { "9mm": 34 } },
 //     "stages": [ { "name": "...", "map": "maps/m1_s1.tmj",
 //                   "random": [ { "enemy": "grunt", "count": 3 } ] } ] } ] }
-// Weapon keys: m4, glock, m870. "start" and "random" are optional.
+// Weapon keys: m4, glock, m870. Ammo (reserve) keys: 556, 9mm, 12ga (kAmmo). "start" and "random" are optional.
 std::expected<std::vector<MissionInfo>, std::string> parseMissionList(std::string_view json);
 
 struct LoadedMission {

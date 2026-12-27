@@ -15,8 +15,29 @@ enum class WeaponType : std::uint8_t { AssaultRifle, Pistol, Shotgun, Count };
 inline constexpr std::size_t kWeaponCount = static_cast<std::size_t>(WeaponType::Count);
 inline constexpr std::size_t kMaxPellets = 8;
 
+// Cartridges. Spare rounds are kept per ammo type (Player::reserve), so guns
+// chambered for the same round share them (e.g. a 9 mm SMG and the Glock).
+enum class AmmoType : std::uint8_t { Rifle556, Pistol9mm, Shell12ga, Count };
+inline constexpr std::size_t kAmmoCount = static_cast<std::size_t>(AmmoType::Count);
+
+struct AmmoDef {
+    const char* name;       // HUD / shop
+    const char* key;        // mission files
+    std::int32_t packRounds; // rounds in one shop pack
+    std::int32_t maxReserve; // spare rounds a player can carry (missions)
+};
+
+inline constexpr std::array<AmmoDef, kAmmoCount> kAmmo{{
+    {.name = "5.56", .key = "556", .packRounds = 30, .maxReserve = 300},
+    {.name = "9MM", .key = "9mm", .packRounds = 17, .maxReserve = 170},
+    {.name = "12GA", .key = "12ga", .packRounds = 7, .maxReserve = 70},
+}};
+
+constexpr const AmmoDef& ammoDef(AmmoType a) noexcept { return kAmmo[static_cast<std::size_t>(a)]; }
+
 struct WeaponDef {
     const char* name;
+    AmmoType ammo;                  // cartridge: reloads draw from that reserve
     bool automatic;                 // false: one shot per trigger pull
     std::uint16_t fireInterval;     // ticks between shots (5 = 720 RPM; includes the pump stroke)
     std::int32_t magazine;          // rounds per magazine (shell-fed: total capacity)
@@ -58,6 +79,7 @@ struct WeaponDef {
 inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
     // M4-style 5.56 carbine, full auto.
     {.name = "M4",
+     .ammo = AmmoType::Rifle556,
      .automatic = true,
      .fireInterval = 5,
      .magazine = 30,
@@ -83,6 +105,7 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
     // Glock 17, 9 mm, semi-auto. Quick to draw and steady on the move, but weaker
     // and slower rounds.
     {.name = "GLOCK 17",
+     .ammo = AmmoType::Pistol9mm,
      .automatic = false,
      .fireInterval = 7,
      .magazine = 17,
@@ -107,6 +130,7 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .noiseRadius = 280.0f},
     // Remington 870, 12 gauge 00 buckshot, pump action, 6+1 shells.
     {.name = "M870",
+     .ammo = AmmoType::Shell12ga,
      .automatic = false,
      .fireInterval = 50,
      .magazine = 7,

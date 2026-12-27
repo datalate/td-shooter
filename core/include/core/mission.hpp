@@ -52,7 +52,7 @@ struct MissionDef {
     std::int32_t startMoney = 0;
     std::int32_t startHp = 100;
     std::uint8_t startOwned = weaponBit(WeaponType::Pistol);
-    std::array<std::int32_t, kWeaponCount> startReserve{0, 34, 0};
+    std::array<std::int32_t, kAmmoCount> startReserve{0, 34, 0}; // per AmmoType
     std::vector<StageDef> stages;
 };
 
@@ -62,7 +62,7 @@ std::uint64_t missionHash(const MissionDef& m) noexcept;
 
 // ---- Shop -------------------------------------------------------------------
 
-enum class ShopItem : std::uint8_t { M4, M870, AmmoM4, AmmoGlock, AmmoM870, MaxHp, Count };
+enum class ShopItem : std::uint8_t { M4, M870, Ammo556, Ammo9mm, Ammo12ga, MaxHp, Count };
 inline constexpr std::size_t kShopItemCount = static_cast<std::size_t>(ShopItem::Count);
 
 enum class ShopKind : std::uint8_t { Weapon, Ammo, MaxHp };
@@ -70,17 +70,18 @@ enum class ShopKind : std::uint8_t { Weapon, Ammo, MaxHp };
 struct ShopItemDef {
     const char* label;
     ShopKind kind;
-    WeaponType weapon; // Weapon / Ammo
-    std::int32_t price; // MaxHp: see kMaxHpPrices
+    WeaponType weapon = WeaponType::Count; // Weapon
+    AmmoType ammo = AmmoType::Count;       // Ammo
+    std::int32_t price = 0;                // MaxHp: see kMaxHpPrices
 };
 
 inline constexpr std::array<ShopItemDef, kShopItemCount> kShopItems{{
-    {"M4 CARBINE", ShopKind::Weapon, WeaponType::AssaultRifle, 1500},
-    {"M870 SHOTGUN", ShopKind::Weapon, WeaponType::Shotgun, 1000},
-    {"M4 MAGAZINE", ShopKind::Ammo, WeaponType::AssaultRifle, 35},
-    {"GLOCK MAGAZINE", ShopKind::Ammo, WeaponType::Pistol, 10},
-    {"12GA SHELLS X7", ShopKind::Ammo, WeaponType::Shotgun, 25},
-    {"MAX HEALTH +20", ShopKind::MaxHp, WeaponType::AssaultRifle, 0},
+    {.label = "M4 CARBINE", .kind = ShopKind::Weapon, .weapon = WeaponType::AssaultRifle, .price = 1500},
+    {.label = "M870 SHOTGUN", .kind = ShopKind::Weapon, .weapon = WeaponType::Shotgun, .price = 1000},
+    {.label = "5.56 AMMO X30", .kind = ShopKind::Ammo, .ammo = AmmoType::Rifle556, .price = 35},
+    {.label = "9MM AMMO X17", .kind = ShopKind::Ammo, .ammo = AmmoType::Pistol9mm, .price = 10},
+    {.label = "12GA SHELLS X7", .kind = ShopKind::Ammo, .ammo = AmmoType::Shell12ga, .price = 25},
+    {.label = "MAX HEALTH +20", .kind = ShopKind::MaxHp},
 }};
 
 inline constexpr std::int32_t kMaxHpStep = 20;
@@ -90,10 +91,16 @@ inline constexpr std::array<std::int32_t, 5> kMaxHpPrices{150, 200, 250, 300, 35
 inline constexpr std::uint8_t kMaxHpUpgrades = static_cast<std::uint8_t>(kMaxHpPrices.size());
 
 constexpr const ShopItemDef& shopItem(ShopItem i) noexcept { return kShopItems[static_cast<std::size_t>(i)]; }
-// Spare rounds a player can carry for a weapon.
-constexpr std::int32_t maxReserve(WeaponType w) noexcept { return weaponDef(w).magazine * 10; }
-// Rounds in one ammo pack: a magazine's worth (shotgun: 7 shells).
-constexpr std::int32_t ammoPackRounds(WeaponType w) noexcept { return weaponDef(w).magazine; }
+// Spare rounds a player can carry of one ammo type.
+constexpr std::int32_t maxReserve(AmmoType a) noexcept { return ammoDef(a).maxReserve; }
+// Rounds in one shop ammo pack.
+constexpr std::int32_t ammoPackRounds(AmmoType a) noexcept { return ammoDef(a).packRounds; }
+// Whether the player owns any gun that fires this ammo (buying it is pointless otherwise).
+constexpr bool usesAmmo(const Player& p, AmmoType a) noexcept {
+    for (std::size_t w = 0; w < kWeaponCount; ++w)
+        if (kWeapons[w].ammo == a && p.owns(static_cast<WeaponType>(w))) return true;
+    return false;
+}
 
 enum class ShopStatus : std::uint8_t { Ok, TooExpensive, AlreadyOwned, NotOwned, Full, Maxed };
 

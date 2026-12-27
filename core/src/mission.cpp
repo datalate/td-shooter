@@ -67,14 +67,16 @@ std::int32_t shopPrice(const Player& p, ShopItem item) noexcept {
 ShopStatus shopCheck(const Player& p, ShopItem item) noexcept {
     if (static_cast<std::size_t>(item) >= kShopItemCount) return ShopStatus::Maxed;
     const ShopItemDef& d = shopItem(item);
-    const auto w = static_cast<std::size_t>(d.weapon);
     switch (d.kind) {
     case ShopKind::Weapon:
         if (p.owns(d.weapon)) return ShopStatus::AlreadyOwned;
         break;
-    case ShopKind::Ammo:
-        if (!p.owns(d.weapon)) return ShopStatus::NotOwned;
-        if (p.reserve[w] < 0 || p.reserve[w] >= maxReserve(d.weapon)) return ShopStatus::Full;
+    case ShopKind::Ammo: {
+        if (!usesAmmo(p, d.ammo)) return ShopStatus::NotOwned;
+        const std::int32_t r = p.reserve[static_cast<std::size_t>(d.ammo)];
+        if (r < 0 || r >= maxReserve(d.ammo)) return ShopStatus::Full;
+        break;
+    }
         break;
     case ShopKind::MaxHp:
         if (p.hpUpgrades >= kMaxHpUpgrades) return ShopStatus::Maxed;
@@ -88,16 +90,19 @@ bool applyPurchase(Player& p, ShopItem item) noexcept {
     if (shopCheck(p, item) != ShopStatus::Ok) return false;
     p.money -= shopPrice(p, item);
     const ShopItemDef& d = shopItem(item);
-    const auto w = static_cast<std::size_t>(d.weapon);
     switch (d.kind) {
-    case ShopKind::Weapon:
+    case ShopKind::Weapon: {
         p.ownedMask = static_cast<std::uint8_t>(p.ownedMask | weaponBit(d.weapon));
-        p.ammo[w] = weaponDef(d.weapon).magazine; // comes loaded
-        if (p.reserve[w] < 0) p.reserve[w] = 0;
+        p.ammo[static_cast<std::size_t>(d.weapon)] = weaponDef(d.weapon).magazine; // comes loaded
+        std::int32_t& spare = p.spareFor(d.weapon);
+        if (spare < 0) spare = 0;
         break;
-    case ShopKind::Ammo:
-        p.reserve[w] = std::min(maxReserve(d.weapon), p.reserve[w] + ammoPackRounds(d.weapon));
+    }
+    case ShopKind::Ammo: {
+        std::int32_t& r = p.reserve[static_cast<std::size_t>(d.ammo)];
+        r = std::min(maxReserve(d.ammo), r + ammoPackRounds(d.ammo));
         break;
+    }
     case ShopKind::MaxHp:
         ++p.hpUpgrades;
         p.maxHp += kMaxHpStep;

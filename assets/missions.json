@@ -11,7 +11,7 @@
           "glock"
         ],
         "reserve": {
-          "glock": 34
+          "9mm": 34
         }
       },
       "stages": [
@@ -86,7 +86,7 @@
           "glock"
         ],
         "reserve": {
-          "glock": 34
+          "9mm": 34
         }
       },
       "stages": [

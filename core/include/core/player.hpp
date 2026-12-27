@@ -50,10 +50,10 @@ struct Player {
     std::int32_t maxHp = 100;
     std::uint8_t hpUpgrades = 0;                     // mission: max-HP upgrades bought
     std::uint8_t ownedMask = static_cast<std::uint8_t>((1u << kWeaponCount) - 1u); // bit per WeaponType
-    std::array<std::int32_t, kWeaponCount> reserve = makeInfiniteReserve(); // spare rounds per weapon
+    std::array<std::int32_t, kAmmoCount> reserve = makeInfiniteReserve(); // spare rounds per AmmoType
 
-    static constexpr std::array<std::int32_t, kWeaponCount> makeInfiniteReserve() noexcept {
-        std::array<std::int32_t, kWeaponCount> r{};
+    static constexpr std::array<std::int32_t, kAmmoCount> makeInfiniteReserve() noexcept {
+        std::array<std::int32_t, kAmmoCount> r{};
         r.fill(-1);
         return r;
     }
@@ -61,10 +61,11 @@ struct Player {
     bool owns(WeaponType w) const noexcept { return ((ownedMask >> static_cast<unsigned>(w)) & 1u) != 0; }
     bool owns(std::uint8_t w) const noexcept { return w < kWeaponCount && ((ownedMask >> w) & 1u) != 0; }
     // Spare rounds for the current weapon: < 0 means infinite.
-    std::int32_t spare() const noexcept { return reserve[static_cast<std::size_t>(weapon)]; }
+    std::int32_t spare() const noexcept { return reserve[static_cast<std::size_t>(weaponDef(weapon).ammo)]; }
+    std::int32_t& spareFor(WeaponType w) noexcept { return reserve[static_cast<std::size_t>(weaponDef(w).ammo)]; }
     // Takes up to `n` spare rounds for the current weapon; returns how many it got.
     std::int32_t takeSpare(std::int32_t n) noexcept {
-        std::int32_t& r = reserve[static_cast<std::size_t>(weapon)];
+        std::int32_t& r = spareFor(weapon);
         if (r < 0) return n;
         const std::int32_t got = n < r ? n : r;
         r -= got;

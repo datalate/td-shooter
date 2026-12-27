@@ -24,6 +24,12 @@ std::optional<std::size_t> weaponFromKey(std::string_view key) {
     return std::nullopt;
 }
 
+std::optional<std::size_t> ammoFromKey(std::string_view key) {
+    for (std::size_t i = 0; i < kAmmoCount; ++i)
+        if (key == kAmmo[i].key) return i;
+    return std::nullopt;
+}
+
 bool validId(std::string_view id) {
     if (id.empty() || id.size() > 32) return false;
     for (const char c : id)
@@ -55,10 +61,10 @@ std::expected<MissionInfo, std::string> parseMission(const json& m) {
         if (auto reserve = start->find("reserve"); reserve != start->end()) {
             info.startReserve.fill(0);
             for (const auto& [key, value] : reserve->items()) {
-                const auto idx = weaponFromKey(key);
-                if (!idx) return std::unexpected(std::format("{}: unknown weapon '{}'", info.id, key));
+                const auto idx = ammoFromKey(key);
+                if (!idx) return std::unexpected(std::format("{}: unknown ammo '{}'", info.id, key));
                 const auto rounds = value.get<std::int32_t>();
-                if (rounds < 0 || rounds > maxReserve(static_cast<WeaponType>(*idx)))
+                if (rounds < 0 || rounds > maxReserve(static_cast<AmmoType>(*idx)))
                     return std::unexpected(std::format("{}: bad reserve for {}", info.id, key));
                 info.startReserve[*idx] = rounds;
             }

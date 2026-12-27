@@ -445,11 +445,11 @@ def command_bunker():
 MISSIONS = [
     {"id": "docklands", "name": "DOCKLANDS",
      "description": "Clear the smugglers out of the harbour, from the pier to the freighter. Light resistance at first.",
-     "start": {"money": 0, "hp": 100, "weapons": ["glock"], "reserve": {"glock": 34}},
+     "start": {"money": 0, "hp": 100, "weapons": ["glock"], "reserve": {"9mm": 34}},
      "levels": [pier_9, container_yard, fish_market, warehouse, dry_dock, freighter]},
     {"id": "compound", "name": "THE COMPOUND",
      "description": "Breach a fortified militia compound. Rifles from the start; shotguns and heavy armour further in.",
-     "start": {"money": 300, "hp": 100, "weapons": ["glock"], "reserve": {"glock": 34}},
+     "start": {"money": 300, "hp": 100, "weapons": ["glock"], "reserve": {"9mm": 34}},
      "levels": [outer_fence, checkpoint, barracks, armory, motor_pool, comms_tower, command_bunker]},
 ]
 

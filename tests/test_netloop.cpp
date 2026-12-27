@@ -546,6 +546,6 @@ TEST_CASE("Netloop: a mission over the loopback (shop, ready, kills, next stage)
     CHECK(view().phase == MatchPhase::Shop);
     CHECK(client.localPlayer().money == 300 - kMaxHpPrices[0] + tuningFor(EnemyType::Grunt).bounty + kStageClearBonus);
     CHECK(reloads >= 1);
-    CHECK(client.localPlayer().reserve[static_cast<std::size_t>(WeaponType::AssaultRifle)] < 60);
+    CHECK(client.localPlayer().reserve[static_cast<std::size_t>(AmmoType::Rifle556)] < 60);
     CHECK(combatCorrections == 0);
 }

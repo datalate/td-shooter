@@ -193,7 +193,7 @@ void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Playe
     const float lift = loading ? 4.0f : 0.0f;
     const std::int32_t ammo = p.mag();
     // Limited ammo (missions): the spare rounds; otherwise the capacity.
-    const std::int32_t spare = p.reserve[static_cast<std::size_t>(p.weapon)];
+    const std::int32_t spare = p.spare();
     const std::string_view cap = fmt(buf, "/{}", spare >= 0 ? spare : wd.magazine);
     const float capW = ui::textWidth(cap);
     ui::drawText(batch, atlas, cap, {right - capW, bottom - 5.0f - lift}, kTextDim);

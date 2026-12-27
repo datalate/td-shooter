@@ -100,7 +100,7 @@ void World::spawnPlayer(Player& p) {
             if (!p.owns(static_cast<WeaponType>(w))) continue;
             const std::int32_t need = kWeapons[w].magazine - p.ammo[w];
             if (need <= 0) continue;
-            std::int32_t& spare = p.reserve[w];
+            std::int32_t& spare = p.spareFor(static_cast<WeaponType>(w));
             const std::int32_t got = spare < 0 ? need : std::min(need, spare);
             if (spare >= 0) spare -= got;
             p.ammo[w] += got;

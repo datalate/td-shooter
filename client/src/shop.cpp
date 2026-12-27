@@ -173,8 +173,10 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
     for (std::size_t w = 0; w < kWeaponCount; ++w) {
         if (!p.owns(static_cast<WeaponType>(w))) continue;
         ui::drawText(batch, atlas, kWeapons[w].name, {rx, y}, ui::kText);
+        // Spare rounds are per cartridge, shared by guns that fire the same one.
+        const std::int32_t spare = p.reserve[static_cast<std::size_t>(kWeapons[w].ammo)];
         const std::string_view ammo =
-            p.reserve[w] < 0 ? fmt(buf, "{}", p.ammo[w]) : fmt(buf, "{} + {}", p.ammo[w], p.reserve[w]);
+            spare < 0 ? fmt(buf, "{}", p.ammo[w]) : fmt(buf, "{} + {}", p.ammo[w], spare);
         ui::drawText(batch, atlas, ammo, {rx + rw - ui::textWidth(ammo), y}, ui::kText);
         y += 10.0f;
     }
