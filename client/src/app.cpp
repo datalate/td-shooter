@@ -423,7 +423,8 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         const bool passThrough =
             event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
             (event.type == SDL_EVENT_KEY_DOWN &&
-             (event.key.key == SDLK_ESCAPE || event.key.key == SDLK_F3 || event.key.key == SDLK_F4));
+             (event.key.key == SDLK_ESCAPE || event.key.key == SDLK_F3 || event.key.key == SDLK_F4 ||
+              event.key.key == SDLK_F9));
         if (!passThrough) {
             Vec2 mouse{};
             if (event.type == SDL_EVENT_MOUSE_MOTION) mouse = renderer_.windowToVirtual({event.motion.x, event.motion.y});
@@ -490,6 +491,10 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
             break;
         case SDLK_F3:
             showDebug_ = !showDebug_;
+            break;
+        case SDLK_F9: // god mode (testing cheat; the server honours it only in single player)
+            if (const Player* lp = view_.local(); lp != nullptr && !online_)
+                net_->request(net::RequestKind::God, lp->god ? 0 : 1);
             break;
         case SDLK_F4:
             fogMode_ = fogMode_ == FogMode::Cone ? FogMode::AllRound

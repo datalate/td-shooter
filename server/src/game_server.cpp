@@ -247,6 +247,9 @@ void GameServer::onRequest(const Session& s, const net::Request& req) {
             paused_ = false;
         }
         break;
+    case net::RequestKind::God: // testing cheat; arg = on/off
+        world_.setGodMode(s.slot, req.arg != 0);
+        break;
     case net::RequestKind::Buy:
     case net::RequestKind::Ready: break;
     }

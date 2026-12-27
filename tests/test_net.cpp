@@ -55,6 +55,7 @@ Snapshot sampleSnapshot() {
     s.local.maxHp = 150;
     s.local.hpUpgrades = 2;
     s.local.ownedMask = 0b101;
+    s.local.god = true;
     s.local.reserve = {-1, 34, 7};
 
     NetPlayer p;
@@ -332,6 +333,7 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.local.maxHp == 150);
     CHECK(d.local.hpUpgrades == 2);
     CHECK(d.local.ownedMask == 0b101);
+    CHECK(d.local.god);
     CHECK(d.local.reserve == s.local.reserve);
 
     REQUIRE(d.players.size() == 2);

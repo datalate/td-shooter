@@ -92,6 +92,7 @@ bool Prediction::reconcile(const Player& server, Tick inputTick, std::uint64_t s
         p->respawnTicks = server.respawnTicks;
         p->money = server.money;
         p->hpUpgrades = server.hpUpgrades;
+        p->god = server.god;
     }
     if (matches(e.state, server)) return false;
 

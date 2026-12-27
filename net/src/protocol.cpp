@@ -57,7 +57,7 @@ void writePlayerFull(ByteWriter& w, const Player& p) {
     w.vec2(p.prevPos);
     w.vec2(p.vel);
     w.f32(p.aim);
-    w.u8(static_cast<std::uint8_t>((p.active ? 1u : 0u) | (p.alive ? 2u : 0u)));
+    w.u8(static_cast<std::uint8_t>((p.active ? 1u : 0u) | (p.alive ? 2u : 0u) | (p.god ? 4u : 0u)));
     w.i32(p.hp);
     for (const std::int32_t a : p.ammo) w.i32(a);
     w.u8(static_cast<std::uint8_t>(p.weapon));
@@ -90,6 +90,7 @@ void readPlayerFull(ByteReader& r, Player& p) noexcept {
     const std::uint8_t flags = r.u8();
     p.active = (flags & 1u) != 0;
     p.alive = (flags & 2u) != 0;
+    p.god = (flags & 4u) != 0;
     p.hp = r.i32();
     for (std::int32_t& a : p.ammo) a = r.i32();
     const std::uint8_t weapon = r.u8();
@@ -294,7 +295,7 @@ bool decode(std::span<const std::byte> data, Request& out) noexcept {
     ByteReader r(data);
     const std::uint8_t type = r.u8();
     const std::uint8_t kind = r.u8();
-    if (kind > static_cast<std::uint8_t>(RequestKind::Ready)) r.invalidate();
+    if (kind > static_cast<std::uint8_t>(RequestKind::God)) r.invalidate();
     out.kind = static_cast<RequestKind>(kind);
     out.arg = r.u8();
     return finish(MsgType::Request, r, type);

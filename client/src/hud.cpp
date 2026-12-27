@@ -208,6 +208,8 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
 
     const float bottom = view.y - 6.0f;
 
+    if (p.god) ui::drawTextCentered(batch, atlas, "GOD MODE", view.x * 0.5f, 6.0f, kDanger);
+
     if (p.alive) {
         // Health, bottom-left: number + bar. Low health turns the bar red.
         {

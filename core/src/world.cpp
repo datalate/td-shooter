@@ -86,6 +86,7 @@ void World::spawnPlayer(Player& p) {
     p.alive = true;
     p.kills = old.kills;
     p.deaths = old.deaths;
+    p.god = old.god;
     if (mission_) {
         // The loadout carries over between stages; health is topped up.
         p.money = old.money;
@@ -301,6 +302,12 @@ void World::setMission(MissionDef mission) {
     restartMission();
 }
 
+bool World::setGodMode(std::uint32_t slot, bool on) noexcept {
+    if (slot >= players_.size() || !players_[slot].active) return false;
+    players_[slot].god = on;
+    return true;
+}
+
 void World::giveMissionLoadout(Player& p) const noexcept {
     const MissionDef& m = *mission_;
     p.money = m.startMoney;
@@ -473,6 +480,7 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, p.money);
         hashI(h, p.maxHp);
         hashI(h, p.hpUpgrades);
+        hashI(h, p.god ? 1 : 0);
         hashI(h, p.ownedMask);
         for (const std::int32_t r : p.reserve) hashI(h, r);
     }

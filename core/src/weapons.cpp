@@ -147,7 +147,7 @@ void World::stepProjectiles() {
 
 bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::uint8_t attackerSlot, bool projectile) {
     // The brief invulnerability only spaces out melee hits; every bullet or pellet counts.
-    if (!p.alive || (!projectile && p.invulnTicks > 0) || p.spawnProtectTicks > 0) return false;
+    if (!p.alive || p.god || (!projectile && p.invulnTicks > 0) || p.spawnProtectTicks > 0) return false;
     if (phase_ != MatchPhase::Playing) return false;
     p.hp -= amount;
     p.invulnTicks = playerTuning_.invulnTicks;

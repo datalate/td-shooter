@@ -21,7 +21,7 @@
 namespace td::net {
 
 inline constexpr std::uint32_t kProtocolMagic = 0x48534454u; // "TDSH"
-inline constexpr std::uint16_t kProtocolVersion = 3;
+inline constexpr std::uint16_t kProtocolVersion = 4;
 inline constexpr std::uint16_t kDefaultPort = 27015;
 inline constexpr std::size_t kMaxNameLen = 16;
 inline constexpr std::size_t kMaxMapNameLen = 64;
@@ -81,7 +81,7 @@ struct PlayerLeft {
 
 // Pause/Resume/Restart: single player (Waves or Mission, one local client) only.
 // Buy (arg = ShopItem) and Ready (start the stage): Mission mode, Shop phase.
-enum class RequestKind : std::uint8_t { Pause, Resume, Restart, Buy, Ready };
+enum class RequestKind : std::uint8_t { Pause, Resume, Restart, Buy, Ready, God };
 struct Request {
     RequestKind kind = RequestKind::Pause;
     std::uint8_t arg = 0;

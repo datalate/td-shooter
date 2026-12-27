@@ -404,6 +404,14 @@ TEST_CASE("Netloop: single player (Waves) pauses and resumes on request") {
     CHECK(srv.world().tick() > serverTick + 50);
     CHECK(client.localPlayer().pos.x > pos.x + 20.0f);
     CHECK(client.totalCorrections() <= 1);
+
+    client.request(net::RequestKind::God, 1);
+    frames(5, move);
+    CHECK(srv.world().players()[0].god);
+    CHECK(client.localPlayer().god);
+    client.request(net::RequestKind::God, 0);
+    frames(5, move);
+    CHECK_FALSE(client.localPlayer().god);
 }
 
 TEST_CASE("Netloop: a client recovers from a long hitch (inputs register again)") {

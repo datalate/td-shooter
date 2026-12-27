@@ -403,6 +403,24 @@ TEST_CASE("Gunman: shoots pistol rounds") {
     CHECK(w.players()[0].hp < w.players()[0].maxHp);
 }
 
+TEST_CASE("God mode: no damage, kept across stages") {
+    MissionDef m;
+    m.id = "god";
+    m.startHp = 1;
+    m.stages = {stage("A", {{EnemyType::Rusher, {80.0f, 168.0f}, 3.14f}})};
+    World w = missionWorld(m);
+    CHECK_FALSE(w.setGodMode(3, true));
+    REQUIRE(w.setGodMode(0, true));
+    REQUIRE(w.startStage());
+    CHECK(w.players()[0].god);
+    idle(w, 600); // the rusher keeps hitting
+    CHECK(w.players()[0].alive);
+    CHECK(w.players()[0].hp == 1);
+    REQUIRE(w.setGodMode(0, false));
+    for (int t = 0; t < 600 && !w.gameOver(); ++t) idle(w, 1);
+    CHECK(w.gameOver());
+}
+
 // ---- Shop ------------------------------------------------------------------------
 
 TEST_CASE("Shop: prices, ownership, caps and effects") {

@@ -43,6 +43,7 @@ struct Player {
     std::uint16_t respawnTicks = 0;      // deathmatch: >0 while dead, counts down to respawn
     std::uint32_t kills = 0;
     std::uint32_t deaths = 0;
+    bool god = false; // testing cheat (single player): takes no damage
     // Economy and loadout. Mission mode starts with little; other modes own every
     // weapon with infinite spare ammo (reserve < 0).
     std::int32_t money = 0;
