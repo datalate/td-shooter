@@ -515,6 +515,9 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         case SDLK_1:
         case SDLK_2:
         case SDLK_3:
+        case SDLK_4:
+            // One case per weapon slot: add a key here when kWeaponSlots grows.
+            static_assert(kWeaponCount == 4, "number keys 1..kWeaponCount must each have a case");
             if (const auto w = static_cast<std::size_t>(kWeaponSlots[static_cast<std::size_t>(event.key.key - SDLK_1)]);
                 !paused_ && ownsWeapon(w)) {
                 if (debugLog_ && selectedWeapon_ != w)
