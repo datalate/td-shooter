@@ -57,6 +57,12 @@
               "enemy": "gunman",
               "count": 2
             }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
           ]
         },
         {
@@ -142,6 +148,12 @@
               "enemy": "gunman",
               "count": 1
             }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
           ]
         },
         {
@@ -169,6 +181,12 @@
             {
               "enemy": "gunman",
               "count": 2
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
             }
           ]
         }

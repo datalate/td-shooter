@@ -6,6 +6,7 @@
 
 #include "core/enemy_types.hpp"
 #include "core/math.hpp"
+#include "core/pickups.hpp"
 #include "core/player.hpp"
 #include "core/tilemap.hpp"
 #include "core/weapons.hpp"
@@ -29,11 +30,18 @@ struct RandomSpawn {
     std::uint16_t count = 0;
 };
 
+// `count` pickups of `type` on random reachable floor (placeRandomPickups).
+struct RandomPickup {
+    PickupType type = PickupType::Medkit;
+    std::uint16_t count = 0;
+};
+
 struct StageDef {
     std::string name;
     Tilemap map;
     std::vector<EnemyPlacement> placed;
     std::vector<RandomSpawn> random;
+    std::vector<RandomPickup> randomPickups;
 
     // How many enemies of each type the stage has (placed + random).
     std::array<std::uint32_t, kEnemyTypeCount> roster() const noexcept;
@@ -55,6 +63,14 @@ struct MissionDef {
     std::array<std::int32_t, kAmmoCount> startReserve{0, 34, 0}; // per AmmoType
     std::vector<StageDef> stages;
 };
+
+// Appends the stage's random pickups to `map` (after the fixed ones), on floor
+// reachable from the player spawn, away from it and from other pickups. A pure
+// function of (map, stage, seed, stageIndex): the server's World and the client
+// both call it with the match seed, so the positions never go over the wire.
+// The same match places them the same way on every attempt at a stage. Not for
+// the hot path (allocates a BFS buffer).
+void placeRandomPickups(Tilemap& map, const StageDef& stage, std::uint64_t seed, std::size_t stageIndex);
 
 // FNV-1a over everything that affects the simulation: client and server check
 // they play the same mission.

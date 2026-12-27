@@ -8,7 +8,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <string>
 
@@ -270,6 +272,79 @@ TEST_CASE("Mission: pickups are one-time; a restart puts them back") {
 
     w.restartMission();
     CHECK(w.pickupMask() == 1u);
+}
+
+TEST_CASE("Mission: random pickups are reproducible from the seed, on reachable floor, apart from the rest") {
+    // Box map with a walled-off pocket on the right (x >= 30): never a target.
+    Tilemap map = boxMap({kSpawnA});
+    for (int y = 1; y < 19; ++y) map.set(30, y, Tile::Wall);
+    map.addPickup({PickupType::Ammo9mm, {200.0f, 100.0f}});
+    StageDef stage;
+    stage.map = map;
+    stage.randomPickups = {{PickupType::Medkit, 3}, {PickupType::Ammo556, 2}};
+
+    Tilemap a = map;
+    placeRandomPickups(a, stage, 1234, 2);
+    REQUIRE(a.pickups().size() == 6);
+    CHECK(a.pickups()[0].type == PickupType::Ammo9mm); // fixed ones stay first
+    for (std::size_t i = 1; i < 6; ++i) {
+        const PickupSpawn& p = a.pickups()[i];
+        CHECK(p.type == (i <= 3 ? PickupType::Medkit : PickupType::Ammo556));
+        const int tx = static_cast<int>(p.pos.x / kTileSize);
+        const int ty = static_cast<int>(p.pos.y / kTileSize);
+        CHECK_FALSE(a.solid(tx, ty));
+        CHECK(tx < 30); // reachable side only
+        CHECK(length(p.pos - kSpawnA) >= 3.0f * kTileSize);
+        for (std::size_t j = 0; j < i; ++j) {
+            const Vec2 d = p.pos - a.pickups()[j].pos;
+            CHECK(std::max(std::fabs(d.x), std::fabs(d.y)) >= 3.0f * kTileSize);
+        }
+    }
+
+    // Same inputs, same spots (the client relies on this); another seed or stage moves them.
+    Tilemap again = map;
+    placeRandomPickups(again, stage, 1234, 2);
+    Tilemap otherSeed = map;
+    placeRandomPickups(otherSeed, stage, 4321, 2);
+    Tilemap otherStage = map;
+    placeRandomPickups(otherStage, stage, 1234, 3);
+    bool seedMoved = false, stageMoved = false;
+    for (std::size_t i = 0; i < 6; ++i) {
+        CHECK(again.pickups()[i].pos == a.pickups()[i].pos);
+        seedMoved |= otherSeed.pickups()[i].pos != a.pickups()[i].pos;
+        stageMoved |= otherStage.pickups()[i].pos != a.pickups()[i].pos;
+    }
+    CHECK(seedMoved);
+    CHECK(stageMoved);
+}
+
+TEST_CASE("Mission: the World places random pickups at stage load, the same way on a restart") {
+    MissionDef def;
+    def.id = "test";
+    StageDef s;
+    s.name = "ONE";
+    s.map = boxMap({kSpawnA});
+    s.map.addPickup({PickupType::Ammo9mm, kSpawnA + kRight});
+    s.randomPickups = {{PickupType::Medkit, 2}};
+    s.placed.push_back({EnemyType::Grunt, {560.0f, 280.0f}, 0.0f});
+    def.stages.push_back(s);
+
+    MatchRules rules;
+    rules.mode = GameMode::Mission;
+    World w(99, rules);
+    w.setMission(std::move(def));
+    REQUIRE(w.addPlayer().valid());
+
+    // What the client computes from the Welcome's match seed.
+    Tilemap expected = s.map;
+    placeRandomPickups(expected, s, w.matchSeed(), 0);
+    REQUIRE(w.map().pickups().size() == 3);
+    CHECK(w.pickupMask() == 0b111u);
+    for (std::size_t i = 0; i < 3; ++i) CHECK(w.map().pickups()[i].pos == expected.pickups()[i].pos);
+
+    w.restartMission();
+    REQUIRE(w.map().pickups().size() == 3); // not appended twice
+    for (std::size_t i = 0; i < 3; ++i) CHECK(w.map().pickups()[i].pos == expected.pickups()[i].pos);
 }
 
 TEST_CASE("Pickups: same seed and inputs give identical state hashes") {

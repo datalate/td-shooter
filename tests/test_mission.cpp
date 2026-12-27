@@ -130,7 +130,8 @@ const char* kMissionJson = R"({ "missions": [
   { "id": "alpha", "name": "ALPHA", "description": "First.",
     "start": { "money": 100, "hp": 60, "weapons": ["glock", "m870"], "reserve": { "9mm": 17, "12ga": 7 } },
     "stages": [ { "name": "ONE", "map": "maps/a.tmj" },
-                { "name": "TWO", "map": "maps/b.tmj", "random": [ { "enemy": "heavy", "count": 2 } ] } ] },
+                { "name": "TWO", "map": "maps/b.tmj", "random": [ { "enemy": "heavy", "count": 2 } ],
+                  "random_pickups": [ { "item": "medkit", "count": 1 }, { "item": "ammo_9mm", "count": 2 } ] } ] },
   { "id": "beta", "name": "BETA", "description": "Second.",
     "stages": [ { "name": "ONLY", "map": "maps/a.tmj" } ] } ] })";
 
@@ -171,6 +172,12 @@ TEST_CASE("Mission list: parses missions, defaults and stages") {
     REQUIRE(a.stages[1].random.size() == 1);
     CHECK(a.stages[1].random[0].type == EnemyType::Heavy);
     CHECK(a.stages[1].random[0].count == 2);
+    CHECK(a.stages[0].randomPickups.empty());
+    REQUIRE(a.stages[1].randomPickups.size() == 2);
+    CHECK(a.stages[1].randomPickups[0].type == PickupType::Medkit);
+    CHECK(a.stages[1].randomPickups[0].count == 1);
+    CHECK(a.stages[1].randomPickups[1].type == PickupType::Ammo9mm);
+    CHECK(a.stages[1].randomPickups[1].count == 2);
 
     const mapio::MissionInfo& b = (*list)[1];
     CHECK(b.startOwned == weaponBit(WeaponType::Pistol)); // default loadout
@@ -189,6 +196,10 @@ TEST_CASE("Mission list: bad data is rejected") {
                                 "stages": [{"name": "A", "map": "m"}]}]})"));
     CHECK(bad(R"({"missions": [{"id": "a", "name": "X",
                                 "stages": [{"name": "A", "map": "m", "random": [{"enemy": "dragon", "count": 1}]}]}]})"));
+    CHECK(bad(R"({"missions": [{"id": "a", "name": "X",
+                                "stages": [{"name": "A", "map": "m", "random_pickups": [{"item": "bfg", "count": 1}]}]}]})"));
+    CHECK(bad(R"({"missions": [{"id": "a", "name": "X",
+                                "stages": [{"name": "A", "map": "m", "random_pickups": [{"item": "medkit", "count": 65}]}]}]})"));
     CHECK(bad(R"({"missions": [{"id": "a", "name": "X", "start": {"hp": 0},
                                 "stages": [{"name": "A", "map": "m"}]}]})"));
 }
@@ -263,11 +274,14 @@ TEST_CASE("Shipped missions (assets/missions.json) load") {
         REQUIRE(w.addPlayer().valid());
         for (std::size_t s = 0; s < loaded->def.stages.size(); ++s) {
             INFO(info.id << " stage " << s);
-            // Pickups are used sparingly: a medkit or two from stage 4 on, none earlier.
-            const auto pickups = loaded->def.stages[s].map.pickups();
-            if (s >= 3) CHECK(!pickups.empty());
-            else CHECK(pickups.empty());
-            CHECK(pickups.size() <= 2);
+            // Pickups are used sparingly: a medkit or two from stage 4 on (fixed or
+            // random), none earlier.
+            const StageDef& sd = loaded->def.stages[s];
+            std::size_t pickups = sd.map.pickups().size();
+            for (const RandomPickup& r : sd.randomPickups) pickups += r.count;
+            if (s >= 3) CHECK(pickups > 0);
+            else CHECK(pickups == 0);
+            CHECK(pickups <= 2);
             // Jump to stage s by restarting there: clear stages via the public flow is
             // covered elsewhere, here only the spawn counts matter.
             MissionDef single = loaded->def;
@@ -275,6 +289,7 @@ TEST_CASE("Shipped missions (assets/missions.json) load") {
             World ws(7, rules);
             ws.setMission(std::move(single));
             REQUIRE(ws.addPlayer().valid());
+            CHECK(ws.map().pickups().size() == pickups); // every random pickup found a spot
             REQUIRE(ws.startStage());
             CHECK(ws.enemiesAlive() == loaded->def.stages[s].enemyCount());
         }

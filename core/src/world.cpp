@@ -406,6 +406,8 @@ void World::restartMission() {
 void World::enterShop() {
     const StageDef& stage = mission_->stages[stage_];
     setMap(stage.map);
+    placeRandomPickups(map_, stage, seed_, stage_); // the client does the same (see placeRandomPickups)
+    resetPickups();
     clearEnemies();
     for (Player& p : players_) {
         if (!p.active) continue;

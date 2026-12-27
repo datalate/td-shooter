@@ -235,7 +235,7 @@ void App::startMission(std::size_t index) {
     online_ = false;
     mission_ = std::move(*loaded);
     missionIndex_ = index;
-    shownStage_ = 0;
+    shownStage_ = kNoStage; // placed once the Welcome brings the match seed
     missionSaved_ = false;
     map_ = mission_->maps.front(); // buildMission guarantees at least one stage
     const std::uint64_t hash = missionHash(mission_->def);
@@ -358,9 +358,11 @@ void App::syncMissionState() {
         selectedWeapon_ = static_cast<std::uint8_t>(lp->weapon);
     }
     if (!mission_) return;
-    if (view_.stage != shownStage_ && view_.stage < mission_->maps.size()) {
+    if (net_ && net_->welcomed() && view_.stage != shownStage_ && view_.stage < mission_->maps.size()) {
         // Copy-assigned in place: the NetClient holds a reference to map_.tilemap.
         map_ = mission_->maps[view_.stage];
+        // The random pickups go exactly where the server's World put them.
+        placeRandomPickups(map_.tilemap, mission_->def.stages[view_.stage], net_->welcome().matchSeed, view_.stage);
         shownStage_ = view_.stage;
         vfx_.clear();
         shop_.reset();

@@ -149,7 +149,8 @@ private:
     // map_ is copy-assigned from maps[stage] when the stage changes.
     std::optional<mapio::LoadedMission> mission_;
     std::size_t missionIndex_ = 0;
-    std::uint32_t shownStage_ = 0;
+    static constexpr std::uint32_t kNoStage = 0xffffffffu;
+    std::uint32_t shownStage_ = kNoStage; // stage whose map (+ random pickups) is in map_
     bool missionSaved_ = false; // completion recorded in the prefs file
     Shop shop_;
     bool cursorVisible_ = true;

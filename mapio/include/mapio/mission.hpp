@@ -18,6 +18,7 @@ struct MissionStageInfo {
     std::string name;
     std::string map; // asset path, e.g. "maps/m1_s1.tmj"
     std::vector<RandomSpawn> random;
+    std::vector<RandomPickup> randomPickups;
 };
 
 // A mission as listed in the file (stage maps not loaded yet).
@@ -49,7 +50,7 @@ using MapLoader = std::function<std::expected<MapData, std::string>(const std::s
 
 // Loads every stage map and assembles the MissionDef (placed enemies come from
 // the map's "enemy" objects). Fails on a missing map, an enemy inside a wall, a
-// stage without enemies or too many enemies.
+// stage without enemies, too many enemies or more than kMaxPickups pickups (fixed + random).
 std::expected<LoadedMission, std::string> buildMission(const MissionInfo& info, const MapLoader& loadMap);
 
 } // namespace td::mapio

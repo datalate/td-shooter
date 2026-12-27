@@ -1,7 +1,10 @@
 #include "core/mission.hpp"
 
+#include "core/rng.hpp"
+
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
 
 namespace td {
 
@@ -31,6 +34,79 @@ std::uint32_t StageDef::enemyCount() const noexcept {
     return n;
 }
 
+namespace {
+constexpr std::uint16_t kRandomPickupMinTiles = 8;      // path distance from the player spawn
+constexpr std::uint16_t kRandomPickupFallbackTiles = 3; // small maps: accept closer after a while
+constexpr int kRandomPickupSpacingTiles = 4;           // Chebyshev distance to any other pickup
+constexpr int kRandomPickupAttempts = 512;
+constexpr std::uint16_t kUnreached = 0xffff;
+} // namespace
+
+void placeRandomPickups(Tilemap& map, const StageDef& stage, std::uint64_t seed, std::size_t stageIndex) {
+    if (stage.randomPickups.empty()) return;
+    const int w = map.width();
+    const int h = map.height();
+    if (w <= 0 || h <= 0) return;
+    const auto tiles = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+
+    // BFS (4-neighbour) path distance from the player spawn.
+    std::vector<std::uint16_t> dist(tiles, kUnreached);
+    std::vector<std::uint32_t> queue;
+    queue.reserve(tiles);
+    const Vec2 spawn = map.spawnPoint();
+    const int sx = static_cast<int>(spawn.x / kTileSize);
+    const int sy = static_cast<int>(spawn.y / kTileSize);
+    if (!map.inBounds(sx, sy) || map.solid(sx, sy)) return;
+    dist[static_cast<std::size_t>(sy * w + sx)] = 0;
+    queue.push_back(static_cast<std::uint32_t>(sy * w + sx));
+    for (std::size_t head = 0; head < queue.size(); ++head) {
+        const int idx = static_cast<int>(queue[head]);
+        const int x = idx % w;
+        const int y = idx / w;
+        const std::uint16_t d = dist[static_cast<std::size_t>(idx)];
+        constexpr int kDx[4] = {1, -1, 0, 0};
+        constexpr int kDy[4] = {0, 0, 1, -1};
+        for (int k = 0; k < 4; ++k) {
+            const int nx = x + kDx[k];
+            const int ny = y + kDy[k];
+            if (!map.inBounds(nx, ny) || map.solid(nx, ny)) continue;
+            const auto n = static_cast<std::size_t>(ny * w + nx);
+            if (dist[n] != kUnreached) continue;
+            dist[n] = static_cast<std::uint16_t>(d + 1);
+            queue.push_back(static_cast<std::uint32_t>(n));
+        }
+    }
+
+    // Own stream per (match, stage): independent of the World's RNG, so the
+    // client can reproduce it without any sim state.
+    Rng rng(mixBits(seed ^ 0x5049434b55505321ULL), mixBits(static_cast<std::uint64_t>(stageIndex) + 1u));
+    const auto farFromPickups = [&](int tx, int ty) {
+        for (const PickupSpawn& p : map.pickups()) {
+            const int px = static_cast<int>(p.pos.x / kTileSize);
+            const int py = static_cast<int>(p.pos.y / kTileSize);
+            if (std::abs(px - tx) < kRandomPickupSpacingTiles && std::abs(py - ty) < kRandomPickupSpacingTiles)
+                return false;
+        }
+        return true;
+    };
+    for (const RandomPickup& rp : stage.randomPickups) {
+        for (std::uint16_t n = 0; n < rp.count && map.pickups().size() < kMaxPickups; ++n) {
+            for (int attempt = 0; attempt < kRandomPickupAttempts; ++attempt) {
+                const auto idx = static_cast<int>(rng.next() % static_cast<std::uint32_t>(tiles));
+                const std::uint16_t d = dist[static_cast<std::size_t>(idx)];
+                const std::uint16_t minDist =
+                    attempt < kRandomPickupAttempts / 2 ? kRandomPickupMinTiles : kRandomPickupFallbackTiles;
+                if (d == kUnreached || d < minDist) continue;
+                const int tx = idx % w;
+                const int ty = idx / w;
+                if (!farFromPickups(tx, ty)) continue;
+                map.addPickup({rp.type, {(static_cast<float>(tx) + 0.5f) * kTileSize, (static_cast<float>(ty) + 0.5f) * kTileSize}});
+                break;
+            }
+        }
+    }
+}
+
 std::uint64_t missionHash(const MissionDef& m) noexcept {
     std::uint64_t h = kFnvOffset;
     hashU64(h, static_cast<std::uint64_t>(m.startMoney));
@@ -51,6 +127,11 @@ std::uint64_t missionHash(const MissionDef& m) noexcept {
         }
         hashU64(h, s.random.size());
         for (const RandomSpawn& r : s.random) {
+            hashU64(h, static_cast<std::uint64_t>(r.type));
+            hashU64(h, r.count);
+        }
+        hashU64(h, s.randomPickups.size());
+        for (const RandomPickup& r : s.randomPickups) {
             hashU64(h, static_cast<std::uint64_t>(r.type));
             hashU64(h, r.count);
         }

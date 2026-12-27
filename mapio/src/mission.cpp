@@ -86,6 +86,17 @@ std::expected<MissionInfo, std::string> parseMission(const json& m) {
                 stage.random.push_back({*type, static_cast<std::uint16_t>(count)});
             }
         }
+        if (auto pickups = s.find("random_pickups"); pickups != s.end()) {
+            for (const json& r : *pickups) {
+                const std::string key = r.at("item").get<std::string>();
+                const auto type = pickupTypeFromKey(key);
+                if (!type) return std::unexpected(std::format("{}: unknown pickup item '{}'", info.id, key));
+                const auto count = r.at("count").get<int>();
+                if (count < 0 || count > static_cast<int>(kMaxPickups))
+                    return std::unexpected(std::format("{}: bad pickup count", info.id));
+                stage.randomPickups.push_back({*type, static_cast<std::uint16_t>(count)});
+            }
+        }
         info.stages.push_back(std::move(stage));
     }
     if (info.stages.empty()) return std::unexpected(std::format("{}: mission has no stages", info.id));
@@ -131,6 +142,10 @@ std::expected<LoadedMission, std::string> buildMission(const MissionInfo& info, 
         stage.map = map->tilemap;
         stage.placed = map->enemies;
         stage.random = s.random;
+        stage.randomPickups = s.randomPickups;
+        std::size_t pickups = stage.map.pickups().size();
+        for (const RandomPickup& r : stage.randomPickups) pickups += r.count;
+        if (pickups > kMaxPickups) return std::unexpected(std::format("{}: too many pickups", s.map));
         for (const EnemyPlacement& e : stage.placed) {
             const Aabb box{e.pos, {tuningFor(e.type).halfExtent, tuningFor(e.type).halfExtent}};
             if (overlapsSolid(stage.map, box))

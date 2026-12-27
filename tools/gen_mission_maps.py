@@ -30,12 +30,16 @@ class Level:
         self.enemies = []  # (type, tx, ty, facing degrees)
         self.random = []   # (type, count)
         self.pickups = []  # (item key, tx, ty); one-time in missions, so used sparingly
+        self.random_pickups = []  # (item key, count): placed at stage load from the match seed
 
     def enemy(self, kind, tx, ty, face):
         self.enemies.append((kind, tx, ty, FACING[face]))
 
     def pickup(self, item, tx, ty):
         self.pickups.append((item, tx, ty))
+
+    def random_pickup(self, item, count=1):
+        self.random_pickups.append((item, count))
 
     def distances(self):
         m = self.m
@@ -83,6 +87,8 @@ class Level:
         s = {"name": self.name, "map": f"maps/{self.file}"}
         if self.random:
             s["random"] = [{"enemy": k, "count": c} for k, c in self.random]
+        if self.random_pickups:
+            s["random_pickups"] = [{"item": k, "count": c} for k, c in self.random_pickups]
         return s
 
     def enemy_total(self):
@@ -209,7 +215,7 @@ def dry_dock():
     L.enemy("rusher", 48.5, 35.5, "W")
     L.enemy("rusher", 36.5, 16.5, "S")
     L.random = [("gunman", 2)]
-    L.pickup("medkit", 5.5, 12.5)
+    L.random_pickup("medkit")
     return L
 
 
@@ -386,7 +392,7 @@ def motor_pool():
     L.enemy("gunman", 53.5, 37.5, "W")
     L.enemy("heavy", 31.5, 11.5, "S")
     L.random = [("rusher", 4), ("gunman", 1)]
-    L.pickup("medkit", 59.5, 22.5)
+    L.random_pickup("medkit")
     return L
 
 def comms_tower():
@@ -457,7 +463,7 @@ def command_bunker():
     L.enemy("heavy", 58.5, 35.5, "W")
     L.random = [("rusher", 4), ("gunman", 2)]
     L.pickup("medkit", 28.5, 13.5)
-    L.pickup("medkit", 60.5, 41.5)
+    L.random_pickup("medkit")
     return L
 
 
