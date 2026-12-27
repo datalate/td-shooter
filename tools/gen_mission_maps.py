@@ -2,7 +2,7 @@
 """Generates the mission levels: assets/maps/m{1,2}_s{1..4}.tmj and assets/missions.json.
 
 Each level has one player_spawn and placed "enemy" point objects (custom
-properties: enemy = grunt|rusher|heavy|shotgunner, facing = degrees, 0 = east,
+properties: enemy = grunt|rusher|heavy|shotgunner|gunman, facing = degrees, 0 = east,
 90 = south). Random spawns per stage are listed in missions.json; the game puts
 them on reachable floor far from the player. Fails if an enemy is unreachable,
 inside a wall or too close to the player spawn.
@@ -93,10 +93,10 @@ def pier_9():
     m.room(3, 18, 12, 27, [(12, 21, 1, 3)])  # shed
     m.rect(5, 25, 6, 25)
     L.player = (22.5, 28.5)
-    L.enemy("grunt", 36.5, 9.5, "W")
-    L.enemy("grunt", 30.5, 5.5, "S")
-    L.enemy("grunt", 9.5, 8.5, "E")
-    L.enemy("grunt", 7.5, 22.5, "E")
+    L.enemy("gunman", 36.5, 9.5, "W")
+    L.enemy("gunman", 30.5, 5.5, "S")
+    L.enemy("gunman", 9.5, 8.5, "E")
+    L.enemy("gunman", 7.5, 22.5, "E")
     return L
 
 
@@ -113,14 +113,14 @@ def container_yard():
     m.room(45, 12, 53, 27, [(45, 18, 1, 3)])  # site office
     m.rect(50, 22, 51, 23)
     L.player = (3.5, 20.5)
-    L.enemy("grunt", 15.5, 10.5, "S")
-    L.enemy("grunt", 24.5, 18.5, "N")
-    L.enemy("grunt", 33.5, 26.5, "W")
-    L.enemy("grunt", 42.5, 9.5, "S")
-    L.enemy("grunt", 49.5, 19.5, "W")
+    L.enemy("gunman", 15.5, 10.5, "S")
+    L.enemy("gunman", 24.5, 18.5, "N")
+    L.enemy("gunman", 33.5, 26.5, "W")
+    L.enemy("gunman", 42.5, 9.5, "S")
+    L.enemy("gunman", 49.5, 19.5, "W")
     L.enemy("rusher", 49.5, 15.5, "S")
     L.enemy("rusher", 38.5, 35.5, "W")
-    L.random = [("grunt", 1)]
+    L.random = [("gunman", 1)]
     return L
 
 
@@ -136,15 +136,15 @@ def warehouse():
     m.rect(48, 7, 49, 7)
     L.player = (3.5, 20.5)
     L.enemy("grunt", 18.5, 12.5, "S")
-    L.enemy("grunt", 26.5, 25.5, "N")
-    L.enemy("grunt", 34.5, 12.5, "W")
+    L.enemy("gunman", 26.5, 25.5, "N")
+    L.enemy("gunman", 34.5, 12.5, "W")
     L.enemy("grunt", 42.5, 24.5, "W")
-    L.enemy("grunt", 46.5, 9.5, "S")
-    L.enemy("grunt", 55.5, 12.5, "S")
+    L.enemy("gunman", 46.5, 9.5, "S")
+    L.enemy("gunman", 55.5, 12.5, "S")
     L.enemy("rusher", 22.5, 32.5, "E")
     L.enemy("rusher", 38.5, 18.5, "W")
     L.enemy("rusher", 47.5, 30.5, "N")
-    L.random = [("grunt", 2)]
+    L.random = [("gunman", 2)]
     return L
 
 
@@ -165,12 +165,12 @@ def freighter():
     m.rect(32, 4, 35, 5)
     L.player = (4.5, 3.5)
     L.enemy("grunt", 8.5, 14.5, "E")
-    L.enemy("grunt", 8.5, 27.5, "N")
-    L.enemy("grunt", 20.5, 25.5, "N")
+    L.enemy("gunman", 8.5, 27.5, "N")
+    L.enemy("gunman", 20.5, 25.5, "N")
     L.enemy("grunt", 32.5, 14.5, "S")
-    L.enemy("grunt", 44.5, 24.5, "W")
+    L.enemy("gunman", 44.5, 24.5, "W")
     L.enemy("grunt", 56.5, 14.5, "S")
-    L.enemy("grunt", 45.5, 4.5, "W")
+    L.enemy("gunman", 45.5, 4.5, "W")
     L.enemy("rusher", 20.5, 16.5, "S")
     L.enemy("rusher", 32.5, 30.5, "E")
     L.enemy("rusher", 44.5, 11.5, "S")
@@ -196,13 +196,13 @@ def outer_fence():
                            (20, 38, 23, 38), (36, 38, 39, 38)):  # sandbags
         m.rect(x0, y0, x1, y1)
     L.player = (30.5, 41.5)
-    L.enemy("grunt", 24.5, 31.5, "S")
-    L.enemy("grunt", 35.5, 31.5, "S")
+    L.enemy("gunman", 24.5, 31.5, "S")
+    L.enemy("gunman", 35.5, 31.5, "S")
     L.enemy("grunt", 10.5, 9.5, "S")
-    L.enemy("grunt", 49.5, 9.5, "S")
-    L.enemy("grunt", 33.5, 20.5, "S")
-    L.enemy("shotgunner", 25.5, 17.5, "E")
-    L.enemy("shotgunner", 44.5, 22.5, "W")
+    L.enemy("gunman", 49.5, 9.5, "S")
+    L.enemy("gunman", 33.5, 20.5, "S")
+    L.enemy("gunman", 25.5, 17.5, "E")
+    L.enemy("rusher", 44.5, 22.5, "W")
     L.random = [("rusher", 2)]
     return L
 
@@ -221,17 +221,17 @@ def barracks():
                     m.rect(bx, by, bx + 2, by)
     L.player = (3.5, 21.5)
     L.enemy("grunt", 16.5, 11.5, "S")
-    L.enemy("grunt", 32.5, 11.5, "W")
+    L.enemy("gunman", 32.5, 11.5, "W")
     L.enemy("grunt", 48.5, 11.5, "W")
-    L.enemy("grunt", 16.5, 31.5, "N")
-    L.enemy("grunt", 27.5, 35.5, "E")
+    L.enemy("gunman", 16.5, 31.5, "N")
+    L.enemy("gunman", 27.5, 35.5, "E")
     L.enemy("grunt", 40.5, 21.5, "W")
     L.enemy("rusher", 35.5, 6.5, "S")
     L.enemy("rusher", 32.5, 31.5, "N")
     L.enemy("rusher", 52.5, 35.5, "N")
-    L.enemy("shotgunner", 52.5, 6.5, "S")
-    L.enemy("shotgunner", 48.5, 31.5, "W")
-    L.random = [("grunt", 2)]
+    L.enemy("gunman", 52.5, 6.5, "S")
+    L.enemy("gunman", 48.5, 31.5, "W")
+    L.random = [("gunman", 2)]
     return L
 
 
@@ -251,16 +251,16 @@ def motor_pool():
     m.rect(60, 20, 61, 21)
     L.player = (4.5, 40.5)
     L.enemy("grunt", 17.5, 11.5, "S")
-    L.enemy("grunt", 33.5, 5.5, "S")
+    L.enemy("gunman", 33.5, 5.5, "S")
     L.enemy("grunt", 47.5, 11.5, "W")
-    L.enemy("grunt", 24.5, 24.5, "E")
+    L.enemy("gunman", 24.5, 24.5, "E")
     L.enemy("grunt", 44.5, 31.5, "W")
     L.enemy("grunt", 59.5, 25.5, "W")
     L.enemy("shotgunner", 14.5, 5.5, "E")
     L.enemy("shotgunner", 36.5, 24.5, "S")
-    L.enemy("shotgunner", 53.5, 37.5, "W")
+    L.enemy("gunman", 53.5, 37.5, "W")
     L.enemy("heavy", 31.5, 11.5, "S")
-    L.random = [("rusher", 4), ("grunt", 1)]
+    L.random = [("rusher", 4), ("gunman", 1)]
     return L
 
 
@@ -297,18 +297,18 @@ def command_bunker():
     L.enemy("shotgunner", 40.5, 40.5, "E")
     L.enemy("heavy", 55.5, 40.5, "N")
     L.enemy("heavy", 58.5, 35.5, "W")
-    L.random = [("rusher", 4), ("grunt", 2)]
+    L.random = [("rusher", 4), ("gunman", 2)]
     return L
 
 
 MISSIONS = [
     {"id": "docklands", "name": "DOCKLANDS",
-     "description": "Clear the smugglers out of the harbour, from the pier to the freighter.",
-     "start": {"money": 0, "hp": 50, "weapons": ["glock"], "reserve": {"glock": 34}},
+     "description": "Clear the smugglers out of the harbour, from the pier to the freighter. Light resistance at first.",
+     "start": {"money": 0, "hp": 100, "weapons": ["glock"], "reserve": {"glock": 34}},
      "levels": [pier_9, container_yard, warehouse, freighter]},
     {"id": "compound", "name": "THE COMPOUND",
-     "description": "Breach a fortified militia compound. Expect shotguns and heavy armour.",
-     "start": {"money": 300, "hp": 50, "weapons": ["glock"], "reserve": {"glock": 34}},
+     "description": "Breach a fortified militia compound. Rifles from the start; shotguns and heavy armour further in.",
+     "start": {"money": 300, "hp": 100, "weapons": ["glock"], "reserve": {"glock": 34}},
      "levels": [outer_fence, barracks, motor_pool, command_bunker]},
 ]
 

@@ -10,6 +10,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -173,7 +174,7 @@ TEST_CASE("Mission list: parses missions, defaults and stages") {
 
     const mapio::MissionInfo& b = (*list)[1];
     CHECK(b.startOwned == weaponBit(WeaponType::Pistol)); // default loadout
-    CHECK(b.startHp == 50);
+    CHECK(b.startHp == 100);
 }
 
 TEST_CASE("Mission list: bad data is rejected") {
@@ -383,6 +384,23 @@ TEST_CASE("Mission: dying fails it; restart goes back to stage 1 with the starti
     CHECK(p.ownedMask == weaponBit(WeaponType::Pistol));
     CHECK(p.reserve == m.startReserve);
     CHECK(p.kills == 0);
+}
+
+TEST_CASE("Gunman: shoots pistol rounds") {
+    World w = missionWorld(strongMission({stage("A", {{EnemyType::Gunman, {130.0f, 168.0f}, 3.14159f}})}));
+    REQUIRE(w.startStage());
+    int shots = 0;
+    for (int t = 0; t < 600 && shots == 0; ++t) {
+        idle(w, 1);
+        for (const Event& e : w.events()) {
+            if (e.type != EventType::Shot || e.team == Team::Player) continue;
+            ++shots;
+            CHECK(e.weapon == WeaponType::Pistol);
+        }
+    }
+    CHECK(shots > 0);
+    idle(w, 30); // the round in flight
+    CHECK(w.players()[0].hp < w.players()[0].maxHp);
 }
 
 // ---- Shop ------------------------------------------------------------------------

@@ -26,7 +26,7 @@ struct MissionInfo {
     std::string name;
     std::string description;
     std::int32_t startMoney = 0;
-    std::int32_t startHp = 50;
+    std::int32_t startHp = 100;
     std::uint8_t startOwned = weaponBit(WeaponType::Pistol);
     std::array<std::int32_t, kWeaponCount> startReserve{0, 34, 0};
     std::vector<MissionStageInfo> stages;
@@ -34,7 +34,7 @@ struct MissionInfo {
 
 // Format:
 // { "missions": [ { "id": "m1", "name": "...", "description": "...",
-//     "start": { "money": 0, "hp": 50, "weapons": ["glock"], "reserve": { "glock": 34 } },
+//     "start": { "money": 0, "hp": 100, "weapons": ["glock"], "reserve": { "glock": 34 } },
 //     "stages": [ { "name": "...", "map": "maps/m1_s1.tmj",
 //                   "random": [ { "enemy": "grunt", "count": 3 } ] } ] } ] }
 // Weapon keys: m4, glock, m870. "start" and "random" are optional.

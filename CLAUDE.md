@@ -53,7 +53,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - `world.hpp/.cpp`: World, entities, tuning structs (`PlayerTuning`, `EnemyTuning`) and `step()`.
   - `ai.cpp`: enemy perception and behaviour.
   - `weapons.hpp/.cpp`: the `WeaponDef` table (M4, Glock 17, Remington 870), `World::fireShot` (one Shot event, N pellet projectiles) and damage (and mission bounties).
-  - `enemy_types.hpp`: `EnemyType` (Grunt, Rusher, Heavy, Shotgunner) and the `kEnemyTuning` table (`key` for mission files, `label`, pellets, `weapon` for the client's shot sound, `bounty`).
+  - `enemy_types.hpp`: `EnemyType` (Grunt = M4, Rusher = melee, Heavy, Shotgunner, Gunman = Glock) and the `kEnemyTuning` table (`key` for mission files, `label`, pellets, `weapon` for the client's shot sound, `bounty`).
   - `mission.hpp/.cpp`: `MissionDef`/`StageDef` (map + placed and random enemies), `missionHash`, and the shop (`ShopItem`, `kShopItems`, `shopPrice`/`shopCheck`/`applyPurchase`, `maxReserve`, MaxHp upgrades).
   - `collision`: tile AABB moves and `raycastTiles` (DDA).
   - `spatial_grid`: broad phase.
@@ -62,7 +62,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - `input.hpp`: `PlayerInput`, the only thing a player feeds into the sim.
   - `events.hpp`: sim → client events.
   - `player.hpp`, `player_sim.hpp/.cpp`: `Player`, `PlayerTuning` and `simulatePlayer()`, the movement/weapon step shared by the World and client prediction.
-- **`mapio/` → `td_mapio`:** Tiled `.tmj` loader. Fills a core `Tilemap` plus the visual layers, and `MapData::enemies` from point objects of type `enemy` (custom properties `enemy` = grunt|rusher|heavy|shotgunner and `facing` in degrees). `mission.hpp/.cpp`: `parseMissionList` (`assets/missions.json`) and `buildMission(info, mapLoader)`, which loads the stage maps and validates them (enemy in a wall, stage with no enemies, ...).
+- **`mapio/` → `td_mapio`:** Tiled `.tmj` loader. Fills a core `Tilemap` plus the visual layers, and `MapData::enemies` from point objects of type `enemy` (custom properties `enemy` = grunt|rusher|heavy|shotgunner|gunman and `facing` in degrees). `mission.hpp/.cpp`: `parseMissionList` (`assets/missions.json`) and `buildMission(info, mapLoader)`, which loads the stage maps and validates them (enemy in a wall, stage with no enemies, ...).
 - **`net/` → `td_net`:** SDL-free.
   - `transport.hpp`: the `Transport` interface, the swap boundary. ENet appears only in `enet_transport.cpp`; `loopback_transport.cpp` is in-memory, with a `LinkSim` (latency/jitter/loss) for tests.
   - `serialize.hpp`: `ByteWriter`/`ByteReader` (bounds-checked) and quantization helpers.
@@ -124,7 +124,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - Random spawns use the World RNG, on floor at least 12 flow-field tiles from the player spawn (fallback 5), 16 px apart.
   - Economy on `Player` (hashed, in the full-player snapshot): `money`, `maxHp`, `hpUpgrades`, `ownedMask`, `reserve[]` (−1 = infinite, used in Waves/DM). Reloads draw from the reserve, an empty gun with no reserve dry-fires, unowned guns can't be selected (all in `simulatePlayer`, so prediction agrees). Full heal at every stage start. Kills pay `bounty` (`MoneyEarned` event).
   - The client copy-assigns the stage's `MapData` into `App::map_` when `view.stage` changes (the NetClient keeps a reference to that Tilemap).
-  - Content comes from `tools/gen_mission_maps.py`: `assets/maps/m{1,2}_s{1..4}.tmj` and `assets/missions.json` (DOCKLANDS and THE COMPOUND, 4 stages each).
+  - Content comes from `tools/gen_mission_maps.py`: `assets/maps/m{1,2}_s{1..4}.tmj` and `assets/missions.json` (DOCKLANDS and THE COMPOUND, 4 stages each; start 100 HP and a Glock). Difficulty ramp agreed with the user: early stages use gunmen (pistol) and rushers; M4 grunts arrive mid-mission, shotgunners and heavies only late. Enemy shots sound like their `weapon` (the M4 has its own enemy variant), so new guns can get new enemy types by adding a `kEnemyTuning` row plus a sprite in `kEnemyByType`.
 - **Protocol version:** `kProtocolVersion` is 3 (missions: Request arg, Snapshot stage, economy fields in the full player). Bump it whenever the wire format changes.
 - **Map identity:** Welcome carries `Tilemap::contentHash()`. The client loads the map locally and refuses on mismatch.
 

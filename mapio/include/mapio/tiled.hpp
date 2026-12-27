@@ -26,7 +26,7 @@ struct MapData {
     int tilesetColumns = 8;
     std::string tilesetImage;
     // Mission enemies placed in the map: objects of type "enemy" with the custom
-    // properties "enemy" (grunt|rusher|heavy|shotgunner) and "facing" (degrees,
+    // properties "enemy" (grunt|rusher|heavy|shotgunner|gunman) and "facing" (degrees,
     // 0 = east, clockwise as y points down).
     std::vector<EnemyPlacement> enemies;
 };

@@ -666,8 +666,10 @@ void App::handleSimEvent(const Event& e) {
             audio_.play(shootSound(e.weapon), 0.85f);
             vfx_.addKick(e.dir, w.recoilKick);
         } else {
-            const Sound enemySound = e.weapon == WeaponType::Shotgun ? Sound::ShotgunShoot : Sound::EnemyShoot;
-            audio_.playAt(enemy ? enemySound : shootSound(e.weapon), e.pos, listener, 0.8f);
+            // Enemies sound like the gun they carry (their rifle has its own variant).
+            const Sound sound =
+                enemy && e.weapon == WeaponType::AssaultRifle ? Sound::EnemyShoot : shootSound(e.weapon);
+            audio_.playAt(sound, e.pos, listener, 0.8f);
         }
         vfx_.muzzleFlash(e.pos, e.dir, enemy || w.pellets > 1);
         // Manual actions eject when cycled (ActionCycled), not on the shot.

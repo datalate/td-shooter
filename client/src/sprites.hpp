@@ -52,8 +52,9 @@ inline constexpr SpriteRegion kPlayerShotgun = cell(1, 6);
 inline constexpr std::array<SpriteRegion, 3> kPlayerByWeapon{kPlayer, kPlayerPistol, kPlayerShotgun};
 inline constexpr SpriteRegion kHeavy = cell(2, 6);
 inline constexpr SpriteRegion kShotgunner = cell(3, 6);
-// Enemy sprite by EnemyType (Grunt, Rusher, Heavy, Shotgunner).
-inline constexpr std::array<SpriteRegion, 4> kEnemyByType{kEnemy, kRusher, kHeavy, kShotgunner};
+inline constexpr SpriteRegion kGunman = cell(4, 6);
+// Enemy sprite by EnemyType (Grunt, Rusher, Heavy, Shotgunner, Gunman).
+inline constexpr std::array<SpriteRegion, 5> kEnemyByType{kEnemy, kRusher, kHeavy, kShotgunner, kGunman};
 
 inline constexpr SpriteRegion kHeartFull = rect(0, 48, 7, 6);
 inline constexpr SpriteRegion kHeartEmpty = rect(8, 48, 7, 6);

@@ -9,7 +9,7 @@
 namespace td {
 
 // Order matters: the wire format and the atlas (sprites::kEnemyByType) index by it.
-enum class EnemyType : std::uint8_t { Grunt, Rusher, Heavy, Shotgunner, Count };
+enum class EnemyType : std::uint8_t { Grunt, Rusher, Heavy, Shotgunner, Gunman, Count };
 inline constexpr std::size_t kEnemyTypeCount = static_cast<std::size_t>(EnemyType::Count);
 
 struct EnemyTuning {
@@ -44,25 +44,31 @@ inline constexpr std::array<EnemyTuning, kEnemyTypeCount> kEnemyTuning{{
      .halfExtent = 5.0f, .sightRange = 165.0f, .fovHalf = 0.95f, .preferredRange = 95.0f, .shootRange = 160.0f,
      .shootCooldown = 90, .burstCount = 3, .burstInterval = 6, .bulletSpeed = 1000.0f, .bulletSpread = 0.06f,
      .bulletDamage = 9, .pellets = 1, .pelletSpread = 0.0f, .weapon = WeaponType::AssaultRifle, .contactDamage = 10,
-     .meleeCooldown = 45, .bounty = 40},
+     .meleeCooldown = 45, .bounty = 55},
     // Rusher: fast melee.
     {.key = "rusher", .label = "RUSHER", .speed = 82.0f, .wanderSpeed = 30.0f, .acceleration = 900.0f, .hp = 70,
      .halfExtent = 5.0f, .sightRange = 150.0f, .fovHalf = 0.95f, .preferredRange = 0.0f, .shootRange = 0.0f,
      .shootCooldown = 0, .burstCount = 0, .burstInterval = 0, .bulletSpeed = 0.0f, .bulletSpread = 0.0f,
      .bulletDamage = 0, .pellets = 1, .pelletSpread = 0.0f, .weapon = WeaponType::AssaultRifle, .contactDamage = 22,
-     .meleeCooldown = 40, .bounty = 30},
+     .meleeCooldown = 40, .bounty = 40},
     // Heavy: armoured, slow, long bursts.
     {.key = "heavy", .label = "HEAVY", .speed = 34.0f, .wanderSpeed = 16.0f, .acceleration = 420.0f, .hp = 260,
      .halfExtent = 6.0f, .sightRange = 165.0f, .fovHalf = 0.85f, .preferredRange = 110.0f, .shootRange = 170.0f,
      .shootCooldown = 110, .burstCount = 6, .burstInterval = 5, .bulletSpeed = 1050.0f, .bulletSpread = 0.08f,
      .bulletDamage = 10, .pellets = 1, .pelletSpread = 0.0f, .weapon = WeaponType::AssaultRifle, .contactDamage = 14,
-     .meleeCooldown = 50, .bounty = 100},
+     .meleeCooldown = 50, .bounty = 140},
     // Shotgunner: closes in and fires buckshot.
     {.key = "shotgunner", .label = "SHOTGUNNER", .speed = 58.0f, .wanderSpeed = 24.0f, .acceleration = 700.0f,
      .hp = 120, .halfExtent = 5.0f, .sightRange = 150.0f, .fovHalf = 0.95f, .preferredRange = 50.0f,
      .shootRange = 85.0f, .shootCooldown = 80, .burstCount = 1, .burstInterval = 0, .bulletSpeed = 950.0f,
      .bulletSpread = 0.04f, .bulletDamage = 8, .pellets = 6, .pelletSpread = 0.12f, .weapon = WeaponType::Shotgun,
-     .contactDamage = 12, .meleeCooldown = 45, .bounty = 60},
+     .contactDamage = 12, .meleeCooldown = 45, .bounty = 80},
+    // Gunman: pistol, double taps, the easiest shooter (early mission stages).
+    {.key = "gunman", .label = "GUNMAN", .speed = 50.0f, .wanderSpeed = 22.0f, .acceleration = 600.0f, .hp = 80,
+     .halfExtent = 5.0f, .sightRange = 150.0f, .fovHalf = 0.95f, .preferredRange = 85.0f, .shootRange = 140.0f,
+     .shootCooldown = 80, .burstCount = 2, .burstInterval = 14, .bulletSpeed = 850.0f, .bulletSpread = 0.08f,
+     .bulletDamage = 7, .pellets = 1, .pelletSpread = 0.0f, .weapon = WeaponType::Pistol, .contactDamage = 10,
+     .meleeCooldown = 45, .bounty = 35},
 }};
 
 static_assert([] {

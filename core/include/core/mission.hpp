@@ -50,7 +50,7 @@ struct MissionDef {
     std::string name;
     std::string description;
     std::int32_t startMoney = 0;
-    std::int32_t startHp = 50;
+    std::int32_t startHp = 100;
     std::uint8_t startOwned = weaponBit(WeaponType::Pistol);
     std::array<std::int32_t, kWeaponCount> startReserve{0, 34, 0};
     std::vector<StageDef> stages;

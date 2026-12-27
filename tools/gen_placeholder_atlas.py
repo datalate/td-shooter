@@ -10,7 +10,8 @@ Layout (cell = 16x16 px, atlas = 128x128):
   row 4: wall shadows (N, W, NW, corner), cracks x2, rubble, rubble pile
   row 5: oil stain, trash, scorch, dried blood, dirt, puddle, wall, patched wall
   row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle),
-         heavy (armoured enemy), shotgunner (enemy with a pump shotgun)
+         heavy (armoured enemy), shotgunner (enemy with a pump shotgun),
+         gunman (enemy with a pistol)
   (32,48): 3x3 bullet hole decal
   y=32..43: 3x5 bitmap font, ASCII 32..95 in 4x6 cells, 32 glyphs per row
   y=48: HUD icons (heart full/empty 7x6, ammo pip full/empty 2x4, puff 5x5)
@@ -374,6 +375,11 @@ for x, y in [(9, 5), (9, 6), (9, 9), (9, 10)]:  # visor slit
 character(3, 6, (128, 46, 40, 255), (56, 18, 16, 255), (50, 50, 52, 255), kind="shotgun")
 for x, y in [(5, 5), (6, 5), (5, 10), (6, 10), (5, 6), (5, 9)]:
     put(3, 6, x, y, (96, 70, 40, 255))
+# Gunman: tan jacket, dark jeans-blue shadow, pistol.
+assert all(img[96 + y][4 * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 6 is taken"
+character(4, 6, (150, 122, 78, 255), (58, 44, 28, 255), (40, 40, 42, 255), kind="pistol")
+for x, y in [(6, 6), (6, 9), (7, 7), (7, 8)]:  # dark shirt under the open jacket
+    put(4, 6, x, y, (52, 58, 70, 255))
 bullet(2, 1, (255, 240, 150, 255), (255, 170, 40, 160))
 bullet(3, 1, (255, 150, 220, 255), (220, 40, 140, 160))
 W = (255, 255, 255, 255)
