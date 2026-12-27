@@ -584,6 +584,7 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, pr.ownerSlot);
         hashI(h, static_cast<int>(pr.team));
         hashI(h, pr.rewind);
+        hashI(h, static_cast<int>(pr.weapon));
     }
     for (const PlayerHistory& ph : history_) {
         hashI(h, ph.aliveMask);

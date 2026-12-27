@@ -272,3 +272,44 @@ TEST_CASE("Full game simulation is deterministic") {
     };
     CHECK(run() == run());
 }
+
+TEST_CASE("Damage falloff: the curve is flat, then linear, then floored") {
+    const WeaponDef& uzi = weaponDef(WeaponType::Smg);
+    CHECK(uzi.falloffAt(0.0f) == 1.0f);
+    CHECK(uzi.falloffAt(uzi.falloffStart) == 1.0f);
+    CHECK(uzi.falloffAt((uzi.falloffStart + uzi.falloffEnd) * 0.5f) == doctest::Approx((1.0f + uzi.falloffMin) * 0.5f));
+    CHECK(uzi.falloffAt(uzi.falloffEnd) == doctest::Approx(uzi.falloffMin));
+    CHECK(uzi.falloffAt(10000.0f) == uzi.falloffMin);
+    CHECK(weaponDef(WeaponType::AssaultRifle).falloffAt(10000.0f) == 1.0f); // the M4 has none
+    CHECK(falloffDamage(22, 0.4f) == 9);
+    CHECK(falloffDamage(1, 0.1f) == 1); // never rounds to nothing
+}
+
+namespace {
+
+// Taps the Uzi at an enemy placed `dist` px to the player's right; returns the
+// damage of the first hit.
+std::int32_t firstUziHit(float dist) {
+    World w = makeWorld();
+    const Vec2 pos = w.players()[0].pos + Vec2{dist, 0.0f};
+    const EntityId enemy = w.spawnEnemy(EnemyType::Heavy, pos, 3.14159f);
+    REQUIRE(enemy.valid());
+    const std::int32_t hp = w.enemies()[enemy.index].hp;
+    for (int t = 0; t < 600; ++t) {
+        PlayerInput in = aimAt(w, w.enemies()[enemy.index].pos, t % 20 == 0);
+        in.weapon = static_cast<std::uint8_t>(WeaponType::Smg);
+        const std::array ins{in};
+        w.step(ins);
+        if (w.enemies()[enemy.index].hp != hp) return hp - w.enemies()[enemy.index].hp;
+    }
+    FAIL("never hit");
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("Damage falloff: an Uzi round hits for full damage up close and much less across the room") {
+    const WeaponDef& uzi = weaponDef(WeaponType::Smg);
+    CHECK(firstUziHit(50.0f) == uzi.damage);
+    CHECK(firstUziHit(300.0f) == falloffDamage(uzi.damage, uzi.falloffMin));
+}

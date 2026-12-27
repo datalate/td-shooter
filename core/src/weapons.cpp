@@ -49,7 +49,7 @@ void World::fireShot(const ShotParams& s, std::span<const float> pelletAngles) {
     for (const float angle : pelletAngles) {
         if (projectiles_.size() >= kMaxProjectiles) return;
         projectiles_.push_back(Projectile{s.muzzle, s.muzzle, s.muzzle, fromAngle(angle) * s.speed, s.team, s.owner,
-                                          s.lifetime, nextProjectileId_++, s.rewind, s.damage, s.knockback});
+                                          s.lifetime, nextProjectileId_++, s.rewind, s.damage, s.knockback, s.weapon});
     }
 }
 
@@ -120,11 +120,13 @@ void World::stepProjectiles() {
         bool remove = false;
         if (hit != Hit::None) {
             const Vec2 dir = normalizeOrZero(pr.vel);
+            const Vec2 at = from + (to - from) * bestT;
+            const std::int32_t damage = falloffDamage(pr.damage, weaponDef(pr.weapon).falloffAt(length(at - pr.origin)));
             if (hit == Hit::Enemy) {
-                damageEnemy(enemies_[hitIndex], pr.damage, dir * pr.knockback, pr.ownerSlot, pr.origin);
+                damageEnemy(enemies_[hitIndex], damage, dir * pr.knockback, pr.ownerSlot, pr.origin);
             } else {
                 const std::uint8_t attacker = pr.team == Team::Player ? pr.ownerSlot : kNoSlot;
-                damagePlayer(players_[hitIndex], pr.damage, dir * pr.knockback, attacker, true);
+                damagePlayer(players_[hitIndex], damage, dir * pr.knockback, attacker, true);
             }
             remove = true;
         } else if (wallHit) {

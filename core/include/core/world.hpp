@@ -95,8 +95,9 @@ struct Projectile {
     std::uint16_t ticksLeft = 0;
     std::uint16_t id = 0;     // running counter: lets clients match projectiles across snapshots
     std::uint8_t rewind = 0;  // lag compensation: PvP hits test players as they were this many ticks ago
-    std::int32_t damage = 0;
+    std::int32_t damage = 0;  // at the muzzle; reduced with distance (WeaponDef::falloffAt)
     float knockback = 0.0f;
+    WeaponType weapon = WeaponType::AssaultRifle; // falloff curve
 };
 
 // Authoritative game state. Advanced only through step(); never reads wall-clock

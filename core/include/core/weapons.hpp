@@ -77,12 +77,25 @@ struct WeaponDef {
     float bulletSpeed;              // px/s
     std::uint16_t bulletLifetime;   // ticks
     std::int32_t damage;            // per pellet
+    // Damage falloff with the distance the round has travelled (muzzle to hit):
+    // full damage up to falloffStart px, then linear down to damage * falloffMin at
+    // falloffEnd and beyond. falloffMin = 1 disables it. Applies to enemy shots
+    // too (they use their weapon's falloff with their own damage).
+    float falloffStart;
+    float falloffEnd;
+    float falloffMin;
     float muzzleOffset;             // px from the shooter's centre
     float knockback;                // px/s added to the target, per pellet
     float recoilKick;               // px of camera kick per shot (client-side feel)
     float noiseRadius;              // px: enemies within this hear the shot (less through walls)
 
     constexpr bool shellFed() const noexcept { return shellTicks > 0; }
+    // Damage fraction at `dist` px from the muzzle.
+    constexpr float falloffAt(float dist) const noexcept {
+        if (dist <= falloffStart || falloffMin >= 1.0f) return 1.0f;
+        if (dist >= falloffEnd) return falloffMin;
+        return 1.0f - (1.0f - falloffMin) * (dist - falloffStart) / (falloffEnd - falloffStart);
+    }
     // Most rounds the weapon can hold (a chambered round on top of a full magazine).
     constexpr std::int32_t capacity() const noexcept { return shellFed() ? magazine : magazine + 1; }
 };
@@ -109,6 +122,9 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .bulletSpeed = 1500.0f,
      .bulletLifetime = 30,
      .damage = 34,
+     .falloffStart = 0.0f, // no falloff: the rifle keeps its punch across the screen
+     .falloffEnd = 1.0f,
+     .falloffMin = 1.0f,
      .muzzleOffset = 11.0f,
      .knockback = 25.0f,
      .recoilKick = 1.6f,
@@ -135,6 +151,9 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .bulletSpeed = 1150.0f,
      .bulletLifetime = 26,
      .damage = 22,
+     .falloffStart = 140.0f,
+     .falloffEnd = 260.0f,
+     .falloffMin = 0.7f,
      .muzzleOffset = 8.0f,
      .knockback = 15.0f,
      .recoilKick = 1.1f,
@@ -160,13 +179,17 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .bulletSpeed = 1100.0f,
      .bulletLifetime = 15,
      .damage = 14,
+     .falloffStart = 80.0f,
+     .falloffEnd = 200.0f,
+     .falloffMin = 0.5f,
      .muzzleOffset = 12.0f,
      .knockback = 12.0f,
      .recoilKick = 3.2f,
      .noiseRadius = 420.0f},
     // Uzi, 9 mm open-bolt SMG, full auto at 600 RPM. Shares the Glock's ammo and
     // hits like it (a bit faster from the longer barrel), but holds the trigger
-    // down: about half the M4's damage per second, with more spray.
+    // down: about half the M4's damage per second, with more spray. A close-range
+    // gun: steep bloom on sustained fire and heavy damage falloff past 100 px.
     {.name = "UZI",
      .ammo = AmmoType::Pistol9mm,
      .automatic = true,
@@ -178,8 +201,8 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .drawTicks = 22,
      .pumpTicks = 0,
      .spreadMin = 0.022f,
-     .spreadPerShot = 0.013f,
-     .spreadMax = 0.120f,
+     .spreadPerShot = 0.018f,
+     .spreadMax = 0.150f,
      .spreadRecovery = 0.005f,
      .spreadMoving = 0.025f,
      .pellets = 1,
@@ -187,6 +210,9 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
      .bulletSpeed = 1200.0f,
      .bulletLifetime = 24,
      .damage = 22,
+     .falloffStart = 100.0f,
+     .falloffEnd = 220.0f,
+     .falloffMin = 0.4f,
      .muzzleOffset = 9.0f,
      .knockback = 12.0f,
      .recoilKick = 1.0f,
@@ -196,11 +222,19 @@ inline constexpr std::array<WeaponDef, kWeaponCount> kWeapons{{
 static_assert([] {
     for (const WeaponDef& w : kWeapons) {
         if (w.pellets == 0 || w.pellets > kMaxPellets) return false;
+        if (w.falloffEnd <= w.falloffStart || w.falloffMin <= 0.0f || w.falloffMin > 1.0f) return false;
     }
     return true;
 }());
 
 constexpr const WeaponDef& weaponDef(WeaponType t) noexcept { return kWeapons[static_cast<std::size_t>(t)]; }
+
+// Damage of a round after falloff (fraction from WeaponDef::falloffAt): rounded,
+// never below 1.
+constexpr std::int32_t falloffDamage(std::int32_t damage, float fraction) noexcept {
+    const auto d = static_cast<std::int32_t>(static_cast<float>(damage) * fraction + 0.5f);
+    return d < 1 ? 1 : d;
+}
 
 // Current cone half-angle. Shared by the simulation and the client's crosshair so
 // the crosshair always shows the true accuracy.
