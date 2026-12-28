@@ -165,6 +165,8 @@ private:
     // Launch options.
     std::optional<Endpoint> cliConnect_; // --connect: skip the menu
     std::string cliName_;                // --name
+    int framesInFlight_ = 2;             // --frames-in-flight (experimental)
+    bool highDpi_ = true;                // --low-dpi turns it off (experimental)
 
     // Current session.
     bool online_ = false;

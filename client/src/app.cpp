@@ -116,7 +116,14 @@ bool App::init(int argc, char* argv[]) {
     }
     initAssetRoot();
 
-    if (!gpu_.init("TD Shooter", kVirtualW * 3, kVirtualH * 3)) return false;
+    if (!gpu_.init("TD Shooter", kVirtualW * 3, kVirtualH * 3, framesInFlight_, highDpi_)) return false;
+    if (debugLog_) {
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(gpu_.window(), &pw, &ph);
+        SDL_Log("debug: %s backend, %d frames in flight, %s, window %dx%d px",
+                SDL_GetGPUDeviceDriver(gpu_.device()), framesInFlight_,
+                highDpi_ ? "high dpi" : "low dpi", pw, ph);
+    }
     if (!renderer_.init(gpu_, kVirtualW, kVirtualH)) return false;
 
     audio_.init(); // optional: the game runs silent without an audio device
@@ -157,10 +164,20 @@ bool App::parseArgs(int argc, char* argv[]) {
             cliName_ = argv[++i];
         } else if (arg == "--debug") {
             debugLog_ = true;
+        } else if (arg == "--frames-in-flight" && hasValue) {
+            const std::string_view value = argv[++i];
+            if (value != "1" && value != "2" && value != "3") {
+                SDL_Log("--frames-in-flight takes 1, 2 or 3");
+                return false;
+            }
+            framesInFlight_ = value[0] - '0';
+        } else if (arg == "--low-dpi") {
+            highDpi_ = false;
         } else if (arg.starts_with("-psn")) {
             // macOS Finder launch argument.
         } else {
-            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug]");
+            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug] "
+                    "[--frames-in-flight 1|2|3] [--low-dpi]");
             return false;
         }
     }
