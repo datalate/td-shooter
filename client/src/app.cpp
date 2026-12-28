@@ -596,6 +596,7 @@ SDL_AppResult App::iterate() {
     // The fps cap sleeps first, so input is still sampled right after the wait.
     const std::uint64_t frameStart = SDL_GetPerformanceCounter();
     paceFrame();
+    pacedAt_ = SDL_GetPerformanceCounter();
     renderer_.beginFrame();
     const std::uint64_t waited = SDL_GetPerformanceCounter();
     // Before the events: their sounds (menus, shop) count toward this frame's
@@ -1255,6 +1256,7 @@ void App::applyPendingVsync() {
 }
 
 void App::paceFrame() noexcept {
+    paceRequestedNs_ = 0;
     // One limiter at a time: with vsync on, a cap at or above the display's refresh
     // would only fight the vsync wait (drifting in and out of phase), so vsync rules.
     if (fpsCap_ <= 0 || (gpu_.vsync() && 1000.0 / fpsCap_ <= refreshMs_ + 0.1)) {
@@ -1266,7 +1268,10 @@ void App::paceFrame() noexcept {
     // Fixed schedule (no drift), but a frame more than one period late restarts it
     // instead of rushing the following frames to catch up.
     if (nextFrameNs_ == 0 || now > nextFrameNs_ + period) nextFrameNs_ = now;
-    else if (now < nextFrameNs_) SDL_DelayPrecise(nextFrameNs_ - now);
+    else if (now < nextFrameNs_) {
+        paceRequestedNs_ = nextFrameNs_ - now;
+        SDL_DelayPrecise(paceRequestedNs_);
+    }
     nextFrameNs_ += period;
 }
 
@@ -1277,6 +1282,7 @@ void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, s
     FrameTiming& f = frameTimings_[frameTimeHead_];
     f.outside = prevFrameEnd_ != 0 && t0 >= prevFrameEnd_ ? ms(prevFrameEnd_, t0) : 0.0f;
     f.wait = ms(t0, t1);
+    f.pace = pacedAt_ >= t0 && pacedAt_ <= t1 ? ms(t0, pacedAt_) : 0.0f;
     f.events = ms(t1, t2);
     f.work = ms(t2, t3);
     prevFrameEnd_ = t3;
@@ -1286,8 +1292,10 @@ void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, s
     // logged even when the frame still made it (it eats into the budget).
     const double budgetMs = fpsCap_ > 0 ? std::max(refreshMs_, 1000.0 / fpsCap_) : refreshMs_;
     if (debugLog_ && (f.total() > 1.5f * static_cast<float>(budgetMs) || f.events > 2.0f))
-        SDL_Log("debug: slow frame %.1f ms (budget %.1f): wait %.1f events %.1f work %.1f outside %.1f",
+        SDL_Log("debug: slow frame %.1f ms (budget %.1f): wait %.1f (cap %.1f of %.1f requested, acquire %.1f) events %.1f work %.1f outside %.1f",
                 static_cast<double>(f.total()), budgetMs, static_cast<double>(f.wait),
+                static_cast<double>(f.pace), static_cast<double>(paceRequestedNs_) / 1e6,
+                static_cast<double>(f.wait - f.pace),
                 static_cast<double>(f.events), static_cast<double>(f.work), static_cast<double>(f.outside));
     updateFrameStats(frameSeconds, static_cast<double>(f.work) / 1000.0);
 }

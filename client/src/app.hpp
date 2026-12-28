@@ -234,10 +234,13 @@ private:
         float work = 0.0f;    // sim/net update, frame building, GPU submit
         float events = 0.0f;  // SDL_PumpEvents (incl. our event handlers)
         float outside = 0.0f; // between iterate() calls (SDL/OS)
-        float wait = 0.0f;    // beginFrame: frame-in-flight fence + swapchain/vsync
+        float wait = 0.0f;    // fps cap sleep + beginFrame (frame-in-flight fence + swapchain/vsync)
+        float pace = 0.0f;    // the fps cap's share of wait
         float total() const noexcept { return work + events + outside + wait; }
     };
     std::array<FrameTiming, 240> frameTimings_{};
+    std::uint64_t pacedAt_ = 0; // perf counter when paceFrame() returned this frame
+    std::uint64_t paceRequestedNs_ = 0; // the cap's requested sleep this frame
     std::size_t frameTimeHead_ = 0;
     std::uint64_t prevFrameEnd_ = 0;
     // Frame-rate cap (OPTIONS, 0 = unlimited): paceFrame() sleeps until nextFrameNs_.
