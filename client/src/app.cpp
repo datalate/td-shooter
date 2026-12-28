@@ -1255,7 +1255,12 @@ void App::applyPendingVsync() {
 }
 
 void App::paceFrame() noexcept {
-    if (fpsCap_ <= 0) return;
+    // One limiter at a time: with vsync on, a cap at or above the display's refresh
+    // would only fight the vsync wait (drifting in and out of phase), so vsync rules.
+    if (fpsCap_ <= 0 || (gpu_.vsync() && 1000.0 / fpsCap_ <= refreshMs_ + 0.1)) {
+        nextFrameNs_ = 0;
+        return;
+    }
     const std::uint64_t period = std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(fpsCap_);
     const std::uint64_t now = SDL_GetTicksNS();
     // Fixed schedule (no drift), but a frame more than one period late restarts it

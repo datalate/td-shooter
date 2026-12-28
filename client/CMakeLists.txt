@@ -39,6 +39,11 @@ endif()
 # unchanged.)
 if(APPLE)
   set_target_properties(td_client PROPERTIES BUILD_RPATH "@executable_path")
+  # Embedded Info.plist: marks the bare executable as a game so fullscreen gets
+  # Game Mode (see the plist). Survives strip and the ad hoc re-sign in CI.
+  set(TD_CLIENT_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist")
+  target_link_options(td_client PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${TD_CLIENT_PLIST}")
+  set_property(TARGET td_client APPEND PROPERTY LINK_DEPENDS "${TD_CLIENT_PLIST}")
 elseif(UNIX)
   set_target_properties(td_client PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()
