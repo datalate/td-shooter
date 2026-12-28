@@ -34,16 +34,18 @@ if(WIN32)
     COMMAND_EXPAND_LISTS)
 endif()
 
-# Release archives ship the SDL3 shared library next to td_client; this rpath
-# lets it load that copy. (Added to CMake's build-tree rpath, so dev builds are
+# Release archives ship the SDL3 shared library with td_client (next to it, or
+# in the macOS bundle's Frameworks); this rpath lets it load that copy. (Added to CMake's build-tree rpath, so dev builds are
 # unchanged.)
 if(APPLE)
-  set_target_properties(td_client PROPERTIES BUILD_RPATH "@executable_path")
-  # Embedded Info.plist: marks the bare executable as a game so fullscreen gets
-  # Game Mode (see the plist). Survives strip and the ad hoc re-sign in CI.
-  set(TD_CLIENT_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist")
-  target_link_options(td_client PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${TD_CLIENT_PLIST}")
-  set_property(TARGET td_client APPEND PROPERTY LINK_DEPENDS "${TD_CLIENT_PLIST}")
+  # An .app bundle (td_client.app/Contents/MacOS/td_client): macOS only grants
+  # Game Mode (fullscreen CPU/GPU priority, direct-to-display presentation, much
+  # steadier frame pacing) to bundles whose Info.plist declares a game.
+  # Release archives put libSDL3.0.dylib in Contents/Frameworks.
+  set_target_properties(td_client PROPERTIES
+    MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist"
+    BUILD_RPATH "@executable_path/../Frameworks")
 elseif(UNIX)
   set_target_properties(td_client PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()
