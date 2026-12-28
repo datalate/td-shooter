@@ -95,7 +95,7 @@ inline constexpr std::array<ShopItemDef, kShopItemCount> kShopItems{{
     {.label = "UZI SMG", .kind = ShopKind::Weapon, .weapon = WeaponType::Smg, .price = 700},
     {.label = "M4 CARBINE", .kind = ShopKind::Weapon, .weapon = WeaponType::AssaultRifle, .price = 1800},
     {.label = "M870 SHOTGUN", .kind = ShopKind::Weapon, .weapon = WeaponType::Shotgun, .price = 1200},
-    {.label = "5.56 AMMO X30", .kind = ShopKind::Ammo, .ammo = AmmoType::Rifle556, .price = 35},
+    {.label = "5.56 AMMO X30", .kind = ShopKind::Ammo, .ammo = AmmoType::Rifle556, .price = 40},
     {.label = "9MM AMMO X17", .kind = ShopKind::Ammo, .ammo = AmmoType::Pistol9mm, .price = 10},
     {.label = "12GA SHELLS X7", .kind = ShopKind::Ammo, .ammo = AmmoType::Shell12ga, .price = 25},
     {.label = "MAX HEALTH +20", .kind = ShopKind::MaxHp},
