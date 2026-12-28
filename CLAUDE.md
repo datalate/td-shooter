@@ -181,12 +181,13 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   - networked Deathmatch with a dedicated server (ENet), tested by the user on the Mac (netcode and bots work; bots were too hard, so `--skill` was added).
   - the main menu (single player / multiplayer with an address field).
   - mission mode (2026-12-27): "good for now", and the user will tweak it later.
-  - item pickups (2026-12-27): approved by the user, including the crate sprite, the world labels, medkit overheal to 200 and the bot `--skill` scaling (0.1 easy, 0.5 in between, 0.9 hard). Armor vests come later.
+  - item pickups (2026-12-27): approved by the user, including the crate sprite, the world labels, medkit overheal to 200 and the bot `--skill` scaling (0.1 easy, 0.5 in between, 0.9 hard).
   - the Uzi (2026-12-28): slot 2 (M4 moved to 4), $600 in the shop, `uzi` pickup, the Thug enemy, plus damage falloff (all guns but the M4) and steeper Uzi bloom so it isn't viable at long range. "Weapons seem pretty good now."
   - melee (2026-12-28): RMB/V strike with whatever is in hand, plain melee (no stealth bonus); "feels good".
+  - the armor vest (2026-12-28): 60% absorb, $1000 in the mission shop, carries over between stages, one vest on the DM arena; "armor feels great".
 - **Deferred or possible next steps:**
+  - co-op missions (the suggested next big feature): a shared shop where the stage starts once every player is ready, spectating or revival after a death, and joining from the multiplayer menu;
   - grittier world pass (worn tiles, decor/shadow layers, persistent bullet holes and blood) approved by the user ("spot on"). Possible follow-up: a vignette or film grain in `present.frag` (`spirv-cross` is now installed here, so shader edits can regenerate both SPIR-V and MSL);
-  - armor vest (2026-12-28): implemented, awaiting the user's test on the Mac;
   - pickup follow-ups: maybe weapon drops on death (declined for now);
   - more weapons (the `WeaponDef` table, `kPlayerByWeapon`, the sounds and casings are all indexed by `WeaponType`);
   - real art to replace the placeholder atlas;
