@@ -1,7 +1,5 @@
 #include "gpu/gpu_device.hpp"
 
-#include <algorithm>
-
 namespace td::gpu {
 
 GpuDevice::~GpuDevice() {
@@ -13,11 +11,9 @@ GpuDevice::~GpuDevice() {
     if (window_) SDL_DestroyWindow(window_);
 }
 
-bool GpuDevice::init(const char* title, int width, int height, int framesInFlight,
-                     bool highDpi) {
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
-    if (highDpi) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    window_ = SDL_CreateWindow(title, width, height, flags);
+bool GpuDevice::init(const char* title, int width, int height) {
+    window_ = SDL_CreateWindow(title, width, height,
+                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window_) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_CreateWindow: %s", SDL_GetError());
         return false;
@@ -44,13 +40,8 @@ bool GpuDevice::init(const char* title, int width, int height, int framesInFligh
     }
     claimed_ = true;
 
-    // Two frames in flight by default: keeps the GPU fed without adding input latency.
-    // A third absorbs GPU/compositor jitter at the cost of up to one frame of latency.
-    const auto frames = static_cast<Uint32>(std::clamp(framesInFlight, 1, 3));
-    if (!SDL_SetGPUAllowedFramesInFlight(device_, frames)) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "SDL_SetGPUAllowedFramesInFlight(%u): %s",
-                    frames, SDL_GetError());
-    }
+    // Two frames in flight: keeps the GPU fed without adding input latency.
+    SDL_SetGPUAllowedFramesInFlight(device_, 2);
     setVsync(true);
     return true;
 }

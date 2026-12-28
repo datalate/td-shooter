@@ -15,10 +15,8 @@ public:
     GpuDevice(GpuDevice&&) = delete;
     GpuDevice& operator=(GpuDevice&&) = delete;
 
-    // Returns false and logs on failure. framesInFlight is clamped to 1..3; highDpi
-    // renders at the display's native pixel density (Retina) instead of logical size.
-    bool init(const char* title, int width, int height, int framesInFlight = 2,
-              bool highDpi = true);
+    // Returns false and logs on failure.
+    bool init(const char* title, int width, int height);
 
     void setVsync(bool enabled);
     bool vsync() const noexcept { return vsync_; }

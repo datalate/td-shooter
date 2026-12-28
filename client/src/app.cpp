@@ -116,16 +116,8 @@ bool App::init(int argc, char* argv[]) {
     }
     initAssetRoot();
 
-    if (!gpu_.init("TD Shooter", kVirtualW * 3, kVirtualH * 3, framesInFlight_, highDpi_)) return false;
-    if (debugLog_) {
-        int pw = 0, ph = 0;
-        SDL_GetWindowSizeInPixels(gpu_.window(), &pw, &ph);
-        SDL_Log("debug: %s backend, %d frames in flight, %s, window %dx%d px",
-                SDL_GetGPUDeviceDriver(gpu_.device()), framesInFlight_,
-                highDpi_ ? "high dpi" : "low dpi", pw, ph);
-    }
+    if (!gpu_.init("TD Shooter", kVirtualW * 3, kVirtualH * 3)) return false;
     if (!renderer_.init(gpu_, kVirtualW, kVirtualH)) return false;
-    renderer_.setBareFrames(bareFrames_);
 
     audio_.init(); // optional: the game runs silent without an audio device
     vfx_.init(4096);
@@ -166,22 +158,10 @@ bool App::parseArgs(int argc, char* argv[]) {
             cliName_ = argv[++i];
         } else if (arg == "--debug") {
             debugLog_ = true;
-        } else if (arg == "--frames-in-flight" && hasValue) {
-            const std::string_view value = argv[++i];
-            if (value != "1" && value != "2" && value != "3") {
-                SDL_Log("--frames-in-flight takes 1, 2 or 3");
-                return false;
-            }
-            framesInFlight_ = value[0] - '0';
-        } else if (arg == "--low-dpi") {
-            highDpi_ = false;
-        } else if (arg == "--bare-frames") {
-            bareFrames_ = true;
         } else if (arg.starts_with("-psn")) {
             // macOS Finder launch argument.
         } else {
-            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug] "
-                    "[--frames-in-flight 1|2|3] [--low-dpi] [--bare-frames]");
+            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug]");
             return false;
         }
     }
@@ -412,7 +392,6 @@ Vec2 App::listenerPos() const noexcept {
 
 SDL_AppResult App::handleEvent(const SDL_Event& event) {
     if (event.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
-    countEvent(event.type);
     // Global keys, in the menu and in game.
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         if (event.key.key == SDLK_F11) {
@@ -501,12 +480,6 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         if (paused_) break;
         const int notches =
             event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.integer_y : event.wheel.integer_y;
-        // Debug log: every wheel event (diagnoses flaky wheels / scroll acceleration).
-        if (debugLog_)
-            SDL_Log("debug: wheel y=%.3f integer_y=%d which=%u flipped=%d lmb=%d", static_cast<double>(event.wheel.y),
-                    event.wheel.integer_y, static_cast<unsigned>(event.wheel.which),
-                    event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? 1 : 0,
-                    (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0 ? 1 : 0);
         if (const int step = weaponStepFromWheel(notches); step != 0) {
             const std::uint8_t before = selectedWeapon_;
             cycleWeapon(step);
@@ -1292,16 +1265,6 @@ void App::paceFrame() noexcept {
     nextFrameNs_ += period;
 }
 
-void App::countEvent(std::uint32_t type) noexcept {
-    auto bump = [](std::uint16_t& n) { if (n != UINT16_MAX) ++n; };
-    if (type == SDL_EVENT_MOUSE_MOTION) bump(eventCounts_.motion);
-    else if (type == SDL_EVENT_KEY_DOWN || type == SDL_EVENT_KEY_UP) bump(eventCounts_.key);
-    else if (type == SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDL_EVENT_MOUSE_BUTTON_UP) bump(eventCounts_.button);
-    else if (type == SDL_EVENT_MOUSE_WHEEL) bump(eventCounts_.wheel);
-    else if (type >= SDL_EVENT_WINDOW_FIRST && type <= SDL_EVENT_WINDOW_LAST) bump(eventCounts_.window);
-    else bump(eventCounts_.other);
-}
-
 void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2, std::uint64_t t3) {
     const auto ms = [this](std::uint64_t a, std::uint64_t b) {
         return static_cast<float>(static_cast<double>(b - a) * 1000.0 / perfFreq_);
@@ -1318,13 +1281,9 @@ void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, s
     // logged even when the frame still made it (it eats into the budget).
     const double budgetMs = fpsCap_ > 0 ? std::max(refreshMs_, 1000.0 / fpsCap_) : refreshMs_;
     if (debugLog_ && (f.total() > 1.5f * static_cast<float>(budgetMs) || f.events > 2.0f))
-        SDL_Log("debug: slow frame %.2f ms (refresh %.2f ms): wait %.2f events %.2f work %.2f outside %.2f"
-                " | events: motion %u key %u button %u wheel %u window %u other %u",
-                static_cast<double>(f.total()), refreshMs_, static_cast<double>(f.wait),
-                static_cast<double>(f.events), static_cast<double>(f.work), static_cast<double>(f.outside),
-                unsigned{eventCounts_.motion}, unsigned{eventCounts_.key}, unsigned{eventCounts_.button},
-                unsigned{eventCounts_.wheel}, unsigned{eventCounts_.window}, unsigned{eventCounts_.other});
-    eventCounts_ = {};
+        SDL_Log("debug: slow frame %.1f ms (budget %.1f): wait %.1f events %.1f work %.1f outside %.1f",
+                static_cast<double>(f.total()), budgetMs, static_cast<double>(f.wait),
+                static_cast<double>(f.events), static_cast<double>(f.work), static_cast<double>(f.outside));
     updateFrameStats(frameSeconds, static_cast<double>(f.work) / 1000.0);
 }
 

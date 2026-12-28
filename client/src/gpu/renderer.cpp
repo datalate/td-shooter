@@ -208,17 +208,6 @@ void Renderer::render() {
     frameSwapchain_ = nullptr;
     if (!cmd) return; // no swapchain image this frame
 
-    if (bareFrames_) { // --bare-frames: clear the swapchain and present, nothing else
-        SDL_GPUColorTargetInfo target{};
-        target.texture = swapchain;
-        target.clear_color = SDL_FColor{0.15f, 0.15f, 0.18f, 1.0f};
-        target.load_op = SDL_GPU_LOADOP_CLEAR;
-        target.store_op = SDL_GPU_STOREOP_STORE;
-        SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &target, 1, nullptr));
-        SDL_SubmitGPUCommandBuffer(cmd);
-        return;
-    }
-
     batch_.upload(cmd);
     if (fogEnabled_) visibility_.upload(cmd);
 
