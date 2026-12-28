@@ -25,11 +25,13 @@ bool GpuDevice::init(const char* title, int width, int height) {
     constexpr bool kDebugMode = false;
 #endif
 
-    device_ = SDL_CreateGPUDevice(
-        SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXIL,
-        kDebugMode, nullptr);
+    // Only the formats we ship shaders for: SPIR-V (Vulkan) and MSL (Metal). No DXIL,
+    // so SDL never picks D3D12, which would fail later when loading the shaders.
+    device_ = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL,
+                                  kDebugMode, nullptr);
     if (!device_) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_CreateGPUDevice: %s", SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Vulkan or Metal is required.");
         return false;
     }
     SDL_Log("GPU driver: %s", SDL_GetGPUDeviceDriver(device_));
