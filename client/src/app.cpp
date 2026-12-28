@@ -596,6 +596,9 @@ SDL_AppResult App::iterate() {
 
     // Wait for the GPU first, then sample input: keeps input-to-photon latency low.
     renderer_.waitForFrame();
+    // Before the events: their sounds (menus, shop) count toward this frame's
+    // per-sound limit, in every mode.
+    audio_.beginFrame();
     SDL_PumpEvents(); // may switch modes (event callbacks run in here)
 
     const std::uint64_t now = SDL_GetPerformanceCounter();
@@ -620,7 +623,6 @@ SDL_AppResult App::iterate() {
     } else {
         pausedAim_ = {in.input.aimAngle, in.mouseWorld};
     }
-    audio_.beginFrame();
 
     // Network + prediction. The input is used for every sim tick this frame;
     // events are consumed right after (they only live until the next update).
