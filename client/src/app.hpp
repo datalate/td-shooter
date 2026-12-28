@@ -130,6 +130,9 @@ private:
     void drawCrosshair(const SampledInput& in);
     void drawDebugOverlay();
     void updateFrameStats(double frameSeconds, double cpuSeconds);
+    // Records one iterate(): t0 start, t1 after beginFrame, t2 after events,
+    // t3 end. Also feeds updateFrameStats.
+    void recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2, std::uint64_t t3);
     // Applies a vsync change from the options menu. Swapchain parameters may only
     // change between frames (not while beginFrame() holds a swapchain image).
     void applyPendingVsync();
@@ -224,8 +227,19 @@ private:
     // --debug: general diagnostic logging (SDL_Log, "debug:" prefix). Gate any
     // verbose/diagnostic output on this.
     bool debugLog_ = false;
-    std::array<float, 240> frameTimesMs_{};
+    // Where each frame's time went, in ms (the F3 graph stacks these; --debug logs
+    // slow frames). Sum = start of this frame to the start of the next.
+    struct FrameTiming {
+        float work = 0.0f;    // sim/net update, frame building, GPU submit
+        float events = 0.0f;  // SDL_PumpEvents (incl. our event handlers)
+        float outside = 0.0f; // between iterate() calls (SDL/OS)
+        float wait = 0.0f;    // beginFrame: frame-in-flight fence + swapchain/vsync
+        float total() const noexcept { return work + events + outside + wait; }
+    };
+    std::array<FrameTiming, 240> frameTimings_{};
     std::size_t frameTimeHead_ = 0;
+    std::uint64_t prevFrameEnd_ = 0;
+    double refreshMs_ = 1000.0 / 60.0; // the window's display, refreshed every second
 
     // Window-title stats.
     double statsTimer_ = 0.0;

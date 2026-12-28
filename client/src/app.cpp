@@ -594,7 +594,9 @@ SDL_AppResult App::iterate() {
 
     // Wait for the GPU and the swapchain image first, then sample input: keeps
     // input-to-photon latency low (on Metal the vsync wait is in the acquire).
+    const std::uint64_t frameStart = SDL_GetPerformanceCounter();
     renderer_.beginFrame();
+    const std::uint64_t waited = SDL_GetPerformanceCounter();
     // Before the events: their sounds (menus, shop) count toward this frame's
     // per-sound limit, in every mode.
     audio_.beginFrame();
@@ -610,7 +612,7 @@ SDL_AppResult App::iterate() {
         iterateMenu(frameSeconds);
         renderer_.render();
         applyPendingVsync();
-        updateFrameStats(frameSeconds, static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_);
+        recordFrame(frameSeconds, frameStart, waited, now, SDL_GetPerformanceCounter());
         return SDL_APP_CONTINUE;
     }
 
@@ -674,9 +676,7 @@ SDL_AppResult App::iterate() {
     buildFrame(in, net_->predictionAlpha(), dt);
     renderer_.render();
     applyPendingVsync();
-
-    const double cpuSeconds = static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_;
-    updateFrameStats(frameSeconds, cpuSeconds);
+    recordFrame(frameSeconds, frameStart, waited, now, SDL_GetPerformanceCounter());
     return SDL_APP_CONTINUE;
 }
 
@@ -1188,19 +1188,48 @@ void App::drawDebugOverlay() {
     constexpr float kPxPerMs = 2.0f;
     constexpr float kTargetMs = 1000.0f / 60.0f;
 
-    batch.drawRect(gpu::Layer::Ui, atlas, {4.0f, baseY - 70.0f}, {static_cast<float>(frameTimesMs_.size()), 70.0f},
-                   {0, 0, 0, 140});
-    for (std::size_t i = 0; i < frameTimesMs_.size(); ++i) {
-        const float ms = frameTimesMs_[(frameTimeHead_ + i) % frameTimesMs_.size()];
-        const float h = std::min(ms * kPxPerMs, 70.0f);
-        const gpu::Color c = ms <= kTargetMs + 0.5f ? gpu::Color{80, 220, 100, 255}
-                           : ms <= 2.0f * kTargetMs  ? gpu::Color{240, 200, 60, 255}
-                                                     : gpu::Color{240, 70, 60, 255};
-        batch.drawRect(gpu::Layer::Ui, atlas, {4.0f + static_cast<float>(i), baseY - h}, {1.0f, h}, c);
+    constexpr float kGraphH = 70.0f;
+    const auto graphW = static_cast<float>(frameTimings_.size());
+    // Stacked bars, bottom up: our work, event pumping, time outside iterate(),
+    // and the wait for the GPU/swapchain (vsync idle). A spike's colour shows
+    // which part grew.
+    constexpr gpu::Color kWorkColor{240, 150, 50, 255};
+    constexpr gpu::Color kEventsColor{220, 90, 220, 255};
+    constexpr gpu::Color kOutsideColor{80, 150, 255, 255};
+    constexpr gpu::Color kWaitColor{80, 220, 100, 255};
+    batch.drawRect(gpu::Layer::Ui, atlas, {4.0f, baseY - kGraphH}, {graphW, kGraphH}, {0, 0, 0, 140});
+    for (std::size_t i = 0; i < frameTimings_.size(); ++i) {
+        const FrameTiming& f = frameTimings_[(frameTimeHead_ + i) % frameTimings_.size()];
+        const float x = 4.0f + static_cast<float>(i);
+        float y = baseY;
+        const auto segment = [&](float segMs, gpu::Color c) {
+            const float top = std::max(y - segMs * kPxPerMs, baseY - kGraphH);
+            if (top < y) batch.drawRect(gpu::Layer::Ui, atlas, {x, top}, {1.0f, y - top}, c);
+            y = top;
+        };
+        segment(f.work, kWorkColor);
+        segment(f.events, kEventsColor);
+        segment(f.outside, kOutsideColor);
+        segment(f.wait, kWaitColor);
     }
-    // 60 fps reference line.
-    batch.drawRect(gpu::Layer::Ui, atlas, {4.0f, std::round(baseY - kTargetMs * kPxPerMs)},
-                   {static_cast<float>(frameTimesMs_.size()), 1.0f}, {255, 255, 255, 120});
+    // 60 fps reference line, plus the display's refresh interval when faster.
+    batch.drawRect(gpu::Layer::Ui, atlas, {4.0f, std::round(baseY - kTargetMs * kPxPerMs)}, {graphW, 1.0f},
+                   {255, 255, 255, 120});
+    if (refreshMs_ < static_cast<double>(kTargetMs) - 0.5)
+        batch.drawRect(gpu::Layer::Ui, atlas,
+                       {4.0f, std::round(baseY - static_cast<float>(refreshMs_) * kPxPerMs)}, {graphW, 1.0f},
+                       {255, 255, 255, 50});
+    {
+        float lx = 4.0f;
+        const float ly = baseY - kGraphH + 2.0f;
+        for (const auto& [label, color] : {std::pair{std::string_view{"WORK"}, kWorkColor},
+                                           std::pair{std::string_view{"EVENTS"}, kEventsColor},
+                                           std::pair{std::string_view{"OUTSIDE"}, kOutsideColor},
+                                           std::pair{std::string_view{"WAIT"}, kWaitColor}}) {
+            ui::drawText(batch, atlas, label, {lx + 2.0f, ly}, color);
+            lx += ui::textWidth(label) + 8.0f;
+        }
+    }
 
     // Net stats.
     const netclient::NetStats& ns = net_->stats();
@@ -1224,9 +1253,27 @@ void App::applyPendingVsync() {
     gpu_.setVsync(menu_.vsync());
 }
 
+void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2, std::uint64_t t3) {
+    const auto ms = [this](std::uint64_t a, std::uint64_t b) {
+        return static_cast<float>(static_cast<double>(b - a) * 1000.0 / perfFreq_);
+    };
+    FrameTiming& f = frameTimings_[frameTimeHead_];
+    f.outside = prevFrameEnd_ != 0 && t0 >= prevFrameEnd_ ? ms(prevFrameEnd_, t0) : 0.0f;
+    f.wait = ms(t0, t1);
+    f.events = ms(t1, t2);
+    f.work = ms(t2, t3);
+    prevFrameEnd_ = t3;
+    frameTimeHead_ = (frameTimeHead_ + 1) % frameTimings_.size();
+
+    // A frame that took over 1.5 refreshes missed at least one.
+    if (debugLog_ && f.total() > 1.5f * static_cast<float>(refreshMs_))
+        SDL_Log("debug: slow frame %.2f ms (refresh %.2f ms): wait %.2f events %.2f work %.2f outside %.2f",
+                static_cast<double>(f.total()), refreshMs_, static_cast<double>(f.wait),
+                static_cast<double>(f.events), static_cast<double>(f.work), static_cast<double>(f.outside));
+    updateFrameStats(frameSeconds, static_cast<double>(f.work) / 1000.0);
+}
+
 void App::updateFrameStats(double frameSeconds, double cpuSeconds) {
-    frameTimesMs_[frameTimeHead_] = static_cast<float>(frameSeconds * 1000.0);
-    frameTimeHead_ = (frameTimeHead_ + 1) % frameTimesMs_.size();
 
     ++statsFrames_;
     statsTimer_ += frameSeconds;
@@ -1245,6 +1292,9 @@ void App::updateFrameStats(double frameSeconds, double cpuSeconds) {
     SDL_SetWindowTitle(gpu_.window(), title.data());
 
     statsTimer_ = 0.0;
+    if (const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(gpu_.window()));
+        dm != nullptr && dm->refresh_rate > 0.0f)
+        refreshMs_ = 1000.0 / static_cast<double>(dm->refresh_rate);
     statsCpu_ = 0.0;
     statsFrames_ = 0;
     statsWorstFrame_ = 0.0;
