@@ -249,6 +249,8 @@ private:
     int fpsCap_ = 0;
     std::uint64_t nextFrameNs_ = 0;
     std::uint64_t lastWakeNs_ = 0; // display-link pacing: when the last frame was woken
+    std::uint64_t targetVblankNs_ = 0;     // display-link pacing: the vblank this frame is aimed at (0 = none)
+    std::uint64_t prevTargetVblankNs_ = 0; // the previous frame's, for the frame time step
     double refreshMs_ = 1000.0 / 60.0; // the window's display, refreshed every second
 
     // Window-title stats.

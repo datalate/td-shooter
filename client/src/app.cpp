@@ -590,6 +590,7 @@ SDL_AppResult App::iterate() {
         const std::uint64_t now = SDL_GetPerformanceCounter();
         const double dt = std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
         lastCounter_ = now;
+        prevTargetVblankNs_ = 0;
         if (mode_ == Mode::Game) {
             PlayerInput idle;
             idle.weapon = selectedWeapon_;
@@ -616,9 +617,14 @@ SDL_AppResult App::iterate() {
     // The frame clock ticks when the frame starts (after the pacing/vsync wait),
     // not after the event pump: macOS's pump time varies by several ms from frame
     // to frame, which would make the steps uneven while frames are shown evenly.
-    const double frameSeconds =
-        std::min(static_cast<double>(waited - lastCounter_) / perfFreq_, kMaxFrameSeconds);
+    double frameSeconds = std::min(static_cast<double>(waited - lastCounter_) / perfFreq_, kMaxFrameSeconds);
     lastCounter_ = waited;
+    // With display-link pacing every frame is aimed at a known vblank, so step by
+    // the time between those vblanks (when the frames are shown) rather than by
+    // when the acquire happened to return, which wanders by a few ms on macOS.
+    if (targetVblankNs_ != 0 && prevTargetVblankNs_ != 0 && targetVblankNs_ > prevTargetVblankNs_)
+        frameSeconds = std::min(static_cast<double>(targetVblankNs_ - prevTargetVblankNs_) / 1e9, kMaxFrameSeconds);
+    prevTargetVblankNs_ = targetVblankNs_;
 
     if (mode_ != Mode::Game) {
         fireBlocked_ = true;
@@ -1268,6 +1274,7 @@ void App::applyPendingVsync() {
 
 void App::paceFrame() noexcept {
     paceRequestedNs_ = 0;
+    targetVblankNs_ = 0;
     const std::uint64_t now = SDL_GetTicksNS();
     const std::uint64_t capPeriod =
         fpsCap_ > 0 ? std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(fpsCap_) : 0;
@@ -1300,6 +1307,7 @@ void App::paceFrame() noexcept {
             SDL_DelayPrecise(paceRequestedNs_);
         }
         lastWakeNs_ = wake;
+        targetVblankNs_ = wake + lead;
         return;
     }
     lastWakeNs_ = 0;
