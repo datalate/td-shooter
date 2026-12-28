@@ -110,7 +110,7 @@ App::~App() { endSession(); }
 bool App::init(int argc, char* argv[]) {
     if (!parseArgs(argc, argv)) return false;
     SDL_SetAppMetadata("TD Shooter", "0.1.0", "td-shooter");
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
         return false;
     }
@@ -408,6 +408,7 @@ Vec2 App::listenerPos() const noexcept {
 
 SDL_AppResult App::handleEvent(const SDL_Event& event) {
     if (event.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    countEvent(event.type);
     // Global keys, in the menu and in game.
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         if (event.key.key == SDLK_F11) {
@@ -1270,6 +1271,16 @@ void App::applyPendingVsync() {
     gpu_.setVsync(menu_.vsync());
 }
 
+void App::countEvent(std::uint32_t type) noexcept {
+    auto bump = [](std::uint16_t& n) { if (n != UINT16_MAX) ++n; };
+    if (type == SDL_EVENT_MOUSE_MOTION) bump(eventCounts_.motion);
+    else if (type == SDL_EVENT_KEY_DOWN || type == SDL_EVENT_KEY_UP) bump(eventCounts_.key);
+    else if (type == SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDL_EVENT_MOUSE_BUTTON_UP) bump(eventCounts_.button);
+    else if (type == SDL_EVENT_MOUSE_WHEEL) bump(eventCounts_.wheel);
+    else if (type >= SDL_EVENT_WINDOW_FIRST && type <= SDL_EVENT_WINDOW_LAST) bump(eventCounts_.window);
+    else bump(eventCounts_.other);
+}
+
 void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2, std::uint64_t t3) {
     const auto ms = [this](std::uint64_t a, std::uint64_t b) {
         return static_cast<float>(static_cast<double>(b - a) * 1000.0 / perfFreq_);
@@ -1282,11 +1293,16 @@ void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, s
     prevFrameEnd_ = t3;
     frameTimeHead_ = (frameTimeHead_ + 1) % frameTimings_.size();
 
-    // A frame that took over 1.5 refreshes missed at least one.
-    if (debugLog_ && f.total() > 1.5f * static_cast<float>(refreshMs_))
-        SDL_Log("debug: slow frame %.2f ms (refresh %.2f ms): wait %.2f events %.2f work %.2f outside %.2f",
+    // A frame that took over 1.5 refreshes missed at least one; a 2 ms event pump is
+    // logged even when the frame still made it (it eats into the budget).
+    if (debugLog_ && (f.total() > 1.5f * static_cast<float>(refreshMs_) || f.events > 2.0f))
+        SDL_Log("debug: slow frame %.2f ms (refresh %.2f ms): wait %.2f events %.2f work %.2f outside %.2f"
+                " | events: motion %u key %u button %u wheel %u window %u other %u",
                 static_cast<double>(f.total()), refreshMs_, static_cast<double>(f.wait),
-                static_cast<double>(f.events), static_cast<double>(f.work), static_cast<double>(f.outside));
+                static_cast<double>(f.events), static_cast<double>(f.work), static_cast<double>(f.outside),
+                unsigned{eventCounts_.motion}, unsigned{eventCounts_.key}, unsigned{eventCounts_.button},
+                unsigned{eventCounts_.wheel}, unsigned{eventCounts_.window}, unsigned{eventCounts_.other});
+    eventCounts_ = {};
     updateFrameStats(frameSeconds, static_cast<double>(f.work) / 1000.0);
 }
 

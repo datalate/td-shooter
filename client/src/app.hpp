@@ -132,6 +132,7 @@ private:
     void updateFrameStats(double frameSeconds, double cpuSeconds);
     // Records one iterate(): t0 start, t1 after beginFrame, t2 after events,
     // t3 end. Also feeds updateFrameStats.
+    void countEvent(std::uint32_t type) noexcept;
     void recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2, std::uint64_t t3);
     // Applies a vsync change from the options menu. Swapchain parameters may only
     // change between frames (not while beginFrame() holds a swapchain image).
@@ -241,6 +242,10 @@ private:
     std::array<FrameTiming, 240> frameTimings_{};
     std::size_t frameTimeHead_ = 0;
     std::uint64_t prevFrameEnd_ = 0;
+    // Events handled since the last recordFrame() (--debug slow-frame log).
+    struct EventCounts {
+        std::uint16_t motion = 0, key = 0, button = 0, wheel = 0, window = 0, other = 0;
+    } eventCounts_;
     double refreshMs_ = 1000.0 / 60.0; // the window's display, refreshed every second
 
     // Window-title stats.
