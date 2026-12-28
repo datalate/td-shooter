@@ -125,6 +125,7 @@ bool App::init(int argc, char* argv[]) {
                 highDpi_ ? "high dpi" : "low dpi", pw, ph);
     }
     if (!renderer_.init(gpu_, kVirtualW, kVirtualH)) return false;
+    renderer_.setBareFrames(bareFrames_);
 
     audio_.init(); // optional: the game runs silent without an audio device
     vfx_.init(4096);
@@ -173,11 +174,13 @@ bool App::parseArgs(int argc, char* argv[]) {
             framesInFlight_ = value[0] - '0';
         } else if (arg == "--low-dpi") {
             highDpi_ = false;
+        } else if (arg == "--bare-frames") {
+            bareFrames_ = true;
         } else if (arg.starts_with("-psn")) {
             // macOS Finder launch argument.
         } else {
             SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug] "
-                    "[--frames-in-flight 1|2|3] [--low-dpi]");
+                    "[--frames-in-flight 1|2|3] [--low-dpi] [--bare-frames]");
             return false;
         }
     }

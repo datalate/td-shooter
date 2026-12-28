@@ -168,6 +168,7 @@ private:
     std::string cliName_;                // --name
     int framesInFlight_ = 2;             // --frames-in-flight (experimental)
     bool highDpi_ = true;                // --low-dpi turns it off (experimental)
+    bool bareFrames_ = false;            // --bare-frames: present empty frames (diagnostic)
 
     // Current session.
     bool online_ = false;

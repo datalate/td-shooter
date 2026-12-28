@@ -54,6 +54,8 @@ public:
     // With fog disabled everything counts as visible.
     TriangleBatch& visibility() noexcept { return visibility_; }
     void setFogEnabled(bool on) noexcept { fogEnabled_ = on; }
+    // Diagnostic: render() only clears and presents the swapchain (no GPU work).
+    void setBareFrames(bool on) noexcept { bareFrames_ = on; }
 
     // Layer::Focus is rendered on its own low-res grid, offset so that a sprite
     // drawn at roundVec(p) lands exactly at the world point `p` on screen. With
@@ -91,6 +93,7 @@ private:
     PipelineHandle fillPipeline_; // visibility triangles -> mask
     PipelineHandle presentPipeline_;
     bool fogEnabled_ = false;
+    bool bareFrames_ = false;
     // The open frame between beginFrame() and render().
     SDL_GPUCommandBuffer* frameCmd_ = nullptr;
     SDL_GPUTexture* frameSwapchain_ = nullptr;
