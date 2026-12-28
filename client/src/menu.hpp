@@ -16,14 +16,15 @@
 
 namespace td {
 
-// Main menu: missions (mission select), survival (endless waves), or
-// multiplayer with an address (host[:port]) and name field. Event-driven; draws
-// on the UI layer in virtual pixels. Remembers the last address and name and the
-// completed missions in a small prefs file.
+// Main menu: missions (mission select), survival (endless waves),
+// multiplayer with an address (host[:port]) and name field, or options (master
+// volume). Event-driven; draws
+// on the UI layer in virtual pixels. Remembers the last address and name, the
+// volume and the completed missions in a small prefs file.
 class Menu {
 public:
-    enum class Action : std::uint8_t { None, StartMission, SinglePlayer, Connect, Quit };
-    enum class Screen : std::uint8_t { Main, Missions, Multiplayer };
+    enum class Action : std::uint8_t { None, StartMission, SinglePlayer, Connect, VolumeChanged, Quit };
+    enum class Screen : std::uint8_t { Main, Missions, Multiplayer, Options };
 
     struct MissionEntry {
         std::string id;
@@ -58,8 +59,15 @@ public:
     // Valid after Action::Connect.
     const Endpoint& endpoint() const noexcept { return endpoint_; }
     std::string_view name() const noexcept { return name_.view(); }
+    // Master volume, 0..kMaxVolume percent (Action::VolumeChanged when it changes).
+    static constexpr int kMaxVolume = 100;
+    static constexpr int kVolumeStep = 5;
+    int volume() const noexcept { return volume_; }
+    float volumeGain() const noexcept { return static_cast<float>(volume_) / static_cast<float>(kMaxVolume); }
+    // The volume slider is being dragged (skip the sample sound until it ends).
+    bool draggingVolume() const noexcept { return dragging_; }
 
-    // Writes the current address, name and completed missions to the prefs file.
+    // Writes the current address, name, volume and completed missions to the prefs file.
     void savePrefs() const;
 
 private:
@@ -83,11 +91,21 @@ private:
     // Main: 0 missions, 1 survival, 2 multiplayer, 3 quit.
     // Missions: 0..n-1 the missions, n back.
     // Multiplayer: 0 address, 1 name, 2 connect, 3 back.
+    // Options: 0 volume slider, 1 back.
+    static constexpr std::size_t kMainItems = 5; // missions, survival, multiplayer, options, quit
+    static constexpr std::size_t kMainOptions = 3;
     static constexpr std::size_t kMaxItems = kMaxMissions + 1;
     std::size_t missionCount() const noexcept { return std::min(missions_.size(), kMaxMissions); }
     std::size_t itemCount() const noexcept {
-        return screen_ == Screen::Missions ? missionCount() + 1 : 4;
+        switch (screen_) {
+        case Screen::Main: return kMainItems;
+        case Screen::Missions: return missionCount() + 1;
+        case Screen::Multiplayer: return 4;
+        case Screen::Options: return 2;
+        }
+        return 0;
     }
+    bool isSlider(std::size_t item) const noexcept { return screen_ == Screen::Options && item == 0; }
     bool isField(std::size_t item) const noexcept { return screen_ == Screen::Multiplayer && item < 2; }
     std::array<Rect, kMaxItems> layout(Vec2 view) const noexcept;
     int hit(Vec2 mouse, Vec2 view) const noexcept;
@@ -96,6 +114,12 @@ private:
     Action tryConnect();
     void typeText(std::string_view text) noexcept;
     void showScreen(Screen screen);
+    // Back to the main menu with the button that led to the current screen focused.
+    void backToMain();
+    // Sets the volume; Action::VolumeChanged if it changed.
+    Action setVolume(int percent) noexcept;
+    // Volume from a cursor x over the slider bar.
+    Action setVolumeAt(float mouseX, Vec2 view) noexcept;
 
     Screen screen_ = Screen::Main;
     std::size_t focus_ = 0;
@@ -110,6 +134,8 @@ private:
     std::size_t missionIndex_ = 0;
     Endpoint endpoint_;
     SDL_Window* window_ = nullptr;
+    int volume_ = 80;
+    bool dragging_ = false; // LMB held on the volume slider
     float time_ = 0.0f;
 };
 

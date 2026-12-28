@@ -5,6 +5,7 @@
 #include "ui_style.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -18,6 +19,9 @@ constexpr float kFieldW = 200.0f;
 constexpr float kFieldH = 13.0f;
 constexpr float kFieldPad = 4.0f;
 constexpr float kButtonH = 18.0f;
+constexpr float kSliderW = 200.0f;
+constexpr float kSliderH = 13.0f;
+constexpr float kSliderY = 110.0f;
 constexpr gpu::Color kBackdrop{10, 6, 14, 150};
 constexpr gpu::Color kFieldBg{0, 0, 0, 150};
 constexpr gpu::Color kHighlight{226, 190, 96, 36};
@@ -70,6 +74,12 @@ void Menu::init(std::string_view defaultName, std::string_view cliName) {
                 if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
                 if (line.starts_with("address=")) address = line.substr(8);
                 else if (line.starts_with("name=")) savedName_ = line.substr(5);
+                else if (line.starts_with("volume=")) {
+                    const std::string_view v = line.substr(7);
+                    int percent = 0;
+                    if (std::from_chars(v.data(), v.data() + v.size(), percent).ec == std::errc{})
+                        volume_ = std::clamp(percent, 0, kMaxVolume);
+                }
                 else if (line.starts_with("completed=")) {
                     std::string_view ids = line.substr(10);
                     while (!ids.empty()) {
@@ -96,6 +106,8 @@ void Menu::savePrefs() const {
     text += address_.view();
     text += "\nname=";
     text += name;
+    text += "\nvolume=";
+    text += std::to_string(volume_);
     text += "\ncompleted=";
     for (std::size_t i = 0; i < completed_.size(); ++i) {
         if (i > 0) text += ',';
@@ -116,12 +128,33 @@ void Menu::close(SDL_Window* window) {
 }
 
 void Menu::showScreen(Screen screen) {
+    if (screen_ == Screen::Options && screen != Screen::Options) savePrefs();
     screen_ = screen;
     focus_ = 0;
+    dragging_ = false;
     error_.clear();
     if (window_ == nullptr) return;
     if (screen == Screen::Multiplayer) SDL_StartTextInput(window_);
     else if (SDL_TextInputActive(window_)) SDL_StopTextInput(window_);
+}
+
+void Menu::backToMain() {
+    const Screen from = screen_;
+    showScreen(Screen::Main);
+    focus_ = from == Screen::Missions ? 0 : from == Screen::Multiplayer ? 2 : kMainOptions;
+}
+
+Menu::Action Menu::setVolume(int percent) noexcept {
+    percent = std::clamp(percent, 0, kMaxVolume);
+    if (percent == volume_) return Action::None;
+    volume_ = percent;
+    return Action::VolumeChanged;
+}
+
+Menu::Action Menu::setVolumeAt(float mouseX, Vec2 view) noexcept {
+    const Rect bar = layout(view)[0];
+    const float t = std::clamp((mouseX - bar.pos.x) / bar.size.x, 0.0f, 1.0f);
+    return setVolume(static_cast<int>(std::lround(t * static_cast<float>(kMaxVolume))));
 }
 
 void Menu::setError(std::string_view text) { error_.assign(text); }
@@ -142,13 +175,16 @@ std::array<Menu::Rect, Menu::kMaxItems> Menu::layout(Vec2 view) const noexcept {
     const float cx = std::floor(view.x * 0.5f);
     std::array<Rect, kMaxItems> r{};
     if (screen_ == Screen::Main) {
-        for (std::size_t i = 0; i < 4; ++i)
+        for (std::size_t i = 0; i < kMainItems; ++i)
             r[i] = {{cx - 80.0f, 100.0f + static_cast<float>(i) * 22.0f}, {160.0f, kButtonH}};
     } else if (screen_ == Screen::Missions) {
         const std::size_t n = missionCount();
         for (std::size_t i = 0; i < n; ++i)
             r[i] = {{cx - 120.0f, 92.0f + static_cast<float>(i) * 20.0f}, {240.0f, kButtonH}};
         r[n] = {{cx - 60.0f, 92.0f + static_cast<float>(n) * 20.0f + 44.0f}, {120.0f, kButtonH}};
+    } else if (screen_ == Screen::Options) {
+        r[0] = {{cx - kSliderW * 0.5f, kSliderY}, {kSliderW, kSliderH}};
+        r[1] = {{cx - 60.0f, 150.0f}, {120.0f, kButtonH}};
     } else {
         const float x = cx - kFieldW * 0.5f;
         r[0] = {{x, 100.0f}, {kFieldW, kFieldH}};
@@ -197,9 +233,16 @@ Menu::Action Menu::activate(std::size_t item) {
         case 2:
             showScreen(Screen::Multiplayer);
             return Action::None;
+        case kMainOptions:
+            showScreen(Screen::Options);
+            return Action::None;
         default:
             return Action::Quit;
         }
+    }
+    if (screen_ == Screen::Options) {
+        if (item == 1) backToMain();
+        return Action::None; // Enter on the slider does nothing
     }
     if (screen_ == Screen::Missions) {
         if (item < missionCount()) {
@@ -215,8 +258,7 @@ Menu::Action Menu::activate(std::size_t item) {
     case 2:
         return tryConnect(); // Enter in a field connects too
     default:
-        showScreen(Screen::Main);
-        focus_ = 2;
+        backToMain();
         return Action::None;
     }
 }
@@ -238,6 +280,7 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
         // Hovering a button takes the keyboard focus, unless a field is being typed in.
+        if (dragging_) return setVolumeAt(mouseVirtual.x, view);
         if (const int h = hit(mouseVirtual, view); h >= 0 && !isField(focus_) && !isField(static_cast<std::size_t>(h)))
             focus_ = static_cast<std::size_t>(h);
         break;
@@ -245,9 +288,24 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
         if (event.button.button != SDL_BUTTON_LEFT) break;
         if (const int h = hit(mouseVirtual, view); h >= 0) {
             const auto item = static_cast<std::size_t>(h);
+            if (isSlider(item)) {
+                focus_ = item;
+                dragging_ = true;
+                return setVolumeAt(mouseVirtual.x, view);
+            }
             if (isField(item)) focus_ = item;
             else return activate(item);
         }
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (event.button.button == SDL_BUTTON_LEFT && dragging_) {
+            dragging_ = false;
+            return Action::VolumeChanged; // the drag's final level (plays the sample once)
+        }
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (screen_ == Screen::Options && event.wheel.integer_y != 0)
+            return setVolume(volume_ + event.wheel.integer_y * kVolumeStep);
         break;
     case SDL_EVENT_TEXT_INPUT:
         if (event.text.text != nullptr) typeText(event.text.text);
@@ -257,11 +315,15 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
         case SDLK_ESCAPE:
             if (event.key.repeat) break;
             if (screen_ == Screen::Main) return Action::Quit;
-            {
-                const std::size_t from = screen_ == Screen::Missions ? 0 : 2;
-                showScreen(Screen::Main);
-                focus_ = from;
-            }
+            backToMain();
+            break;
+        case SDLK_LEFT:
+        case SDLK_A:
+            if (isSlider(focus_)) return setVolume(volume_ - kVolumeStep);
+            break;
+        case SDLK_RIGHT:
+        case SDLK_D:
+            if (isSlider(focus_)) return setVolume(volume_ + kVolumeStep);
             break;
         case SDLK_UP:
             focus_ = (focus_ + n - 1) % n;
@@ -327,7 +389,8 @@ void Menu::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         button(0, "MISSIONS");
         button(1, "SURVIVAL");
         button(2, "MULTIPLAYER");
-        button(3, "QUIT");
+        button(kMainOptions, "OPTIONS");
+        button(4, "QUIT");
         ui::drawTextCentered(batch, atlas, "ENTER SELECT    ESC QUIT", cx, view.y - 14.0f, ui::kTextDim);
     } else if (screen_ == Screen::Missions) {
         ui::drawTextCentered(batch, atlas, "MISSIONS", cx, 78.0f, ui::kTextDim);
@@ -354,6 +417,24 @@ void Menu::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
             ui::drawTextCentered(batch, atlas, missions_[shown].description, cx,
                                  92.0f + static_cast<float>(n) * 20.0f + 14.0f, ui::kTextDim);
         ui::drawTextCentered(batch, atlas, "ENTER START    ESC BACK", cx, view.y - 14.0f, ui::kTextDim);
+    } else if (screen_ == Screen::Options) {
+        ui::drawTextCentered(batch, atlas, "OPTIONS", cx, 78.0f, ui::kTextDim);
+        const Rect& r = rects[0];
+        const bool hl = highlighted(0) || dragging_;
+        ui::drawText(batch, atlas, "MASTER VOLUME", {r.pos.x, r.pos.y - 8.0f}, hl ? ui::kAccent : ui::kTextDim);
+        std::array<char, 8> buf{};
+        const auto res = std::format_to_n(buf.data(), buf.size(), "{}%", volume_);
+        const std::string_view pct{buf.data(), static_cast<std::size_t>(res.out - buf.data())};
+        ui::drawText(batch, atlas, pct, {r.pos.x + r.size.x - ui::textWidth(pct), r.pos.y - 8.0f}, ui::kText);
+        batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kFieldBg);
+        const float inner = r.size.x - 4.0f;
+        const float fill = std::round(inner * volumeGain());
+        if (fill > 0.0f)
+            batch.drawRect(gpu::Layer::Ui, atlas, {r.pos.x + 2.0f, r.pos.y + 2.0f}, {fill, r.size.y - 4.0f},
+                           hl ? ui::kAccent : ui::kText);
+        outline(batch, atlas, r.pos, r.size, hl ? ui::kAccent : ui::kTextDim);
+        button(1, "BACK");
+        ui::drawTextCentered(batch, atlas, "LEFT/RIGHT OR DRAG ADJUST    ESC BACK", cx, view.y - 14.0f, ui::kTextDim);
     } else {
         ui::drawTextCentered(batch, atlas, "MULTIPLAYER", cx, 78.0f, ui::kTextDim);
         const auto field = [&](std::size_t i, std::string_view label, std::string_view text,

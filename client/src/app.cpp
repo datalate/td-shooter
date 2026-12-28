@@ -132,6 +132,7 @@ bool App::init(int argc, char* argv[]) {
     if (const char* user = SDL_getenv("USER")) defaultName = user;
     else if (const char* username = SDL_getenv("USERNAME")) defaultName = username;
     menu_.init(defaultName, cliName_);
+    audio_.setMasterGain(menu_.volumeGain());
     loadMissions();
     if (cliConnect_) startOnline(*cliConnect_);
     else returnToMenu(Menu::Screen::Main);
@@ -412,6 +413,10 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
         case Menu::Action::StartMission: startMission(menu_.missionIndex()); break;
         case Menu::Action::SinglePlayer: startSinglePlayer(); break;
         case Menu::Action::Connect: startOnline(menu_.endpoint()); break;
+        case Menu::Action::VolumeChanged:
+            audio_.setMasterGain(menu_.volumeGain());
+            if (!menu_.draggingVolume()) audio_.play(Sound::ReloadEnd, 0.7f); // a sample at the new level
+            break;
         case Menu::Action::Quit: return SDL_APP_SUCCESS;
         case Menu::Action::None: break;
         }
