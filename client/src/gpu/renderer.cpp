@@ -172,6 +172,7 @@ Vec2 Renderer::windowToVirtual(Vec2 windowPos) const noexcept {
 }
 
 void Renderer::render() {
+    acquireWaitSeconds_ = 0.0;
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
     if (!cmd) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_AcquireGPUCommandBuffer: %s", SDL_GetError());
@@ -180,8 +181,13 @@ void Renderer::render() {
 
     SDL_GPUTexture* swapchain = nullptr;
     Uint32 swapW = 0, swapH = 0;
-    // Non-blocking: waitForFrame() already waited.
-    if (!SDL_AcquireGPUSwapchainTexture(cmd, gpu_->window(), &swapchain, &swapW, &swapH)) {
+    // waitForFrame() already waited for a frame-in-flight slot, but on Metal this
+    // still blocks until the layer has a free drawable (the vsync wait), so time it.
+    const Uint64 acquireStart = SDL_GetPerformanceCounter();
+    const bool acquired = SDL_AcquireGPUSwapchainTexture(cmd, gpu_->window(), &swapchain, &swapW, &swapH);
+    acquireWaitSeconds_ = static_cast<double>(SDL_GetPerformanceCounter() - acquireStart) /
+                          static_cast<double>(SDL_GetPerformanceFrequency());
+    if (!acquired) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Acquire swapchain: %s", SDL_GetError());
         SDL_CancelGPUCommandBuffer(cmd);
         return;

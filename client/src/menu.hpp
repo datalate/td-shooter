@@ -18,12 +18,12 @@ namespace td {
 
 // Main menu: missions (mission select), survival (endless waves),
 // multiplayer with an address (host[:port]) and name field, or options (master
-// volume). Event-driven; draws
-// on the UI layer in virtual pixels. Remembers the last address and name, the
-// volume and the completed missions in a small prefs file.
+// volume, vsync). Event-driven; draws on the UI layer in virtual pixels.
+// Remembers the last address and name, the volume, vsync and the completed
+// missions in a small prefs file.
 class Menu {
 public:
-    enum class Action : std::uint8_t { None, StartMission, SinglePlayer, Connect, VolumeChanged, Quit };
+    enum class Action : std::uint8_t { None, StartMission, SinglePlayer, Connect, VolumeChanged, VsyncChanged, Quit };
     enum class Screen : std::uint8_t { Main, Missions, Multiplayer, Options };
 
     struct MissionEntry {
@@ -66,8 +66,10 @@ public:
     float volumeGain() const noexcept { return static_cast<float>(volume_) / static_cast<float>(kMaxVolume); }
     // The volume slider is being dragged (skip the sample sound until it ends).
     bool draggingVolume() const noexcept { return dragging_; }
+    // Vsync on/off (Action::VsyncChanged when toggled). Default on.
+    bool vsync() const noexcept { return vsync_; }
 
-    // Writes the current address, name, volume and completed missions to the prefs file.
+    // Writes the current address, name, volume, vsync and completed missions to the prefs file.
     void savePrefs() const;
 
 private:
@@ -91,7 +93,7 @@ private:
     // Main: 0 missions, 1 survival, 2 multiplayer, 3 quit.
     // Missions: 0..n-1 the missions, n back.
     // Multiplayer: 0 address, 1 name, 2 connect, 3 back.
-    // Options: 0 volume slider, 1 back.
+    // Options: 0 volume slider, 1 vsync toggle, 2 back.
     static constexpr std::size_t kMainItems = 5; // missions, survival, multiplayer, options, quit
     static constexpr std::size_t kMainOptions = 3;
     static constexpr std::size_t kMaxItems = kMaxMissions + 1;
@@ -101,12 +103,13 @@ private:
         case Screen::Main: return kMainItems;
         case Screen::Missions: return missionCount() + 1;
         case Screen::Multiplayer: return 4;
-        case Screen::Options: return 2;
+        case Screen::Options: return 3;
         }
         return 0;
     }
     bool isSlider(std::size_t item) const noexcept { return screen_ == Screen::Options && item == 0; }
     bool isField(std::size_t item) const noexcept { return screen_ == Screen::Multiplayer && item < 2; }
+    bool isVsyncToggle(std::size_t item) const noexcept { return screen_ == Screen::Options && item == 1; }
     std::array<Rect, kMaxItems> layout(Vec2 view) const noexcept;
     int hit(Vec2 mouse, Vec2 view) const noexcept;
 
@@ -136,6 +139,7 @@ private:
     SDL_Window* window_ = nullptr;
     int volume_ = 80;
     bool dragging_ = false; // LMB held on the volume slider
+    bool vsync_ = true;
     float time_ = 0.0f;
 };
 

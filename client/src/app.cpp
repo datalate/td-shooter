@@ -133,6 +133,7 @@ bool App::init(int argc, char* argv[]) {
     else if (const char* username = SDL_getenv("USERNAME")) defaultName = username;
     menu_.init(defaultName, cliName_);
     audio_.setMasterGain(menu_.volumeGain());
+    if (!menu_.vsync()) gpu_.setVsync(false); // GpuDevice starts with vsync on
     loadMissions();
     if (cliConnect_) startOnline(*cliConnect_);
     else returnToMenu(Menu::Screen::Main);
@@ -392,10 +393,6 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
     if (event.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     // Global keys, in the menu and in game.
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
-        if (event.key.key == SDLK_F2) {
-            gpu_.setVsync(!gpu_.vsync());
-            return SDL_APP_CONTINUE;
-        }
         if (event.key.key == SDLK_F11) {
             const bool fs = (SDL_GetWindowFlags(gpu_.window()) & SDL_WINDOW_FULLSCREEN) != 0;
             SDL_SetWindowFullscreen(gpu_.window(), !fs);
@@ -417,6 +414,7 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
             audio_.setMasterGain(menu_.volumeGain());
             if (!menu_.draggingVolume()) audio_.play(Sound::ReloadEnd, 0.7f); // a sample at the new level
             break;
+        case Menu::Action::VsyncChanged: gpu_.setVsync(menu_.vsync()); break;
         case Menu::Action::Quit: return SDL_APP_SUCCESS;
         case Menu::Action::None: break;
         }
@@ -610,7 +608,8 @@ SDL_AppResult App::iterate() {
         fireBlocked_ = true;
         iterateMenu(frameSeconds);
         renderer_.render();
-        updateFrameStats(frameSeconds, static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_);
+        updateFrameStats(frameSeconds, static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_ -
+                                           renderer_.lastAcquireWaitSeconds());
         return SDL_APP_CONTINUE;
     }
 
@@ -674,7 +673,9 @@ SDL_AppResult App::iterate() {
     buildFrame(in, net_->predictionAlpha(), dt);
     renderer_.render();
 
-    const double cpuSeconds = static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_;
+    // Our own work only: the swapchain acquire can block on vsync (Metal).
+    const double cpuSeconds =
+        static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_ - renderer_.lastAcquireWaitSeconds();
     updateFrameStats(frameSeconds, cpuSeconds);
     return SDL_APP_CONTINUE;
 }

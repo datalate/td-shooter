@@ -57,6 +57,11 @@ public:
     // Uploads the batch, renders all passes and submits.
     void render();
 
+    // Seconds the last render() spent blocked acquiring the swapchain image.
+    // On Metal that's where the vsync wait lands (nextDrawable blocks), so frame
+    // CPU stats subtract it to measure only our own work.
+    double lastAcquireWaitSeconds() const noexcept { return acquireWaitSeconds_; }
+
 private:
     bool createSceneTargets();
     bool createPipelines();
@@ -82,6 +87,7 @@ private:
     PipelineHandle fillPipeline_; // visibility triangles -> mask
     PipelineHandle presentPipeline_;
     bool fogEnabled_ = false;
+    double acquireWaitSeconds_ = 0.0;
     Vec2 focus_{};
     Letterbox letterbox_;
     SDL_FColor clearColor_{0.04f, 0.04f, 0.04f, 1.0f};

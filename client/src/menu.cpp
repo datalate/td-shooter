@@ -80,6 +80,7 @@ void Menu::init(std::string_view defaultName, std::string_view cliName) {
                     if (std::from_chars(v.data(), v.data() + v.size(), percent).ec == std::errc{})
                         volume_ = std::clamp(percent, 0, kMaxVolume);
                 }
+                else if (line.starts_with("vsync=")) vsync_ = line.substr(6) != "0";
                 else if (line.starts_with("completed=")) {
                     std::string_view ids = line.substr(10);
                     while (!ids.empty()) {
@@ -108,6 +109,8 @@ void Menu::savePrefs() const {
     text += name;
     text += "\nvolume=";
     text += std::to_string(volume_);
+    text += "\nvsync=";
+    text += vsync_ ? '1' : '0';
     text += "\ncompleted=";
     for (std::size_t i = 0; i < completed_.size(); ++i) {
         if (i > 0) text += ',';
@@ -184,7 +187,8 @@ std::array<Menu::Rect, Menu::kMaxItems> Menu::layout(Vec2 view) const noexcept {
         r[n] = {{cx - 60.0f, 92.0f + static_cast<float>(n) * 20.0f + 44.0f}, {120.0f, kButtonH}};
     } else if (screen_ == Screen::Options) {
         r[0] = {{cx - kSliderW * 0.5f, kSliderY}, {kSliderW, kSliderH}};
-        r[1] = {{cx - 60.0f, 150.0f}, {120.0f, kButtonH}};
+        r[1] = {{cx - 80.0f, 138.0f}, {160.0f, kButtonH}};
+        r[2] = {{cx - 60.0f, 170.0f}, {120.0f, kButtonH}};
     } else {
         const float x = cx - kFieldW * 0.5f;
         r[0] = {{x, 100.0f}, {kFieldW, kFieldH}};
@@ -241,7 +245,11 @@ Menu::Action Menu::activate(std::size_t item) {
         }
     }
     if (screen_ == Screen::Options) {
-        if (item == 1) backToMain();
+        if (item == 1) {
+            vsync_ = !vsync_;
+            return Action::VsyncChanged;
+        }
+        if (item == 2) backToMain();
         return Action::None; // Enter on the slider does nothing
     }
     if (screen_ == Screen::Missions) {
@@ -320,10 +328,12 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
         case SDLK_LEFT:
         case SDLK_A:
             if (isSlider(focus_)) return setVolume(volume_ - kVolumeStep);
+            if (isVsyncToggle(focus_)) return activate(focus_);
             break;
         case SDLK_RIGHT:
         case SDLK_D:
             if (isSlider(focus_)) return setVolume(volume_ + kVolumeStep);
+            if (isVsyncToggle(focus_)) return activate(focus_);
             break;
         case SDLK_UP:
             focus_ = (focus_ + n - 1) % n;
@@ -433,8 +443,10 @@ void Menu::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
             batch.drawRect(gpu::Layer::Ui, atlas, {r.pos.x + 2.0f, r.pos.y + 2.0f}, {fill, r.size.y - 4.0f},
                            hl ? ui::kAccent : ui::kText);
         outline(batch, atlas, r.pos, r.size, hl ? ui::kAccent : ui::kTextDim);
-        button(1, "BACK");
-        ui::drawTextCentered(batch, atlas, "LEFT/RIGHT OR DRAG ADJUST    ESC BACK", cx, view.y - 14.0f, ui::kTextDim);
+        button(1, vsync_ ? "VSYNC: ON" : "VSYNC: OFF");
+        button(2, "BACK");
+        ui::drawTextCentered(batch, atlas, "LEFT/RIGHT ADJUST    ENTER TOGGLE    ESC BACK", cx, view.y - 14.0f,
+                             ui::kTextDim);
     } else {
         ui::drawTextCentered(batch, atlas, "MULTIPLAYER", cx, 78.0f, ui::kTextDim);
         const auto field = [&](std::size_t i, std::string_view label, std::string_view text,
