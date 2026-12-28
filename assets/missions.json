@@ -199,6 +199,143 @@
           ]
         }
       ]
+    },
+    {
+      "id": "blacksite",
+      "name": "BLACKSITE",
+      "description": "Infiltrate an enemy base through the storm drains. Tight corridors, no way around: clear every room.",
+      "start": {
+        "money": 300,
+        "hp": 100,
+        "weapons": [
+          "glock"
+        ],
+        "reserve": {
+          "9mm": 34
+        }
+      },
+      "stages": [
+        {
+          "name": "STORM DRAIN",
+          "map": "maps/m3_s1.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "PUMP STATION",
+          "map": "maps/m3_s2.tmj",
+          "random": [
+            {
+              "enemy": "rusher",
+              "count": 1
+            },
+            {
+              "enemy": "gunman",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "LOADING BAY",
+          "map": "maps/m3_s3.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 2
+            },
+            {
+              "enemy": "rusher",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "SECURITY WING",
+          "map": "maps/m3_s4.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 2
+            },
+            {
+              "enemy": "rusher",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "CELL BLOCK",
+          "map": "maps/m3_s5.tmj",
+          "random": [
+            {
+              "enemy": "rusher",
+              "count": 2
+            },
+            {
+              "enemy": "gunman",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "LABORATORIES",
+          "map": "maps/m3_s6.tmj",
+          "random": [
+            {
+              "enemy": "rusher",
+              "count": 2
+            },
+            {
+              "enemy": "thug",
+              "count": 1
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "SERVER HALL",
+          "map": "maps/m3_s7.tmj",
+          "random": [
+            {
+              "enemy": "rusher",
+              "count": 2
+            },
+            {
+              "enemy": "thug",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "COMMAND CENTER",
+          "map": "maps/m3_s8.tmj",
+          "random": [
+            {
+              "enemy": "rusher",
+              "count": 2
+            },
+            {
+              "enemy": "thug",
+              "count": 1
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -7,6 +7,8 @@ properties: enemy = grunt|rusher|heavy|shotgunner|gunman|thug, facing = degrees,
 string property item = medkit, ...). Random spawns per stage are listed in missions.json; the game puts
 them on reachable floor far from the player. Fails if an enemy is unreachable,
 inside a wall or too close to the player spawn, or a pickup is unreachable.
+Linear levels (BLACKSITE) also set Level.exit and must have no side areas off
+the spawn -> exit route (validate_linear).
 """
 import json
 import sys
@@ -18,6 +20,12 @@ from mapgen_common import MapBuilder, point
 ROOT = Path(__file__).resolve().parent.parent
 FACING = {"E": 0, "S": 90, "W": 180, "N": 270}
 MIN_ENEMY_DISTANCE = 10  # tiles of walking distance from the player spawn
+# Linear levels (Level.exit set): walking the shortest spawn -> exit path takes you
+# past every enemy. Every floor tile is in line of sight of the path within
+# MAX_PATH_SIGHT tiles and at most MAX_PATH_DETOUR tiles of walking off it, so there
+# are no side wings to miss (room corners and alcoves are fine).
+MAX_PATH_SIGHT = 10
+MAX_PATH_DETOUR = 12
 
 
 class Level:
@@ -31,6 +39,24 @@ class Level:
         self.random = []   # (type, count)
         self.pickups = []  # (item key, tx, ty); one-time in missions, so used sparingly
         self.random_pickups = []  # (item key, count): placed at stage load from the match seed
+        self.exit = None   # (tx, ty) end of a linear level; validation only, not exported
+
+    def fill(self):
+        """Make the whole map solid, to carve corridors and rooms out of."""
+        self.m.rect(0, 0, self.m.w - 1, self.m.h - 1)
+
+    def carve(self, x0, y0, x1, y1, indoor=True):
+        """Open an inclusive tile rect (room or corridor); indoor ones get indoor floor."""
+        self.m.rect(x0, y0, x1, y1, False)
+        if indoor:
+            self.m.rooms.append((x0, y0, x1, y1))
+
+    def hall(self, pts, width=3, indoor=True):
+        """Axis-aligned corridor through the centre-line waypoints pts."""
+        lo = -((width - 1) // 2)
+        hi = lo + width - 1
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            self.carve(min(ax, bx) + lo, min(ay, by) + lo, max(ax, bx) + hi, max(ay, by) + hi, indoor)
 
     def enemy(self, kind, tx, ty, face):
         self.enemies.append((kind, tx, ty, FACING[face]))
@@ -69,6 +95,49 @@ class Level:
                 sys.exit(f"{self.file}: pickup {item} at {tx},{ty} is unreachable or inside a wall")
         if not self.enemies and not self.random:
             sys.exit(f"{self.file}: no enemies")
+        if self.exit is not None:
+            self.validate_linear(dist)
+
+    def validate_linear(self, dist):
+        ex, ey = self.exit
+        if (ex, ey) not in dist:
+            sys.exit(f"{self.file}: exit {ex},{ey} is unreachable")
+        # The path: every tile on some shortest spawn -> exit route.
+        to_exit = {(ex, ey): 0}
+        q = deque([(ex, ey)])
+        while q:
+            x, y = q.popleft()
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in dist and n not in to_exit:
+                    to_exit[n] = to_exit[(x, y)] + 1
+                    q.append(n)
+        total = dist[(ex, ey)]
+        path = [t for t in dist if dist[t] + to_exit[t] == total]
+        off = {t: 0 for t in path}
+        q = deque(path)
+        while q:
+            x, y = q.popleft()
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in dist and n not in off:
+                    off[n] = off[(x, y)] + 1
+                    q.append(n)
+        far = max(off, key=off.get)
+        if off[far] > MAX_PATH_DETOUR:
+            sys.exit(f"{self.file}: {far} is {off[far]} tiles off the spawn->exit path (max {MAX_PATH_DETOUR})")
+        solid = self.m.solid
+
+        def clear(a, b):  # sampled line between tile centres
+            steps = int(max(abs(b[0] - a[0]), abs(b[1] - a[1])) * 4) + 1
+            for i in range(steps + 1):
+                t = i / steps
+                if solid[int(a[1] + 0.5 + (b[1] - a[1]) * t)][int(a[0] + 0.5 + (b[0] - a[0]) * t)]:
+                    return False
+            return True
+
+        r2 = MAX_PATH_SIGHT * MAX_PATH_SIGHT
+        for t in dist:
+            if not any((p[0] - t[0]) ** 2 + (p[1] - t[1]) ** 2 <= r2 and clear(p, t) for p in path):
+                sys.exit(f"{self.file}: {t} can't be seen from the spawn->exit path")
 
     def write(self):
         self.validate()
@@ -469,6 +538,292 @@ def command_bunker():
     return L
 
 
+# ---- Mission 3: BLACKSITE ---------------------------------------------------
+# Linear close quarters: each map is carved out of solid rock as one snake of
+# corridors and rooms from the spawn to the exit (validate_linear checks it).
+
+def storm_drain():
+    L = Level("STORM DRAIN", 52, 34, 301)
+    L.fill()
+    L.hall([(3, 3), (30, 3), (30, 14)], indoor=False)
+    L.carve(12, 5, 13, 7, indoor=False)  # culverts
+    L.carve(20, 5, 21, 7, indoor=False)
+    L.carve(24, 12, 40, 20, indoor=False)  # junction chamber
+    L.m.rect(28, 15, 29, 16)
+    L.m.rect(35, 15, 36, 16)
+    L.hall([(40, 18), (47, 18), (47, 30), (20, 30)], indoor=False)
+    L.carve(4, 24, 19, 32, indoor=False)  # overflow basin
+    L.m.rect(11, 27, 12, 29)
+    L.player = (3.5, 3.5)
+    L.exit = (6, 28)
+    L.enemy("gunman", 16.5, 3.5, "E")
+    L.enemy("rusher", 12.5, 6.5, "N")
+    L.enemy("gunman", 30.5, 10.5, "S")
+    L.enemy("gunman", 26.5, 18.5, "E")
+    L.enemy("rusher", 38.5, 13.5, "W")
+    L.enemy("gunman", 47.5, 24.5, "S")
+    L.enemy("rusher", 34.5, 30.5, "W")
+    L.enemy("gunman", 15.5, 25.5, "S")
+    L.random = [("gunman", 2)]
+    return L
+
+
+def pump_station():
+    L = Level("PUMP STATION", 56, 40, 302)
+    L.fill()
+    L.hall([(3, 36), (3, 23)], indoor=False)
+    L.carve(2, 12, 18, 23)  # pump room
+    L.m.rect(6, 15, 8, 17)
+    L.m.rect(11, 16, 12, 17)
+    L.hall([(18, 14), (28, 14)])
+    L.carve(28, 9, 44, 18)  # valve hall
+    L.m.rect(33, 11, 34, 12)
+    L.m.rect(38, 14, 39, 15)
+    L.hall([(44, 10), (48, 10), (48, 26)])
+    L.carve(44, 26, 54, 37)  # sump
+    L.m.rect(48, 30, 49, 31)
+    L.player = (3.5, 36.5)
+    L.exit = (53, 36)
+    L.enemy("gunman", 3.5, 25.5, "N")
+    L.enemy("thug", 15.5, 14.5, "W")
+    L.enemy("gunman", 10.5, 21.5, "N")
+    L.enemy("rusher", 24.5, 14.5, "W")
+    L.enemy("gunman", 31.5, 10.5, "S")
+    L.enemy("thug", 42.5, 12.5, "W")
+    L.enemy("rusher", 36.5, 16.5, "N")
+    L.enemy("gunman", 48.5, 20.5, "N")
+    L.enemy("thug", 51.5, 28.5, "W")
+    L.enemy("gunman", 52.5, 35.5, "N")
+    L.random = [("rusher", 1), ("gunman", 1)]
+    return L
+
+
+def loading_bay():
+    L = Level("LOADING BAY", 60, 40, 303)
+    L.fill()
+    L.hall([(3, 20), (14, 20)])
+    L.carve(14, 13, 32, 27)  # dock
+    for x0, y0, x1, y1 in ((18, 16, 19, 17), (24, 22, 25, 22), (28, 17, 29, 18), (19, 24, 20, 24)):  # crates
+        L.m.rect(x0, y0, x1, y1)
+    L.hall([(32, 20), (40, 20), (40, 6), (48, 6)])
+    L.carve(48, 3, 56, 13)  # freight office
+    L.m.rect(55, 9, 56, 11)
+    L.hall([(53, 14), (53, 34), (36, 34)])
+    L.carve(24, 30, 36, 37)  # cold storage
+    L.m.rect(29, 32, 30, 35)
+    L.player = (3.5, 20.5)
+    L.exit = (26, 34)
+    L.enemy("gunman", 18.5, 14.5, "S")
+    L.enemy("thug", 23.5, 19.5, "W")
+    L.enemy("grunt", 30.5, 25.5, "N")
+    L.enemy("rusher", 27.5, 14.5, "S")
+    L.enemy("gunman", 40.5, 12.5, "S")
+    L.enemy("grunt", 52.5, 10.5, "W")
+    L.enemy("thug", 49.5, 4.5, "E")
+    L.enemy("rusher", 53.5, 24.5, "N")
+    L.enemy("grunt", 33.5, 31.5, "E")
+    L.enemy("gunman", 34.5, 36.5, "W")
+    L.enemy("thug", 26.5, 36.5, "N")
+    L.random = [("gunman", 2), ("rusher", 1)]
+    L.pickup("m870", 55.5, 4.5)  # in the freight office, behind the grunt
+    return L
+
+
+def security_wing():
+    L = Level("SECURITY WING", 64, 40, 304)
+    L.fill()
+    L.hall([(3, 5), (58, 5), (58, 20), (6, 20), (6, 34), (40, 34)])
+    for x in (10, 22, 34, 46):  # open-fronted offices off the first corridor
+        L.carve(x, 8, x + 6, 12)
+        L.carve(x + 1, 7, x + 5, 7)
+        L.m.rect(x + 2, 12, x + 4, 12)  # desk against the back wall
+    for x in (12, 26, 40):  # and off the second
+        L.carve(x, 24, x + 6, 28)
+        L.carve(x + 1, 22, x + 5, 23)
+        L.m.rect(x + 2, 28, x + 4, 28)
+    L.carve(40, 30, 58, 38)  # security control
+    L.m.rect(46, 30, 48, 30)  # consoles along the walls
+    L.m.rect(51, 38, 53, 38)
+    L.player = (3.5, 5.5)
+    L.exit = (57, 37)
+    L.enemy("gunman", 20.5, 5.5, "E")
+    L.enemy("thug", 13.5, 11.5, "N")
+    L.enemy("gunman", 26.5, 11.5, "N")
+    L.enemy("grunt", 37.5, 9.5, "W")
+    L.enemy("gunman", 49.5, 11.5, "N")
+    L.enemy("rusher", 58.5, 14.5, "N")
+    L.enemy("gunman", 40.5, 20.5, "E")
+    L.enemy("grunt", 29.5, 25.5, "N")
+    L.enemy("thug", 15.5, 27.5, "E")
+    L.enemy("rusher", 10.5, 20.5, "E")
+    L.enemy("gunman", 6.5, 29.5, "N")
+    L.enemy("grunt", 45.5, 34.5, "W")
+    L.enemy("thug", 55.5, 37.5, "W")
+    L.random = [("gunman", 2), ("rusher", 1)]
+    L.pickup("medkit", 51.5, 11.5)
+    return L
+
+
+def cell_block():
+    L = Level("CELL BLOCK", 64, 44, 305)
+    L.fill()
+    L.hall([(3, 3), (10, 3), (10, 11), (57, 11), (57, 26), (8, 26), (8, 38), (30, 38)])
+    for x in range(14, 51, 6):  # cells: 4x3, a 2-wide door onto the corridor
+        for y0, y1, door in ((6, 8, 9), (14, 16, 13), (21, 23, 24), (29, 31, 28)):
+            L.carve(x, y0, x + 3, y1)
+            L.carve(x + 1, door, x + 2, door)
+    L.carve(30, 33, 46, 41)  # warden's office
+    L.m.rect(36, 36, 38, 37)
+    L.player = (3.5, 3.5)
+    L.exit = (44, 37)
+    L.enemy("rusher", 21.5, 7.5, "S")
+    L.enemy("gunman", 33.5, 15.5, "N")
+    L.enemy("shotgunner", 39.5, 7.5, "S")
+    L.enemy("thug", 51.5, 15.5, "N")
+    L.enemy("grunt", 46.5, 11.5, "W")
+    L.enemy("gunman", 57.5, 18.5, "N")
+    L.enemy("thug", 45.5, 22.5, "S")
+    L.enemy("grunt", 33.5, 26.5, "E")
+    L.enemy("rusher", 27.5, 30.5, "N")
+    L.enemy("shotgunner", 15.5, 22.5, "S")
+    L.enemy("gunman", 10.5, 26.5, "E")
+    L.enemy("gunman", 8.5, 33.5, "N")
+    L.enemy("grunt", 33.5, 35.5, "E")
+    L.enemy("shotgunner", 43.5, 39.5, "W")
+    L.enemy("rusher", 39.5, 30.5, "N")
+    L.random = [("rusher", 2), ("gunman", 1)]
+    L.pickup("medkit", 51.5, 22.5)
+    return L
+
+
+def laboratories():
+    L = Level("LABORATORIES", 64, 44, 306)
+    L.fill()
+    L.hall([(3, 40), (3, 29)])
+    L.carve(2, 19, 18, 29)  # lab 1
+    L.m.rect(5, 22, 9, 22)
+    L.m.rect(11, 25, 15, 25)
+    L.hall([(18, 22), (26, 22)])
+    L.carve(26, 17, 42, 27)  # lab 2
+    L.m.rect(30, 20, 34, 20)
+    L.m.rect(35, 24, 38, 24)
+    L.hall([(42, 22), (44, 22), (44, 8), (46, 8)])
+    L.carve(46, 4, 61, 13)  # clean room
+    L.m.rect(51, 4, 54, 5)
+    L.hall([(60, 14), (60, 26)])
+    L.carve(48, 26, 61, 38)  # specimen storage
+    L.m.rect(51, 29, 52, 32)
+    L.m.rect(56, 33, 57, 36)
+    L.player = (3.5, 40.5)
+    L.exit = (49, 37)
+    L.enemy("gunman", 3.5, 30.5, "N")
+    L.enemy("thug", 14.5, 22.5, "W")
+    L.enemy("grunt", 7.5, 24.5, "S")
+    L.enemy("gunman", 16.5, 27.5, "N")
+    L.enemy("rusher", 22.5, 22.5, "W")
+    L.enemy("shotgunner", 28.5, 22.5, "E")
+    L.enemy("grunt", 40.5, 17.5, "W")
+    L.enemy("thug", 36.5, 26.5, "N")
+    L.enemy("gunman", 44.5, 13.5, "S")
+    L.enemy("rusher", 44.5, 18.5, "W")
+    L.enemy("grunt", 48.5, 12.5, "N")
+    L.enemy("shotgunner", 58.5, 4.5, "S")
+    L.enemy("thug", 57.5, 11.5, "W")
+    L.enemy("gunman", 60.5, 20.5, "N")
+    L.enemy("grunt", 49.5, 30.5, "E")
+    L.enemy("shotgunner", 59.5, 31.5, "W")
+    L.enemy("grunt", 54.5, 36.5, "N")
+    L.random = [("rusher", 2), ("thug", 1)]
+    L.random_pickup("medkit")
+    return L
+
+
+def server_hall():
+    L = Level("SERVER HALL", 64, 44, 307)
+    L.fill()
+    L.carve(2, 2, 61, 25)  # server hall: rack rows make a serpentine of four aisles
+    L.m.rect(2, 8, 55, 8)
+    L.m.rect(8, 14, 61, 14)
+    L.m.rect(2, 20, 55, 20)
+    for x0, y0, x1, y1 in ((26, 3, 26, 4), (42, 6, 42, 7), (36, 9, 36, 10), (20, 12, 20, 13),
+                           (25, 15, 25, 16), (40, 18, 40, 19), (48, 21, 48, 22), (32, 24, 32, 25),
+                           (16, 21, 16, 22)):  # free-standing racks
+        L.m.rect(x0, y0, x1, y1)
+    L.hall([(4, 25), (4, 36), (20, 36)])
+    L.carve(20, 31, 36, 41)  # cooling plant
+    L.m.rect(27, 36, 29, 37)
+    L.player = (3.5, 4.5)
+    L.exit = (34, 34)
+    L.enemy("gunman", 20.5, 5.5, "E")
+    L.enemy("thug", 34.5, 4.5, "S")
+    L.enemy("grunt", 50.5, 6.5, "W")
+    L.enemy("rusher", 58.5, 11.5, "N")
+    L.enemy("gunman", 52.5, 10.5, "W")
+    L.enemy("grunt", 44.5, 11.5, "E")
+    L.enemy("shotgunner", 28.5, 10.5, "E")
+    L.enemy("gunman", 12.5, 12.5, "N")
+    L.enemy("thug", 18.5, 17.5, "W")
+    L.enemy("grunt", 32.5, 16.5, "W")
+    L.enemy("shotgunner", 46.5, 18.5, "N")
+    L.enemy("rusher", 59.5, 22.5, "N")
+    L.enemy("heavy", 40.5, 23.5, "E")
+    L.enemy("grunt", 24.5, 22.5, "E")
+    L.enemy("gunman", 10.5, 24.5, "E")
+    L.enemy("rusher", 4.5, 31.5, "N")
+    L.enemy("grunt", 24.5, 33.5, "N")
+    L.enemy("shotgunner", 33.5, 39.5, "W")
+    L.enemy("thug", 31.5, 32.5, "W")
+    L.random = [("rusher", 2), ("thug", 1)]
+    L.pickup("medkit", 6.5, 12.5)
+    return L
+
+
+def command_center():
+    L = Level("COMMAND CENTER", 64, 44, 308)
+    L.fill()
+    L.hall([(31, 41), (31, 33)])
+    L.carve(18, 27, 36, 33)  # antechamber
+    L.m.rect(24, 30, 25, 31)
+    L.m.rect(33, 29, 34, 29)
+    L.hall([(18, 30), (8, 30), (8, 20)])
+    L.carve(2, 8, 16, 20)  # comms room
+    L.m.rect(7, 13, 11, 14)
+    L.hall([(9, 8), (9, 3), (22, 3)])
+    L.carve(22, 1, 36, 9)  # briefing room
+    L.m.rect(27, 4, 31, 5)
+    L.hall([(36, 5), (54, 5), (54, 12)])
+    L.carve(40, 12, 61, 24)  # command room
+    L.m.rect(46, 17, 49, 18)
+    L.m.rect(53, 18, 55, 19)
+    L.player = (31.5, 41.5)
+    L.exit = (44, 22)
+    L.enemy("grunt", 25.5, 28.5, "S")
+    L.enemy("thug", 35.5, 31.5, "W")
+    L.enemy("shotgunner", 30.5, 28.5, "S")
+    L.enemy("rusher", 12.5, 30.5, "E")
+    L.enemy("gunman", 8.5, 23.5, "S")
+    L.enemy("grunt", 4.5, 11.5, "E")
+    L.enemy("shotgunner", 13.5, 10.5, "S")
+    L.enemy("thug", 14.5, 17.5, "W")
+    L.enemy("gunman", 3.5, 18.5, "N")
+    L.enemy("rusher", 16.5, 3.5, "E")
+    L.enemy("grunt", 25.5, 7.5, "N")
+    L.enemy("shotgunner", 33.5, 2.5, "W")
+    L.enemy("heavy", 34.5, 7.5, "W")
+    L.enemy("gunman", 45.5, 5.5, "W")
+    L.enemy("rusher", 54.5, 9.5, "N")
+    L.enemy("grunt", 52.5, 14.5, "S")
+    L.enemy("heavy", 50.5, 21.5, "N")
+    L.enemy("grunt", 44.5, 15.5, "E")
+    L.enemy("grunt", 58.5, 16.5, "W")
+    L.enemy("shotgunner", 57.5, 22.5, "N")
+    L.enemy("thug", 42.5, 21.5, "E")
+    L.random = [("rusher", 2), ("thug", 1)]
+    L.pickup("medkit", 4.5, 9.5)
+    L.random_pickup("medkit")
+    return L
+
+
 MISSIONS = [
     {"id": "docklands", "name": "DOCKLANDS",
      "description": "Clear the smugglers out of the harbour, from the pier to the freighter. Light resistance at first.",
@@ -478,6 +833,11 @@ MISSIONS = [
      "description": "Breach a fortified militia compound. Rifles from the start; shotguns and heavy armour further in.",
      "start": {"money": 300, "hp": 100, "weapons": ["glock"], "reserve": {"9mm": 34}},
      "levels": [outer_fence, checkpoint, barracks, armory, motor_pool, comms_tower, command_bunker]},
+    {"id": "blacksite", "name": "BLACKSITE",
+     "description": "Infiltrate an enemy base through the storm drains. Tight corridors, no way around: clear every room.",
+     "start": {"money": 300, "hp": 100, "weapons": ["glock"], "reserve": {"9mm": 34}},
+     "levels": [storm_drain, pump_station, loading_bay, security_wing, cell_block, laboratories, server_hall,
+                command_center]},
 ]
 
 
