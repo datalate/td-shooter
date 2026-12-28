@@ -472,6 +472,14 @@ bool World::buy(std::uint32_t slot, ShopItem item) {
     return true;
 }
 
+bool World::sell(std::uint32_t slot, ShopItem item) {
+    if (!mission_ || phase_ != MatchPhase::Shop || slot >= players_.size()) return false;
+    Player& p = players_[slot];
+    if (!p.active || !applySale(p, item)) return false;
+    emit({EventType::Sold, Team::Player, p.id, p.pos, {}, static_cast<std::int32_t>(item)});
+    return true;
+}
+
 void World::stepMission() {
     switch (phase_) {
     case MatchPhase::Playing: {

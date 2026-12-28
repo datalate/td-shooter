@@ -15,10 +15,11 @@ namespace td {
 // items to buy with prices and availability, the player's loadout, the next
 // stage's enemies (sprite, count, bounty) and START STAGE. Purchases are only
 // requests; the server applies them and the Player in the next snapshot shows
-// the result. Event-driven; draws on the UI layer in virtual pixels.
+// the result. Owned guns sell back for half price (right click, or Delete).
+// Event-driven; draws on the UI layer in virtual pixels.
 class Shop {
 public:
-    enum class Action : std::uint8_t { None, Buy, Start };
+    enum class Action : std::uint8_t { None, Buy, Sell, Start };
     struct Result {
         Action action = Action::None;
         ShopItem item = ShopItem::Count;
@@ -28,6 +29,8 @@ public:
     void update(float dt) noexcept;
     // A purchase went through (Purchased event): flash its row.
     void onPurchased(ShopItem item) noexcept;
+    // A gun was sold back (Sold event): flash its row.
+    void onSold(ShopItem item) noexcept;
     Result handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 view, const Player& p);
     void draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 mouseVirtual, const Player& p,
               const MissionDef& mission, std::uint32_t stage) const;
@@ -46,9 +49,11 @@ private:
     static std::array<Rect, kRows> layout(Vec2 view) noexcept;
     static int hit(Vec2 mouse, Vec2 view) noexcept;
     Result activate(std::size_t row, const Player& p) noexcept;
+    Result sell(std::size_t row, const Player& p) noexcept;
 
     std::size_t focus_ = kStartRow;
     std::array<float, kShopItemCount> bought_{}; // flash after a purchase, seconds left
+    std::array<float, kShopItemCount> sold_{};   // flash after a sale, seconds left
     float denied_ = 0.0f;                         // shake of the money display, seconds left
     float time_ = 0.0f;
 };

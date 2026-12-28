@@ -128,4 +128,16 @@ ShopStatus shopCheck(const Player& p, ShopItem item) noexcept;
 // Applies a purchase that passed shopCheck(). Returns false (and changes nothing) otherwise.
 bool applyPurchase(Player& p, ShopItem item) noexcept;
 
+// ---- Selling guns -------------------------------------------------------------
+// Owned shop guns (however they were obtained) sell back for half the shop price.
+// The rounds in the magazine go back to the reserve (clamped to maxReserve).
+inline constexpr std::int32_t kSellPercent = 50;
+
+enum class SellStatus : std::uint8_t { Ok, NotWeapon, NotOwned, LastGun };
+
+std::int32_t sellPrice(ShopItem item) noexcept;
+SellStatus sellCheck(const Player& p, ShopItem item) noexcept;
+// Applies a sale that passed sellCheck(). Returns false (and changes nothing) otherwise.
+bool applySale(Player& p, ShopItem item) noexcept;
+
 } // namespace td

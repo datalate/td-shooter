@@ -285,6 +285,10 @@ TEST_CASE("protocol: small messages round-trip") {
     REQUIRE(decode(asBytes(buf), rq));
     CHECK(rq.kind == RequestKind::Buy);
     CHECK(rq.arg == 5);
+    encode(Request{RequestKind::Sell, 1}, buf);
+    REQUIRE(decode(asBytes(buf), rq));
+    CHECK(rq.kind == RequestKind::Sell);
+    CHECK(rq.arg == 1);
     buf.back() = std::byte{0}; // arg
     buf[buf.size() - 2] = std::byte{200}; // kind out of range
     CHECK_FALSE(decode(asBytes(buf), rq));

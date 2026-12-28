@@ -53,11 +53,16 @@ std::string_view statusText(ShopStatus s) noexcept {
 void Shop::update(float dt) noexcept {
     time_ += dt;
     for (float& b : bought_) b = std::max(0.0f, b - dt);
+    for (float& b : sold_) b = std::max(0.0f, b - dt);
     denied_ = std::max(0.0f, denied_ - dt);
 }
 
 void Shop::onPurchased(ShopItem item) noexcept {
     if (item < ShopItem::Count) bought_[static_cast<std::size_t>(item)] = 0.4f;
+}
+
+void Shop::onSold(ShopItem item) noexcept {
+    if (item < ShopItem::Count) sold_[static_cast<std::size_t>(item)] = 0.4f;
 }
 
 std::array<Shop::Rect, Shop::kRows> Shop::layout(Vec2 view) noexcept {
@@ -85,14 +90,27 @@ Shop::Result Shop::activate(std::size_t row, const Player& p) noexcept {
     return {Action::Buy, item};
 }
 
+Shop::Result Shop::sell(std::size_t row, const Player& p) noexcept {
+    if (row >= kShopItemCount) return {};
+    const auto item = static_cast<ShopItem>(row);
+    if (sellCheck(p, item) != SellStatus::Ok) {
+        if (shopItem(item).kind == ShopKind::Weapon) denied_ = 0.3f;
+        return {};
+    }
+    return {Action::Sell, item};
+}
+
 Shop::Result Shop::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 view, const Player& p) {
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
         if (const int h = hit(mouseVirtual, view); h >= 0) focus_ = static_cast<std::size_t>(h);
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (event.button.button != SDL_BUTTON_LEFT) break;
-        if (const int h = hit(mouseVirtual, view); h >= 0) return activate(static_cast<std::size_t>(h), p);
+        if (event.button.button == SDL_BUTTON_LEFT) {
+            if (const int h = hit(mouseVirtual, view); h >= 0) return activate(static_cast<std::size_t>(h), p);
+        } else if (event.button.button == SDL_BUTTON_RIGHT) {
+            if (const int h = hit(mouseVirtual, view); h >= 0) return sell(static_cast<std::size_t>(h), p);
+        }
         break;
     case SDL_EVENT_KEY_DOWN:
         switch (event.key.key) {
@@ -108,6 +126,10 @@ Shop::Result Shop::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
         case SDLK_KP_ENTER:
         case SDLK_SPACE:
             return activate(focus_, p); // key repeat buys ammo packs in a row
+        case SDLK_DELETE:
+        case SDLK_BACKSPACE:
+            if (event.key.repeat) break; // one gun per press
+            return sell(focus_, p);
         default:
             break;
         }
@@ -154,8 +176,18 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         if (bought_[i] > 0.0f)
             batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size,
                            {150, 210, 120, static_cast<std::uint8_t>(bought_[i] / 0.4f * 90.0f)});
+        if (sold_[i] > 0.0f)
+            batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size,
+                           {226, 190, 96, static_cast<std::uint8_t>(sold_[i] / 0.4f * 90.0f)});
         if (highlighted == i) batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kHighlight);
         const float ty = r.pos.y + 4.0f;
+        // An owned gun shows its sell-back price while highlighted.
+        if (highlighted == i && sellCheck(p, item) == SellStatus::Ok) {
+            ui::drawText(batch, atlas, shopItem(item).label, {r.pos.x + 4.0f, ty}, ui::kAccent);
+            const std::string_view tag = fmt(buf, "SELL ${}", sellPrice(item));
+            ui::drawText(batch, atlas, tag, {r.pos.x + r.size.x - 4.0f - ui::textWidth(tag), ty}, kMoney);
+            continue;
+        }
         const gpu::Color labelColor = ok ? (highlighted == i ? ui::kAccent : ui::kText) : kDisabled;
         ui::drawText(batch, atlas, shopItem(item).label, {r.pos.x + 4.0f, ty}, labelColor);
         const std::string_view status_ = statusText(status);
@@ -226,7 +258,7 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         ui::drawTextCentered(batch, atlas, stage == 0 ? "START MISSION" : "START STAGE", cx, r.pos.y + 4.0f,
                              hl ? ui::kAccent : ui::kText, 2);
     }
-    ui::drawTextCentered(batch, atlas, "CLICK OR ENTER: BUY / START    ESC PAUSE", cx, view.y - 14.0f, ui::kTextDim);
+    ui::drawTextCentered(batch, atlas, "CLICK/ENTER: BUY    RMB/DEL: SELL GUN    ESC: PAUSE", cx, view.y - 14.0f, ui::kTextDim);
 }
 
 } // namespace td

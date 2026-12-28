@@ -230,6 +230,10 @@ void GameServer::onRequest(const Session& s, const net::Request& req) {
             if (req.arg < static_cast<std::uint8_t>(ShopItem::Count)) world_.buy(s.slot, static_cast<ShopItem>(req.arg));
             return;
         }
+        if (req.kind == net::RequestKind::Sell) {
+            if (req.arg < static_cast<std::uint8_t>(ShopItem::Count)) world_.sell(s.slot, static_cast<ShopItem>(req.arg));
+            return;
+        }
         if (req.kind == net::RequestKind::Ready) {
             world_.startStage();
             return;
@@ -251,6 +255,7 @@ void GameServer::onRequest(const Session& s, const net::Request& req) {
         world_.setGodMode(s.slot, req.arg != 0);
         break;
     case net::RequestKind::Buy:
+    case net::RequestKind::Sell:
     case net::RequestKind::Ready: break;
     }
 }

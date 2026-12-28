@@ -302,7 +302,7 @@ bool decode(std::span<const std::byte> data, Request& out) noexcept {
     ByteReader r(data);
     const std::uint8_t type = r.u8();
     const std::uint8_t kind = r.u8();
-    if (kind > static_cast<std::uint8_t>(RequestKind::God)) r.invalidate();
+    if (kind > static_cast<std::uint8_t>(RequestKind::Sell)) r.invalidate();
     out.kind = static_cast<RequestKind>(kind);
     out.arg = r.u8();
     return finish(MsgType::Request, r, type);

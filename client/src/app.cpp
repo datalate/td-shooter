@@ -453,6 +453,8 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
             const Shop::Result r = shop_.handleEvent(event, mouse, renderer_.virtualSize(), *view_.local());
             if (r.action == Shop::Action::Buy)
                 net_->request(net::RequestKind::Buy, static_cast<std::uint8_t>(r.item));
+            else if (r.action == Shop::Action::Sell)
+                net_->request(net::RequestKind::Sell, static_cast<std::uint8_t>(r.item));
             else if (r.action == Shop::Action::Start)
                 net_->request(net::RequestKind::Ready);
             return SDL_APP_CONTINUE;
@@ -838,6 +840,11 @@ void App::handleSimEvent(const Event& e) {
         if (!local) break;
         audio_.play(Sound::ReloadEnd, 0.6f, 1.3f);
         shop_.onPurchased(static_cast<ShopItem>(e.value));
+        break;
+    case EventType::Sold:
+        if (!local) break;
+        audio_.play(Sound::ReloadEnd, 0.6f, 0.8f);
+        shop_.onSold(static_cast<ShopItem>(e.value));
         break;
     case EventType::PickedUp: {
         if (e.value < 0 || static_cast<std::size_t>(e.value) >= kPickupTypeCount) break;

@@ -627,6 +627,59 @@ TEST_CASE("Shop: purchases go through the World only in the shop") {
     CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
 }
 
+TEST_CASE("Shop: guns sell back for half price") {
+    Player p;
+    p.ownedMask = static_cast<std::uint8_t>(weaponBit(WeaponType::Pistol) | weaponBit(WeaponType::Shotgun));
+    p.reserve = {0, 10, 5};
+    p.ammo[static_cast<std::size_t>(WeaponType::Shotgun)] = 4;
+    p.weapon = WeaponType::Shotgun;
+    p.money = 0;
+    CHECK(sellPrice(ShopItem::M870) == shopItem(ShopItem::M870).price / 2);
+    CHECK(sellCheck(p, ShopItem::M4) == SellStatus::NotOwned);
+    CHECK(sellCheck(p, ShopItem::Ammo9mm) == SellStatus::NotWeapon);
+    CHECK(sellCheck(p, ShopItem::MaxHp) == SellStatus::NotWeapon);
+    CHECK(sellCheck(p, ShopItem::Count) == SellStatus::NotWeapon);
+    REQUIRE(applySale(p, ShopItem::M870));
+    CHECK_FALSE(p.owns(WeaponType::Shotgun));
+    CHECK(p.money == shopItem(ShopItem::M870).price / 2);
+    CHECK(p.ammo[static_cast<std::size_t>(WeaponType::Shotgun)] == 0);
+    CHECK(p.reserve[static_cast<std::size_t>(AmmoType::Shell12ga)] == 9); // the tube is unloaded into the reserve
+    CHECK(p.weapon == WeaponType::Pistol);
+    CHECK_FALSE(applySale(p, ShopItem::M870)); // already sold
+    // Buying it back costs the full price.
+    p.money = shopItem(ShopItem::M870).price;
+    REQUIRE(applyPurchase(p, ShopItem::M870));
+    CHECK(p.money == 0);
+
+    // The unloaded magazine is clamped to the carry limit.
+    p.reserve[static_cast<std::size_t>(AmmoType::Shell12ga)] = maxReserve(AmmoType::Shell12ga);
+    REQUIRE(applySale(p, ShopItem::M870));
+    CHECK(p.reserve[static_cast<std::size_t>(AmmoType::Shell12ga)] == maxReserve(AmmoType::Shell12ga));
+
+    // The last gun can't be sold.
+    Player solo;
+    solo.ownedMask = weaponBit(WeaponType::Smg);
+    CHECK(sellCheck(solo, ShopItem::Uzi) == SellStatus::LastGun);
+    CHECK_FALSE(applySale(solo, ShopItem::Uzi));
+}
+
+TEST_CASE("Shop: selling goes through the World only in the shop") {
+    MissionDef m = strongMission({stage("A", {{EnemyType::Grunt, {300.0f, 100.0f}, 0.0f}})});
+    m.startOwned = static_cast<std::uint8_t>(weaponBit(WeaponType::Pistol) | weaponBit(WeaponType::Smg) |
+                                             weaponBit(WeaponType::AssaultRifle));
+    m.startMoney = 0;
+    World w = missionWorld(m);
+    CHECK_FALSE(w.sell(5, ShopItem::Uzi)); // no such player
+    REQUIRE(w.sell(0, ShopItem::Uzi));
+    CHECK(countEvents(w, EventType::Sold) == 1);
+    CHECK_FALSE(w.players()[0].owns(WeaponType::Smg));
+    CHECK(w.players()[0].money == sellPrice(ShopItem::Uzi));
+    REQUIRE(w.startStage());
+    CHECK_FALSE(w.sell(0, ShopItem::M4)); // not while playing
+    CHECK(w.players()[0].owns(WeaponType::AssaultRifle));
+    CHECK_FALSE(w.players()[0].owns(WeaponType::Smg)); // still sold after the stage start
+}
+
 // ---- Limited ammo and ownership -------------------------------------------------
 
 TEST_CASE("Limited ammo: reloads draw from the reserve; empty means a dry fire") {

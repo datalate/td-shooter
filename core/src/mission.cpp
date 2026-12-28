@@ -199,4 +199,38 @@ bool applyPurchase(Player& p, ShopItem item) noexcept {
     return true;
 }
 
+std::int32_t sellPrice(ShopItem item) noexcept {
+    if (static_cast<std::size_t>(item) >= kShopItemCount) return 0;
+    return shopItem(item).price * kSellPercent / 100;
+}
+
+SellStatus sellCheck(const Player& p, ShopItem item) noexcept {
+    if (static_cast<std::size_t>(item) >= kShopItemCount) return SellStatus::NotWeapon;
+    const ShopItemDef& d = shopItem(item);
+    if (d.kind != ShopKind::Weapon) return SellStatus::NotWeapon;
+    if (!p.owns(d.weapon)) return SellStatus::NotOwned;
+    if ((p.ownedMask & ~weaponBit(d.weapon)) == 0) return SellStatus::LastGun;
+    return SellStatus::Ok;
+}
+
+bool applySale(Player& p, ShopItem item) noexcept {
+    if (sellCheck(p, item) != SellStatus::Ok) return false;
+    const ShopItemDef& d = shopItem(item);
+    p.money += sellPrice(item);
+    p.ownedMask = static_cast<std::uint8_t>(p.ownedMask & ~weaponBit(d.weapon));
+    // Unload the magazine into the shared reserve.
+    std::int32_t& loaded = p.ammo[static_cast<std::size_t>(d.weapon)];
+    std::int32_t& spare = p.spareFor(d.weapon);
+    if (spare >= 0) spare = std::min(maxReserve(weaponDef(d.weapon).ammo), spare + loaded);
+    loaded = 0;
+    // Hold an owned gun (the spawn does the same; this keeps the snapshot tidy).
+    if (p.weapon == d.weapon)
+        for (std::size_t w = 0; w < kWeaponCount; ++w)
+            if (p.owns(static_cast<WeaponType>(w))) {
+                p.weapon = static_cast<WeaponType>(w);
+                break;
+            }
+    return true;
+}
+
 } // namespace td

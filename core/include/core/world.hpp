@@ -140,6 +140,8 @@ public:
     bool startStage();
     // Shop only: buys `item` for player `slot` (see applyPurchase()).
     bool buy(std::uint32_t slot, ShopItem item);
+    // Shop only: sells gun `item` back for player `slot` (see applySale()).
+    bool sell(std::uint32_t slot, ShopItem item);
     // Testing cheat: the player takes no damage (kept across respawns and stages).
     bool setGodMode(std::uint32_t slot, bool on) noexcept;
     // Back to the first stage's shop with every player's starting loadout.
