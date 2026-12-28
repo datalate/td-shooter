@@ -47,13 +47,17 @@ bool GpuDevice::init(const char* title, int width, int height) {
 }
 
 void GpuDevice::setVsync(bool enabled) {
+    // Vsync on = FIFO, which blocks the acquire at the display's rate (the fps cap
+    // stands down for it). Not MAILBOX: that's tear-free but never waits, so the
+    // game would render thousands of unseen frames on Vulkan (Metal has no mailbox).
+    // Vsync off = IMMEDIATE for the lowest latency; where it's missing (common on
+    // Wayland) MAILBOX is still uncapped, so "off" doesn't silently become FIFO.
     SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
-    if (enabled) {
-        // MAILBOX = tear-free with the lowest latency; fall back to FIFO VSYNC.
-        if (SDL_WindowSupportsGPUPresentMode(device_, window_, SDL_GPU_PRESENTMODE_MAILBOX))
+    if (!enabled) {
+        if (SDL_WindowSupportsGPUPresentMode(device_, window_, SDL_GPU_PRESENTMODE_IMMEDIATE))
+            mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+        else if (SDL_WindowSupportsGPUPresentMode(device_, window_, SDL_GPU_PRESENTMODE_MAILBOX))
             mode = SDL_GPU_PRESENTMODE_MAILBOX;
-    } else if (SDL_WindowSupportsGPUPresentMode(device_, window_, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
-        mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
     }
     if (SDL_SetGPUSwapchainParameters(device_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode)) {
         vsync_ = enabled;
