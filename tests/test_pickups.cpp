@@ -157,6 +157,28 @@ TEST_CASE("applyPickup: a medkit overheals up to 200 (or maxHp if higher) and is
     CHECK(p.hp == 250);
 }
 
+TEST_CASE("applyPickup: a vest gives full armor, tops up a damaged one and is left when full") {
+    Player p;
+    CHECK(p.armor == 0);
+    CHECK(applyPickup(p, PickupType::Armor));
+    CHECK(p.armor == kMaxArmor);
+    CHECK_FALSE(applyPickup(p, PickupType::Armor));
+    CHECK(p.armor == kMaxArmor);
+    p.armor = 30;
+    CHECK(applyPickup(p, PickupType::Armor));
+    CHECK(p.armor == kMaxArmor);
+}
+
+TEST_CASE("Armor absorbs 3/5 of each hit (rounded) while it lasts") {
+    CHECK(absorbedByArmor(0, 30) == 0);
+    CHECK(absorbedByArmor(100, 0) == 0);
+    CHECK(absorbedByArmor(100, 30) == 18);
+    CHECK(absorbedByArmor(100, 22) == 13); // 13.2
+    CHECK(absorbedByArmor(100, 9) == 5);   // 5.4
+    CHECK(absorbedByArmor(100, 1) == 1);   // 0.6 rounds up
+    CHECK(absorbedByArmor(4, 30) == 4);    // a worn-out vest passes the rest through
+}
+
 TEST_CASE("Pickup keys round-trip and every pickup has a label") {
     for (std::size_t i = 0; i < kPickupTypeCount; ++i) {
         const auto t = static_cast<PickupType>(i);
@@ -222,6 +244,25 @@ TEST_CASE("Deathmatch: walking over a pickup takes it; it respawns after its tim
     walk(w, 0.0f);
     CHECK(countEvents(w, EventType::PickedUp) == 1);
     CHECK(w.players()[0].reserve[ai(AmmoType::Rifle556)] == 2 * weaponDef(WeaponType::AssaultRifle).magazine);
+}
+
+TEST_CASE("Deathmatch: a vest pickup gives armor and respawns on its own timer") {
+    World w(5, dmRules());
+    Tilemap m = boxMap();
+    m.addPickup({PickupType::Armor, kSpawnA + kRight});
+    w.setMap(std::move(m));
+    REQUIRE(w.addPlayer().valid());
+    CHECK(w.players()[0].armor == 0);
+    REQUIRE(walkUntilPickup(w) >= 0);
+    CHECK(w.players()[0].armor == kMaxArmor);
+    bool sawArmor = false;
+    for (const Event& e : w.events())
+        sawArmor |= e.type == EventType::PickedUp && e.value == static_cast<std::int32_t>(PickupType::Armor);
+    CHECK(sawArmor);
+    // Standing on it with a full vest: it comes back but stays there.
+    walk(w, 0.0f, pickupDef(PickupType::Armor).respawnTicks + 2);
+    CHECK(w.pickupMask() == 1u);
+    CHECK(w.players()[0].armor == kMaxArmor);
 }
 
 TEST_CASE("Deathmatch: the lowest slot wins a tie (useless ones are covered by applyPickup)") {
@@ -439,4 +480,5 @@ TEST_CASE("Shipped arena has deathmatch pickups of every kind but the starting G
         INFO(pickupDef(static_cast<PickupType>(i)).key);
         if (static_cast<PickupType>(i) != PickupType::Glock) CHECK(count[i] > 0);
     }
+    CHECK(count[static_cast<std::size_t>(PickupType::Armor)] == 1); // a single vest to fight over
 }

@@ -15,13 +15,13 @@
 
 namespace td {
 
-enum class PickupType : std::uint8_t { M4, Glock, M870, Ammo556, Ammo9mm, Ammo12ga, Medkit, Uzi, Count };
+enum class PickupType : std::uint8_t { M4, Glock, M870, Ammo556, Ammo9mm, Ammo12ga, Medkit, Uzi, Armor, Count };
 inline constexpr std::size_t kPickupTypeCount = static_cast<std::size_t>(PickupType::Count);
 
 // Pickups per map: availability is replicated as a 64-bit mask.
 inline constexpr std::size_t kMaxPickups = 64;
 
-enum class PickupKind : std::uint8_t { Weapon, Ammo, Health };
+enum class PickupKind : std::uint8_t { Weapon, Ammo, Health, Armor };
 
 struct PickupDef {
     const char* key;   // Tiled "item" property
@@ -30,7 +30,7 @@ struct PickupDef {
     PickupKind kind;
     WeaponType weapon = WeaponType::AssaultRifle; // Weapon
     AmmoType ammo = AmmoType::Rifle556;           // Ammo
-    std::int32_t amount = 0;                      // Ammo: rounds; Health: hp
+    std::int32_t amount = 0;                      // Ammo: rounds; Health: hp; Armor: points
     std::uint16_t respawnTicks = 0;               // Deathmatch
 };
 
@@ -50,6 +50,8 @@ inline constexpr std::array<PickupDef, kPickupTypeCount> kPickups{{
     {.key = "medkit", .label = "HP", .tag = "", .kind = PickupKind::Health, .amount = 50, .respawnTicks = 25 * kTickRate},
     {.key = "uzi", .label = "UZI", .tag = "UZI", .kind = PickupKind::Weapon, .weapon = WeaponType::Smg,
      .respawnTicks = 30 * kTickRate},
+    {.key = "armor", .label = "ARMOR VEST", .tag = "VEST", .kind = PickupKind::Armor, .amount = kMaxArmor,
+     .respawnTicks = 40 * kTickRate},
 }};
 
 constexpr const PickupDef& pickupDef(PickupType t) noexcept { return kPickups[static_cast<std::size_t>(t)]; }
@@ -74,7 +76,8 @@ inline constexpr std::array<std::int32_t, kAmmoCount> kDeathmatchStartReserve{0,
 // would give nothing: an infinite or full reserve, health at medkitHpCap.
 // Weapons: an unowned gun comes loaded plus a spare magazine (never switched to:
 // the input carries the selected weapon); an owned one gives a magazine of spares.
-// Medkits overheal: +amount up to medkitHpCap(maxHp).
+// Medkits overheal: +amount up to medkitHpCap(maxHp). Vests: +amount armor up to
+// kMaxArmor (nothing when the vest is already full).
 bool applyPickup(Player& p, PickupType type) noexcept;
 
 } // namespace td

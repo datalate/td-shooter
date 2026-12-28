@@ -94,6 +94,7 @@ void World::spawnPlayer(Player& p) {
         p.money = old.money;
         p.maxHp = old.maxHp;
         p.hpUpgrades = old.hpUpgrades;
+        p.armor = old.armor; // carries over (damaged stays damaged)
         p.ownedMask = old.ownedMask;
         p.reserve = old.reserve;
         p.ammo = old.ammo;
@@ -379,6 +380,7 @@ void World::giveMissionLoadout(Player& p) const noexcept {
     p.money = m.startMoney;
     p.maxHp = p.hp = m.startHp;
     p.hpUpgrades = 0;
+    p.armor = 0;
     p.ownedMask = m.startOwned;
     p.reserve = m.startReserve;
     bool picked = false;
@@ -552,6 +554,7 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, p.money);
         hashI(h, p.maxHp);
         hashI(h, p.hpUpgrades);
+        hashI(h, p.armor);
         hashI(h, p.god ? 1 : 0);
         hashI(h, p.ownedMask);
         for (const std::int32_t r : p.reserve) hashI(h, r);

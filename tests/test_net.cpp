@@ -57,6 +57,7 @@ Snapshot sampleSnapshot() {
     s.local.money = 1234;
     s.local.maxHp = 150;
     s.local.hpUpgrades = 2;
+    s.local.armor = 57;
     s.local.ownedMask = 0b101;
     s.local.god = true;
     s.local.reserve = {-1, 34, 7};
@@ -338,6 +339,7 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.local.money == 1234);
     CHECK(d.local.maxHp == 150);
     CHECK(d.local.hpUpgrades == 2);
+    CHECK(d.local.armor == 57);
     CHECK(d.local.ownedMask == 0b101);
     CHECK(d.local.god);
     CHECK(d.local.reserve == s.local.reserve);

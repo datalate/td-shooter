@@ -61,7 +61,8 @@ pickups = [("m4", 15.5, 11.5), ("m4", 48.5, 32.5),
            ("ammo_556", 25.5, 5.5), ("ammo_556", 38.5, 38.5), ("ammo_556", 56.5, 15.5),
            ("ammo_9mm", 5.5, 15.5), ("ammo_9mm", 24.5, 27.5), ("ammo_9mm", 47.5, 25.5),
            ("ammo_12ga", 38.5, 15.5), ("ammo_12ga", 13.5, 36.5), ("ammo_12ga", 56.5, 6.5),
-           ("medkit", 2.5, 12.5), ("medkit", 61.5, 32.5), ("medkit", 37.5, 27.5)]
+           ("medkit", 2.5, 12.5), ("medkit", 61.5, 32.5), ("medkit", 37.5, 27.5),
+           ("armor", 31.5, 37.5)]  # one vest, behind the choke in the south wall line
 
 reach = m.reachable_from(int(player_spawn[0]), int(player_spawn[1]))
 for kind, spawns in (("enemy", enemy_spawns), ("player", dm_spawns)):

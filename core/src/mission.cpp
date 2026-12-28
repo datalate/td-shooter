@@ -162,6 +162,9 @@ ShopStatus shopCheck(const Player& p, ShopItem item) noexcept {
     case ShopKind::MaxHp:
         if (p.hpUpgrades >= kMaxHpUpgrades) return ShopStatus::Maxed;
         break;
+    case ShopKind::Armor:
+        if (p.armor >= kMaxArmor) return ShopStatus::Full;
+        break;
     }
     if (p.money < shopPrice(p, item)) return ShopStatus::TooExpensive;
     return ShopStatus::Ok;
@@ -188,6 +191,9 @@ bool applyPurchase(Player& p, ShopItem item) noexcept {
         ++p.hpUpgrades;
         p.maxHp += kMaxHpStep;
         p.hp = p.maxHp;
+        break;
+    case ShopKind::Armor:
+        p.armor = kMaxArmor;
         break;
     }
     return true;

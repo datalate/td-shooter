@@ -38,6 +38,7 @@ enum class Sound : std::uint8_t {
     SmgShoot,
     MeleeSwing,
     MeleeHit,
+    PickupArmor,
     Count,
 };
 

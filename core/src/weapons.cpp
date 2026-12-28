@@ -210,7 +210,9 @@ bool World::damagePlayer(Player& p, std::int32_t amount, Vec2 knockback, std::ui
     // The brief invulnerability only spaces out melee hits; every bullet or pellet counts.
     if (!p.alive || p.god || (!projectile && p.invulnTicks > 0) || p.spawnProtectTicks > 0) return false;
     if (phase_ != MatchPhase::Playing) return false;
-    p.hp -= amount;
+    const std::int32_t absorbed = absorbedByArmor(p.armor, amount);
+    p.armor -= absorbed;
+    p.hp -= amount - absorbed;
     p.invulnTicks = playerTuning_.invulnTicks;
     p.vel += knockback;
     Event hurt{EventType::PlayerHurt, Team::Player, p.id, p.pos, normalizeOrZero(knockback), p.hp};

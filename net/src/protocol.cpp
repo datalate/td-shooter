@@ -78,6 +78,7 @@ void writePlayerFull(ByteWriter& w, const Player& p) {
     w.i32(p.money);
     w.i32(p.maxHp);
     w.u8(p.hpUpgrades);
+    w.i32(p.armor);
     w.u8(p.ownedMask);
     for (const std::int32_t a : p.reserve) w.i32(a);
 }
@@ -117,6 +118,7 @@ void readPlayerFull(ByteReader& r, Player& p) noexcept {
     p.money = r.i32();
     p.maxHp = r.i32();
     p.hpUpgrades = r.u8();
+    p.armor = r.i32();
     p.ownedMask = r.u8();
     for (std::int32_t& a : p.reserve) a = r.i32();
     if (p.id.index >= World::kMaxPlayers) r.invalidate();

@@ -415,6 +415,22 @@ def main():
                      mrng.uniform(0.01, 0.06), 0.07)
         write(f"melee_hit_{i}", fade_out(softclip(out, 1.5), 0.05), 0.8)
 
+    # Armor vest: velcro cummerbund straps ripped and pressed shut, then the heavy
+    # plate carrier settling on the shoulders (a dull, weighty thud with a faint
+    # hard-plate knock). Own RNG.
+    arng = random.Random(6203)
+    vest = silence(0.62)
+    for at, sec, g in ((0.0, 0.14, 0.45), (0.17, 0.1, 0.35)):
+        rip = highpass(noise(arng, sec), 1600)
+        rate = arng.uniform(55, 80)
+        rip = [x * (0.55 + 0.45 * math.sin(TAU * rate * i / RATE)) for i, x in enumerate(rip)]
+        mix_into(vest, env(rip, sec * 0.45, 0.02), at, g)
+    mix_into(vest, env(lowpass(noise(arng, 0.2), 260), 0.05, 0.002), 0.33, 1.2)    # carrier weight
+    mix_into(vest, env(sweep(0.18, 110, 60, 0.04), 0.06, 0.002), 0.33, 0.6)
+    mix_into(vest, env(biquad(noise(arng, 0.05), "bp", 900, 1.4), 0.012, 0.0005), 0.335, 0.35)  # plate knock
+    mix_into(vest, env(lowpass(noise(arng, 0.08), 600), 0.03, 0.004), 0.45, 0.3)   # straps settle
+    write("pickup_armor", fade_out(softclip(vest, 1.2), 0.06), 0.55)
+
     print(f"wrote sounds to {OUT}")
 
 

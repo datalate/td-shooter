@@ -186,6 +186,12 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         const std::string_view hp = fmt(buf, "{}", p.maxHp);
         ui::drawText(batch, atlas, hp, {rx + rw - ui::textWidth(hp), y}, ui::kHealth);
     }
+    y += 10.0f;
+    ui::drawText(batch, atlas, "ARMOR", {rx, y}, ui::kText);
+    {
+        const std::string_view ar = p.armor > 0 ? fmt(buf, "{}/{}", p.armor, kMaxArmor) : std::string_view{"NONE"};
+        ui::drawText(batch, atlas, ar, {rx + rw - ui::textWidth(ar), y}, p.armor > 0 ? ui::kArmor : kDisabled);
+    }
 
     y += 14.0f;
     if (st != nullptr) {

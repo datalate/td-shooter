@@ -55,7 +55,7 @@ bool Prediction::matches(const Player& a, const Player& b) noexcept {
     constexpr float kVelEps = 0.05f;
     auto near = [](Vec2 x, Vec2 y, float eps) { return std::fabs(x.x - y.x) <= eps && std::fabs(x.y - y.y) <= eps; };
     return a.id == b.id && a.active == b.active && a.alive == b.alive && near(a.pos, b.pos, kPosEps) &&
-           near(a.vel, b.vel, kVelEps) && std::fabs(a.aim - b.aim) <= 1e-4f && a.hp == b.hp && a.ammo == b.ammo &&
+           near(a.vel, b.vel, kVelEps) && std::fabs(a.aim - b.aim) <= 1e-4f && a.hp == b.hp && a.armor == b.armor && a.ammo == b.ammo &&
            a.weapon == b.weapon && a.fireCooldown == b.fireCooldown && a.switchTicks == b.switchTicks &&
            a.reloadEmpty == b.reloadEmpty && a.triggerReleased == b.triggerReleased && a.meleeReleased == b.meleeReleased &&
            a.meleeCooldown == b.meleeCooldown && a.reloadTicks == b.reloadTicks &&

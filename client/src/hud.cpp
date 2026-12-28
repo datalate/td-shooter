@@ -18,6 +18,7 @@ namespace {
 using ui::kAccent;
 using ui::kDanger;
 using ui::kHealth;
+using ui::kArmor;
 using ui::kOverheal;
 using ui::kText;
 using ui::kTextDim;
@@ -195,11 +196,15 @@ void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Playe
         const float a = std::min(1.0f, (kPickupToastSeconds - t.age) * 3.0f);
         const std::string_view s =
             d.kind == PickupKind::Weapon ? fmt(buf, "{} [{}]", d.label, weaponSlot(d.weapon) + 1)
-            : d.kind == PickupKind::Ammo ? fmt(buf, "{} AMMO", d.label)
-                                         : std::string_view{"MEDKIT"};
+            : d.kind == PickupKind::Ammo   ? fmt(buf, "{} AMMO", d.label)
+            : d.kind == PickupKind::Armor  ? std::string_view{d.label}
+                                           : std::string_view{"MEDKIT"};
         const float y = std::round(bottom - 46.0f - static_cast<float>(i) * 8.0f - std::min(t.age * 20.0f, 3.0f));
         ui::drawText(batch, atlas, s, {right - ui::textWidth(s), y},
-                     withAlpha(d.kind == PickupKind::Health ? kHealth : kText, a));
+                     withAlpha(d.kind == PickupKind::Health ? kHealth
+                               : d.kind == PickupKind::Armor ? kArmor
+                                                             : kText,
+                               a));
     }
 
     const auto reloadBar = [&](float t) {
@@ -347,6 +352,14 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
                                    static_cast<float>(std::max(1, medkitHpCap(maxHp) - maxHp));
                 batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom - 3.0f},
                                {std::round(kBarW * std::min(over, 1.0f)), 3.0f}, kOverheal);
+            }
+            // Armor vest: a thin bar just under the health bar, with its points beside it.
+            if (p.armor > 0) {
+                const float af = static_cast<float>(std::min(p.armor, kMaxArmor)) / static_cast<float>(kMaxArmor);
+                batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom + 1.0f}, {kBarW, 2.0f}, {20, 20, 18, 200});
+                batch.drawRect(gpu::Layer::Ui, atlas, {6.0f, bottom + 1.0f}, {std::max(1.0f, std::round(kBarW * af)), 2.0f},
+                               kArmor);
+                ui::drawText(batch, atlas, fmt(buf, "AR {}", p.armor), {6.0f + kBarW + 4.0f, bottom - 3.0f}, kArmor);
             }
         }
 

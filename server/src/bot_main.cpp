@@ -90,10 +90,12 @@ struct Skill {
     float pickupRange;  // px (straight line) a pickup is considered from
     float ammoWant;     // go for ammo below this fraction of the carry limit
     float hpWant;       // go for medkits below this fraction of maxHp
+    float armorWant;    // go for vests below this fraction of kMaxArmor
     explicit Skill(float s)
         : reaction(lerpf(0.55f, 0.15f, s)), turnRate(lerpf(3.5f, 12.0f, s)), aimError(lerpf(0.16f, 0.03f, s)),
           moveError(lerpf(0.18f, 0.05f, s)), pickupInterval(static_cast<int>(lerpf(240.0f, 8.0f, s))),
-          pickupRange(lerpf(64.0f, 900.0f, s)), ammoWant(lerpf(0.1f, 0.9f, s)), hpWant(lerpf(0.3f, 1.8f, s)) {}
+          pickupRange(lerpf(64.0f, 900.0f, s)), ammoWant(lerpf(0.1f, 0.9f, s)), hpWant(lerpf(0.3f, 1.8f, s)),
+          armorWant(lerpf(0.2f, 1.0f, s)) {}
 };
 
 // Distance-to-goal field over the tiles (BFS, 8-connected without cutting
@@ -193,6 +195,9 @@ struct Bot {
         case td::PickupKind::Health:
             return me.hp < td::medkitHpCap(me.maxHp) &&
                    static_cast<float>(me.hp) < static_cast<float>(me.maxHp) * skill.hpWant;
+        case td::PickupKind::Armor:
+            return me.armor < td::kMaxArmor &&
+                   static_cast<float>(me.armor) < static_cast<float>(td::kMaxArmor) * skill.armorWant;
         }
         return false;
     }

@@ -510,6 +510,45 @@ TEST_CASE("God mode: no damage, kept across stages") {
     CHECK(w.gameOver());
 }
 
+TEST_CASE("Armor: soaks part of every hit, carries into the next stage and is lost on a restart") {
+    MissionDef m = strongMission({
+        stage("A", {{EnemyType::Rusher, {80.0f, 168.0f}, 3.14f}}),
+        stage("B", {{EnemyType::Grunt, {140.0f, 168.0f}, 3.14f}}),
+    });
+    m.startHp = 1000;
+    m.startMoney = shopItem(ShopItem::Armor).price;
+    World w = missionWorld(m);
+    REQUIRE(w.buy(0, ShopItem::Armor));
+    CHECK(w.players()[0].armor == kMaxArmor);
+    CHECK(w.players()[0].money == 0);
+    REQUIRE(w.startStage());
+    CHECK(w.players()[0].armor == kMaxArmor);
+
+    // The rusher's first hit: 22 = 13 to the vest + 9 to health.
+    const std::int32_t contact = tuningFor(EnemyType::Rusher).contactDamage;
+    for (int t = 0; t < 1200 && countEvents(w, EventType::PlayerHurt) == 0; ++t) idle(w, 1);
+    REQUIRE(countEvents(w, EventType::PlayerHurt) == 1);
+    const std::int32_t absorbed = absorbedByArmor(kMaxArmor, contact);
+    CHECK(absorbed > 0);
+    CHECK(w.players()[0].armor == kMaxArmor - absorbed);
+    CHECK(w.players()[0].hp == 1000 - (contact - absorbed));
+
+    // Clear the stage; the damaged vest carries into the next one while health refills.
+    clearStage(w);
+    REQUIRE(w.matchPhase() == MatchPhase::StageCleared);
+    const std::int32_t armorLeft = w.players()[0].armor;
+    CHECK(armorLeft < kMaxArmor);
+    idle(w, 200);
+    REQUIRE(w.matchPhase() == MatchPhase::Shop);
+    CHECK(w.players()[0].armor == armorLeft);
+    REQUIRE(w.startStage());
+    CHECK(w.players()[0].hp == w.players()[0].maxHp);
+    CHECK(w.players()[0].armor == armorLeft);
+
+    w.restartMission();
+    CHECK(w.players()[0].armor == 0);
+}
+
 // ---- Shop ------------------------------------------------------------------------
 
 TEST_CASE("Shop: prices, ownership, caps and effects") {
@@ -553,6 +592,22 @@ TEST_CASE("Shop: prices, ownership, caps and effects") {
     CHECK(p.maxHp == 50 + kMaxHpStep * kMaxHpUpgrades);
     CHECK(p.hpUpgrades == kMaxHpUpgrades);
     CHECK(shopCheck(p, ShopItem::MaxHp) == ShopStatus::Maxed);
+
+    // Armor vest: a flat price for a full vest; also replaces a damaged one.
+    p.money = shopItem(ShopItem::Armor).price - 1;
+    CHECK(shopCheck(p, ShopItem::Armor) == ShopStatus::TooExpensive);
+    p.money = shopItem(ShopItem::Armor).price;
+    CHECK(shopPrice(p, ShopItem::Armor) == 1000);
+    REQUIRE(applyPurchase(p, ShopItem::Armor));
+    CHECK(p.armor == kMaxArmor);
+    CHECK(p.money == 0);
+    p.money = 5000;
+    CHECK(shopCheck(p, ShopItem::Armor) == ShopStatus::Full);
+    CHECK_FALSE(applyPurchase(p, ShopItem::Armor));
+    p.armor = 40;
+    REQUIRE(applyPurchase(p, ShopItem::Armor));
+    CHECK(p.armor == kMaxArmor);
+    CHECK(p.money == 4000);
 }
 
 TEST_CASE("Shop: purchases go through the World only in the shop") {

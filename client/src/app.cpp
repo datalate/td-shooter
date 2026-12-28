@@ -842,9 +842,10 @@ void App::handleSimEvent(const Event& e) {
     case EventType::PickedUp: {
         if (e.value < 0 || static_cast<std::size_t>(e.value) >= kPickupTypeCount) break;
         const PickupKind kind = pickupDef(static_cast<PickupType>(e.value)).kind;
-        const Sound sound = kind == PickupKind::Weapon ? Sound::PickupGun
-                            : kind == PickupKind::Ammo ? Sound::PickupAmmo
-                                                       : Sound::PickupMed;
+        const Sound sound = kind == PickupKind::Weapon  ? Sound::PickupGun
+                            : kind == PickupKind::Ammo  ? Sound::PickupAmmo
+                            : kind == PickupKind::Armor ? Sound::PickupArmor
+                                                        : Sound::PickupMed;
         if (local) audio_.play(sound, 0.7f);
         else audio_.playAt(sound, e.pos, listener, 0.45f);
         break;
@@ -1022,11 +1023,11 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
         const float wave = std::sin(time * kPickupGlintRate + static_cast<float>(i) * 1.7f);
         d.flash = wave > 0.0f ? kPickupGlint * wave * wave * wave * wave * wave * wave : 0.0f;
         batch.draw(gpu::Layer::Actors, atlas, d);
-        // Label under it (guns and ammo; the medkit's cross speaks for itself).
+        // Label under it (guns, ammo and the vest; the medkit's cross speaks for itself).
         const PickupDef& def = pickupDef(pk.type);
         if (def.tag[0] != '\0')
             ui::drawTextCentered(batch, atlas, def.tag, std::round(pk.pos.x), std::round(pk.pos.y) + 6.0f,
-                                 def.kind == PickupKind::Weapon ? kPickupWeaponTag : kPickupAmmoTag, 1, true,
+                                 def.kind == PickupKind::Ammo ? kPickupAmmoTag : kPickupWeaponTag, 1, true,
                                  gpu::Layer::Actors);
     }
 

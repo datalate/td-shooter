@@ -78,10 +78,10 @@ std::uint64_t missionHash(const MissionDef& m) noexcept;
 
 // ---- Shop -------------------------------------------------------------------
 
-enum class ShopItem : std::uint8_t { Uzi, M4, M870, Ammo556, Ammo9mm, Ammo12ga, MaxHp, Count };
+enum class ShopItem : std::uint8_t { Uzi, M4, M870, Ammo556, Ammo9mm, Ammo12ga, MaxHp, Armor, Count };
 inline constexpr std::size_t kShopItemCount = static_cast<std::size_t>(ShopItem::Count);
 
-enum class ShopKind : std::uint8_t { Weapon, Ammo, MaxHp };
+enum class ShopKind : std::uint8_t { Weapon, Ammo, MaxHp, Armor };
 
 struct ShopItemDef {
     const char* label;
@@ -99,6 +99,7 @@ inline constexpr std::array<ShopItemDef, kShopItemCount> kShopItems{{
     {.label = "9MM AMMO X17", .kind = ShopKind::Ammo, .ammo = AmmoType::Pistol9mm, .price = 10},
     {.label = "12GA SHELLS X7", .kind = ShopKind::Ammo, .ammo = AmmoType::Shell12ga, .price = 25},
     {.label = "MAX HEALTH +20", .kind = ShopKind::MaxHp},
+    {.label = "ARMOR VEST", .kind = ShopKind::Armor, .price = 1000}, // a new vest, or a damaged one replaced
 }};
 
 inline constexpr std::int32_t kMaxHpStep = 20;

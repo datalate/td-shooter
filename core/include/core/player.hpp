@@ -19,6 +19,15 @@ struct PlayerTuning {
     float walkFactor = 0.52f;      // speed multiplier while walking (quiet): ~49.5 px/s
 };
 
+// Armor vest: soaks 3/5 of each hit (rounded) while it has points left, and
+// loses what it soaks; the rest goes to HP.
+inline constexpr std::int32_t kMaxArmor = 100;
+constexpr std::int32_t absorbedByArmor(std::int32_t armor, std::int32_t damage) noexcept {
+    if (armor <= 0 || damage <= 0) return 0;
+    const std::int32_t share = (damage * 3 + 2) / 5;
+    return share < armor ? share : armor;
+}
+
 struct Player {
     EntityId id;
     Vec2 pos;
@@ -51,6 +60,7 @@ struct Player {
     std::int32_t money = 0;
     std::int32_t maxHp = 100;
     std::uint8_t hpUpgrades = 0;                     // mission: max-HP upgrades bought
+    std::int32_t armor = 0;                          // vest points (0..kMaxArmor), see absorbedByArmor()
     std::uint8_t ownedMask = static_cast<std::uint8_t>((1u << kWeaponCount) - 1u); // bit per WeaponType
     std::array<std::int32_t, kAmmoCount> reserve = makeInfiniteReserve(); // spare rounds per AmmoType
 

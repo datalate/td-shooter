@@ -12,7 +12,7 @@ Layout (cell = 16x16 px, atlas = 128x128):
   row 6: player with pistol, player with pump shotgun (row 1 player holds the rifle),
          heavy (armoured enemy), shotgunner (enemy with a pump shotgun),
          gunman (enemy with a pistol), player with Uzi, thug (enemy with an Uzi)
-  row 7: pickups (sprites::kPickupByType): weapon crate, (2 free cells), 5.56 can, 9 mm box,
+  row 7: pickups (sprites::kPickupByType): weapon crate, armor vest, (1 free cell), 5.56 can, 9 mm box,
          12 ga box, medkit; cell (7,7) is the white cell
   (32,48): 3x3 bullet hole decal
   y=32..43: 3x5 bitmap font, ASCII 32..95 in 4x6 cells, 32 glyphs per row
@@ -490,7 +490,7 @@ def write_png(path, pixels):
 
 
 # Row 7: map pickups, drawn as seen from above lying on the floor (dark outline so
-# they read on any tile). Cells 1-2 are free (all guns share the crate in cell 0).
+# they read on any tile). Cell 2 is free (all guns share the crate in cell 0).
 for cx in range(7):
     assert all(img[112 + y][cx * CELL + x][3] == 0 for y in range(CELL) for x in range(CELL)), "row 7 is taken"
 
@@ -531,6 +531,34 @@ put(0, 7, 1, 7, (196, 178, 132, 255))  # rope handles
 put(0, 7, 1, 8, (196, 178, 132, 255))
 put(0, 7, 14, 7, (196, 178, 132, 255))
 put(0, 7, 14, 8, (196, 178, 132, 255))
+# Armor vest: an olive plate carrier lying flat, seen from above. Shoulder straps
+# around the neck opening, the front plate's outline, MOLLE webbing rows and a
+# coyote cummerbund at the sides.
+VEST = (74, 82, 56, 255)
+VEST_HI = (98, 108, 74, 255)
+VEST_DARK = (50, 56, 38, 255)
+COYOTE = (140, 118, 82, 255)
+for y in range(2, 4):  # shoulder straps
+    for x in list(range(4, 6)) + list(range(10, 12)):
+        put(1, 7, x, y, VEST_HI)
+for y in range(4, 14):
+    for x in range(3, 13):
+        if y < 6 and 6 <= x <= 9:
+            continue  # neck opening
+        put(1, 7, x, y, VEST)
+for y in range(8, 13):  # cummerbund
+    put(1, 7, 2, y, COYOTE)
+    put(1, 7, 13, y, COYOTE)
+for x in range(5, 11):  # plate outline
+    put(1, 7, x, 6, VEST_HI)
+    put(1, 7, x, 12, VEST_DARK)
+for y in range(6, 13):
+    put(1, 7, 5, y, VEST_HI)
+    put(1, 7, 10, y, VEST_DARK)
+for y in (8, 10):  # MOLLE webbing
+    for x in range(6, 10):
+        put(1, 7, x, y, VEST_DARK)
+outline_cell(1, 7)
 # 5.56 ammo can: olive steel with a lid seam, latch and yellow stencil.
 box(3, 7, 3, 5, 12, 10, (78, 88, 52, 255))
 for x in range(3, 13):

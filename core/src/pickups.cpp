@@ -37,6 +37,10 @@ bool applyPickup(Player& p, PickupType type) noexcept {
         if (p.hp >= medkitHpCap(p.maxHp)) return false;
         p.hp = std::min(medkitHpCap(p.maxHp), p.hp + d.amount);
         return true;
+    case PickupKind::Armor:
+        if (p.armor >= kMaxArmor) return false;
+        p.armor = std::min(kMaxArmor, p.armor + d.amount);
+        return true;
     }
     return false;
 }
