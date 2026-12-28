@@ -21,9 +21,11 @@ namespace {
 
 // Clamp huge frame gaps (breakpoints, window drags) to avoid a spiral of death.
 constexpr double kMaxFrameSeconds = 0.25;
-// Display-link pacing: each frame wakes this long before the vblank it's meant
-// for; it covers events + update + submit + GPU (~1-1.5 ms on the user's Mac).
-constexpr std::uint64_t kDisplayLinkLeadNs = 4'000'000;
+// Display-link pacing: each frame wakes this share of a refresh before the
+// vblank it's meant for; it must cover events + update + submit + GPU, and
+// macOS's event pump alone can take ~4 ms (M1). Half a refresh keeps presents
+// as far as possible from the deadline: 8.3 ms at 60 Hz, 4.2 ms at 120 Hz.
+constexpr std::uint64_t kDisplayLinkLeadDiv = 2;
 constexpr int kVirtualW = 480;
 constexpr int kVirtualH = 270;
 constexpr float kCameraLookAhead = 0.3f;  // fraction of the cursor offset
@@ -611,9 +613,12 @@ SDL_AppResult App::iterate() {
     SDL_PumpEvents(); // may switch modes (event callbacks run in here)
 
     const std::uint64_t now = SDL_GetPerformanceCounter();
+    // The frame clock ticks when the frame starts (after the pacing/vsync wait),
+    // not after the event pump: macOS's pump time varies by several ms from frame
+    // to frame, which would make the steps uneven while frames are shown evenly.
     const double frameSeconds =
-        std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
-    lastCounter_ = now;
+        std::min(static_cast<double>(waited - lastCounter_) / perfFreq_, kMaxFrameSeconds);
+    lastCounter_ = waited;
 
     if (mode_ != Mode::Game) {
         fireBlocked_ = true;
@@ -1267,19 +1272,22 @@ void App::paceFrame() noexcept {
     const std::uint64_t capPeriod =
         fpsCap_ > 0 ? std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(fpsCap_) : 0;
 
-    // Display link (macOS 14+): wake each frame kDisplayLinkLeadNs before a
+    // Display link (macOS 14+): wake each frame refresh / kDisplayLinkLeadDiv before a
     // vblank, so presents land at the same point of every refresh instead of
     // drifting into its deadline (which queues frames and blocks nextDrawable).
     // Vsync on: one frame per refresh, presented just in time (low-latency
     // vsync). Vsync off: the cap rounded to a whole number of refreshes; a cap
     // above the refresh rate (or unlimited) keeps the timer below.
     gpu::DisplayTiming dt;
-    const bool linked = displayLink_.timing(now, dt) && dt.vblankNs > kDisplayLinkLeadNs;
+    const bool linked = displayLink_.timing(now, dt) && dt.vblankNs > dt.periodNs;
     if (linked && (gpu_.vsync() || (capPeriod > 0 && capPeriod * 100 >= dt.periodNs * 95))) {
         nextFrameNs_ = 0;
         const std::uint64_t refresh = dt.periodNs;
         const std::uint64_t n = capPeriod > refresh ? (capPeriod + refresh / 2) / refresh : 1;
-        const std::uint64_t lead = std::min(kDisplayLinkLeadNs, refresh / 2);
+        if (debugLog_ && lastWakeNs_ == 0)
+            SDL_Log("debug: display link pacing: refresh %.2f ms, a frame every %u refresh(es)",
+                    static_cast<double>(refresh) / 1e6, static_cast<unsigned>(n));
+        const std::uint64_t lead = refresh / kDisplayLinkLeadDiv;
         // Never two frames for one slot: at least n refreshes (less half a
         // refresh of slack) after the last wake. A late frame takes the next slot.
         std::uint64_t earliest = now;
