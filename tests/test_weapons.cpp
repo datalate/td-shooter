@@ -266,6 +266,7 @@ TEST_CASE("Weapons: prediction matches the World through switches, semi-auto, pu
         // Cycle the guns every 150 ticks, fire in irregular bursts, reload now and then.
         const auto weapon = static_cast<WeaponType>(static_cast<std::size_t>(t / 150) % kWeaponCount);
         PlayerInput in = input(w, weapon, t % 11 < 6, t % 97 == 50);
+        if (t % 23 < 2) in.set(InputButton::Melee);
         in.moveX = (t / 40) % 2 ? 1.0f : -1.0f;
         in.aimAngle += static_cast<float>(t % 30) * 0.01f;
 
@@ -299,8 +300,164 @@ TEST_CASE("Weapons: prediction matches the World through switches, semi-auto, pu
         REQUIRE(predicted.reloadEmpty == real.reloadEmpty);
         REQUIRE(predicted.triggerReleased == real.triggerReleased);
         REQUIRE(predicted.fireCooldown == real.fireCooldown);
+        REQUIRE(predicted.meleeCooldown == real.meleeCooldown);
+        REQUIRE(predicted.meleeReleased == real.meleeReleased);
         REQUIRE(predicted.bloom == real.bloom);
+        CHECK(out.melee == (count(w, EventType::Melee) == 1));
     }
+}
+
+// ---- melee ---------------------------------------------------------------------
+
+namespace {
+
+// Steps with the melee button held (or not); returns the number of Melee events.
+int meleeStep(World& w, bool melee, Vec2 aimAt) {
+    PlayerInput in = input(w, me(w).weapon, false);
+    const Vec2 d = aimAt - me(w).pos;
+    in.aimAngle = std::atan2(d.y, d.x);
+    if (melee) in.set(InputButton::Melee);
+    const std::array inputs{in};
+    w.step(inputs);
+    return count(w, EventType::Melee);
+}
+
+const Enemy& firstEnemy(const World& w) {
+    for (const Enemy& e : w.enemies())
+        if (e.alive) return e;
+    return w.enemies().front();
+}
+
+} // namespace
+
+TEST_CASE("Melee: a strike hits an enemy in reach and in front, nothing behind or too far") {
+    SUBCASE("in front, in reach") {
+        World w = makeWorld();
+        const Vec2 at = me(w).pos + Vec2{14.0f, 0.0f};
+        w.spawnEnemy(EnemyType::Heavy, at, 0.0f);
+        const std::int32_t hp = firstEnemy(w).hp;
+        CHECK(meleeStep(w, true, at) == 1);
+        CHECK(count(w, EventType::MeleeHit) == 1);
+        CHECK(firstEnemy(w).hp == hp - kMelee.damage);
+    }
+    SUBCASE("slightly off the aim, inside the arc") {
+        World w = makeWorld();
+        const Vec2 at = me(w).pos + Vec2{12.0f, 7.0f};
+        w.spawnEnemy(EnemyType::Heavy, at, 0.0f);
+        const std::int32_t hp = firstEnemy(w).hp;
+        meleeStep(w, true, me(w).pos + Vec2{20.0f, 0.0f});
+        CHECK(firstEnemy(w).hp == hp - kMelee.damage);
+    }
+    SUBCASE("behind") {
+        World w = makeWorld();
+        const Vec2 at = me(w).pos + Vec2{-14.0f, 0.0f};
+        w.spawnEnemy(EnemyType::Heavy, at, 0.0f);
+        const std::int32_t hp = firstEnemy(w).hp;
+        CHECK(meleeStep(w, true, me(w).pos + Vec2{20.0f, 0.0f}) == 1); // the swing still happens
+        CHECK(count(w, EventType::MeleeHit) == 0);
+        CHECK(firstEnemy(w).hp == hp);
+    }
+    SUBCASE("out of reach") {
+        World w = makeWorld();
+        const Vec2 at = me(w).pos + Vec2{40.0f, 0.0f};
+        w.spawnEnemy(EnemyType::Heavy, at, 0.0f);
+        const std::int32_t hp = firstEnemy(w).hp;
+        meleeStep(w, true, at);
+        CHECK(count(w, EventType::MeleeHit) == 0);
+        CHECK(firstEnemy(w).hp == hp);
+    }
+}
+
+TEST_CASE("Melee: one strike per press, then a cooldown; the gun waits for the recovery") {
+    World w = makeWorld();
+    const Vec2 aim = me(w).pos + Vec2{20.0f, 0.0f};
+    for (int t = 0; t < weaponDef(me(w).weapon).drawTicks + 1; ++t) meleeStep(w, false, aim);
+    int strikes = 0;
+    for (int t = 0; t < 20; ++t) strikes += meleeStep(w, true, aim); // held down
+    CHECK(strikes == 1);
+    CHECK(me(w).fireCooldown == 0); // recovery (14) is over after 20 ticks
+    meleeStep(w, false, aim);
+    CHECK(meleeStep(w, true, aim) == 0); // released, but still cooling down
+    for (int t = 0; t < kMelee.cooldown; ++t) meleeStep(w, false, aim);
+    CHECK(meleeStep(w, true, aim) == 1);
+    CHECK(me(w).fireCooldown == kMelee.recovery);
+    CHECK(step(w, me(w).weapon, true) == 0); // can't fire straight after a strike
+}
+
+TEST_CASE("Melee: works with an empty gun and no spare ammo, and cancels a reload") {
+    Tilemap map = boxMap();
+    const PlayerTuning tuning{};
+    Player p{};
+    p.active = p.alive = true;
+    p.pos = {80.0f, 160.0f};
+    p.weapon = WeaponType::Pistol;
+    p.ownedMask = static_cast<std::uint8_t>(1u << static_cast<unsigned>(WeaponType::Pistol));
+    p.reserve.fill(0);
+    p.ammo.fill(0);
+
+    PlayerInput in{};
+    in.weapon = static_cast<std::uint8_t>(WeaponType::Pistol);
+    in.set(InputButton::Fire);
+    PlayerSimOutput dry;
+    simulatePlayer(p, in, 1, 7, map, tuning, dry);
+    CHECK_FALSE(dry.fired);
+
+    in.buttons = 0;
+    in.set(InputButton::Melee);
+    PlayerSimOutput out;
+    simulatePlayer(p, in, 2, 7, map, tuning, out);
+    CHECK(out.melee);
+
+    // Mid-reload: the strike drops it.
+    p.ammo.fill(3);
+    p.reserve.fill(50);
+    p.meleeCooldown = 0;
+    p.meleeReleased = true;
+    in.buttons = 0;
+    in.set(InputButton::Reload);
+    PlayerSimOutput reload;
+    simulatePlayer(p, in, 3, 7, map, tuning, reload);
+    REQUIRE(p.reloadTicks > 0);
+    in.buttons = 0;
+    in.set(InputButton::Melee);
+    PlayerSimOutput strike;
+    simulatePlayer(p, in, 4, 7, map, tuning, strike);
+    CHECK(strike.melee);
+    CHECK(p.reloadTicks == 0);
+    CHECK(p.mag() == 3);
+}
+
+TEST_CASE("Melee: in deathmatch a strike hits another player (lag-compensated) and counts the kill") {
+    MatchRules r;
+    r.mode = GameMode::Deathmatch;
+    r.spawnProtectTicks = 0;
+    Tilemap m = boxMap();
+    m.addPlayerSpawn({100.0f, 160.0f});
+    m.addPlayerSpawn({114.0f, 160.0f});
+    World w{4, r};
+    w.setMap(std::move(m));
+    w.addPlayer();
+    w.addPlayer();
+    REQUIRE(std::abs(w.players()[0].pos.x - w.players()[1].pos.x) == doctest::Approx(14.0f));
+
+    std::array<PlayerInput, 2> in{};
+    const Vec2 d = w.players()[1].pos - w.players()[0].pos;
+    in[0].aimAngle = std::atan2(d.y, d.x); // facing the other player
+    int strikes = 0;
+    for (int t = 0; t < 400 && w.players()[1].alive; ++t) {
+        // Follow up: each blow knocks the victim back.
+        const Vec2 gap = w.players()[1].pos - w.players()[0].pos;
+        in[0].aimAngle = std::atan2(gap.y, gap.x);
+        in[0].moveX = std::abs(gap.x) > 12.0f ? std::copysign(1.0f, gap.x) : 0.0f;
+        in[0].buttons = t % 2 == 0 ? static_cast<std::uint8_t>(InputButton::Melee) : 0;
+        in[0].tick = in[1].tick = w.tick();
+        in[0].viewTick = w.tick() > 4 ? w.tick() - 4 : 0; // looking at a slightly old state
+        w.step(in);
+        strikes += count(w, EventType::MeleeHit);
+    }
+    CHECK_FALSE(w.players()[1].alive);
+    CHECK(strikes == (100 + kMelee.damage - 1) / kMelee.damage);
+    CHECK(w.players()[0].kills == 1);
 }
 
 // ---- client: mouse wheel -> weapon step ----------------------------------------

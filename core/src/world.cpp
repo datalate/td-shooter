@@ -537,6 +537,8 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, p.switchTicks);
         hashI(h, p.reloadEmpty);
         hashI(h, p.triggerReleased);
+        hashI(h, p.meleeReleased);
+        hashI(h, p.meleeCooldown);
         hashI(h, p.reloadTicks);
         hashI(h, p.reloadTotal);
         hashI(h, p.ticksSinceShot);

@@ -225,8 +225,14 @@ void Hud::drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Playe
     ui::drawText(batch, atlas, cap, {right - capW, bottom - 5.0f - lift}, kTextDim);
     const gpu::Color c = drawing ? kTextDim : ammo == 0 ? kDanger : (ammo <= wd.magazine / 4 ? kAccent : kText);
     const std::string_view s = fmt(buf, "{}", ammo);
-    ui::drawText(batch, atlas, s, {right - capW - 2.0f - ui::textWidth(s, 2), bottom - 10.0f - lift}, c, 2);
+    const float countX = right - capW - 2.0f - ui::textWidth(s, 2);
+    ui::drawText(batch, atlas, s, {countX, bottom - 10.0f - lift}, c, 2);
     if (loading) reloadBar(reloadT);
+    // Dry with nothing to reload: point at the melee strike.
+    if (ammo == 0 && spare == 0 && !loading) {
+        constexpr std::string_view kHint = "RMB/V MELEE";
+        ui::drawText(batch, atlas, kHint, {countX - 6.0f - ui::textWidth(kHint), bottom - 5.0f}, kAccent);
+    }
 }
 
 // Red arcs around the player on the side the hits came from.

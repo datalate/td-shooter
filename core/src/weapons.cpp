@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace td {
 
@@ -14,12 +15,16 @@ void World::stepPlayer(Player& p, const PlayerInput& in) {
     PlayerSimOutput out;
     simulatePlayer(p, in, tick_, seed_, map_, playerTuning_, out);
     for (std::uint8_t i = 0; i < out.eventCount; ++i) emit(out.events[i]);
+    // This step produces state tick_+1; the player was looking at state viewTick.
+    std::uint8_t rewind = 0;
+    if (in.viewTick != 0 && in.viewTick <= tick_ + 1)
+        rewind = static_cast<std::uint8_t>(std::min<Tick>(tick_ + 1 - in.viewTick, kMaxRewindTicks));
+    if (out.melee) {
+        resolveMelee(p, out.meleeAngle, rewind);
+        makeNoise(p.pos, kMelee.noiseRadius, kMelee.noiseRadius * 0.6f);
+    }
     if (out.fired) {
         const WeaponDef& w = weaponDef(out.shot.weapon);
-        // This step produces state tick_+1; the shooter was looking at state viewTick.
-        std::uint8_t rewind = 0;
-        if (in.viewTick != 0 && in.viewTick <= tick_ + 1)
-            rewind = static_cast<std::uint8_t>(std::min<Tick>(tick_ + 1 - in.viewTick, kMaxRewindTicks));
         fireShot({.team = Team::Player,
                   .owner = static_cast<std::uint8_t>(p.id.index),
                   .weapon = out.shot.weapon,
@@ -51,6 +56,60 @@ void World::fireShot(const ShotParams& s, std::span<const float> pelletAngles) {
         projectiles_.push_back(Projectile{s.muzzle, s.muzzle, s.muzzle, fromAngle(angle) * s.speed, s.team, s.owner,
                                           s.lifetime, nextProjectileId_++, s.rewind, s.damage, s.knockback, s.weapon});
     }
+}
+
+void World::resolveMelee(const Player& p, float angle, std::uint8_t rewind) {
+    const Vec2 from = p.pos;
+    float bestDist = std::numeric_limits<float>::max();
+    enum class Hit : std::uint8_t { None, Enemy, Player } hit = Hit::None;
+    std::uint32_t hitIndex = 0;
+    Vec2 hitAt{};
+    Vec2 hitDir{};
+
+    const Aabb area{from, {kMelee.reach, kMelee.reach}}; // everything the strike can reach
+    for (const float offset : {0.0f, -kMelee.halfArc, kMelee.halfArc}) {
+        const Vec2 dir = fromAngle(angle + offset);
+        Vec2 to = from + dir * kMelee.reach;
+        if (const auto wall = raycastTiles(map_, from, to)) to = wall->point; // no striking through walls
+        const auto consider = [&](std::optional<float> t, Hit kind, std::uint32_t idx) {
+            if (!t) return;
+            const Vec2 at = from + (to - from) * *t;
+            const float d = length(at - from);
+            if (d < bestDist) {
+                bestDist = d;
+                hit = kind;
+                hitIndex = idx;
+                hitAt = at;
+                hitDir = dir;
+            }
+        };
+        // A plain scan rather than the grid: players step before this tick's grid
+        // rebuild, and a strike is rare (one per cooldown) and short-ranged.
+        for (std::uint32_t idx = 0; idx < enemies_.size(); ++idx) {
+            const Enemy& e = enemies_[idx];
+            if (!e.alive || !overlaps(area, e.bounds())) continue;
+            consider(segmentVsAabb(from, to, e.bounds()), Hit::Enemy, idx);
+        }
+        if (rules_.mode == GameMode::Deathmatch) {
+            for (std::uint32_t idx = 0; idx < players_.size(); ++idx) {
+                const Player& o = players_[idx];
+                if (!o.active || !o.alive || idx == p.id.index) continue;
+                const Aabb box{rewoundPlayerPos(idx, rewind), playerTuning_.halfExtents};
+                consider(segmentVsAabb(from, to, box), Hit::Player, idx);
+            }
+        }
+    }
+    if (hit == Hit::None) return;
+
+    const auto slot = static_cast<std::uint8_t>(p.id.index);
+    const Vec2 knockback = hitDir * kMelee.knockback;
+    bool landed = true;
+    if (hit == Hit::Enemy) damageEnemy(enemies_[hitIndex], kMelee.damage, knockback, slot, p.pos);
+    else landed = damagePlayer(players_[hitIndex], kMelee.damage, knockback, slot);
+    if (!landed) return;
+    Event ev{EventType::MeleeHit, Team::Player, p.id, hitAt, hitDir, 0, p.weapon};
+    ev.source = slot;
+    emit(ev);
 }
 
 Vec2 World::rewoundPlayerPos(std::uint32_t slot, std::uint8_t rewind) const noexcept {

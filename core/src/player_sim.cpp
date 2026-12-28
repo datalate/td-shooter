@@ -63,10 +63,28 @@ void stepWeapon(Player& p, const PlayerInput& in, Tick tick, std::uint64_t seed,
 
     const WeaponDef& w = weaponDef(p.weapon);
     decrement(p.fireCooldown);
+    decrement(p.meleeCooldown);
     if (p.ticksSinceShot < 0xffff) ++p.ticksSinceShot;
     if (p.ticksSinceShot > w.fireInterval + 1) p.bloom = std::max(0.0f, p.bloom - w.spreadRecovery);
     if (w.pumpTicks > 0 && p.ticksSinceShot == w.pumpTicks)
         out.push({EventType::ActionCycled, Team::Player, p.id, p.pos, fromAngle(p.aim), 0, p.weapon});
+
+    // Melee: always available, whatever is in hand. It drops a reload in progress,
+    // takes priority over firing and leaves the gun briefly off target.
+    if (!in.has(InputButton::Melee)) p.meleeReleased = true;
+    else if (p.meleeReleased && p.meleeCooldown == 0) {
+        p.meleeReleased = false;
+        p.meleeCooldown = kMelee.cooldown;
+        p.fireCooldown = std::max(p.fireCooldown, kMelee.recovery);
+        p.reloadTicks = p.reloadTotal = 0;
+        p.reloadEmpty = false;
+        p.spawnProtectTicks = 0;
+        out.melee = true;
+        out.meleeAngle = in.aimAngle;
+        out.push({EventType::Melee, Team::Player, p.id, p.pos, fromAngle(in.aimAngle), 0, p.weapon});
+        if (p.switchTicks > 0) --p.switchTicks;
+        return;
+    }
 
     if (p.switchTicks > 0) {
         --p.switchTicks;

@@ -36,6 +36,8 @@ struct Player {
     std::uint16_t reloadTotal = 0;    // length of the current reload step, for progress display
     bool reloadEmpty = false;         // the reload started from empty (bolt release / pump to come)
     bool triggerReleased = true;      // semi-auto: the trigger has been let go since the last shot
+    bool meleeReleased = true;        // the melee button has been let go since the last strike
+    std::uint16_t meleeCooldown = 0;  // >0: ticks until the next melee strike
     std::uint16_t ticksSinceShot = 0xffff;
     float bloom = 0.0f;               // extra spread from sustained fire (radians)
     std::uint16_t invulnTicks = 0;

@@ -200,6 +200,8 @@ private:
     std::vector<SortedDraw> sorted_;
     // Seconds since each enemy slot (re)spawned, for the fade-in.
     std::array<float, World::kMaxEnemies> enemyAge_{};
+    // Seconds left of each player's melee strike animation (sprite shoved along the aim).
+    std::array<float, World::kMaxPlayers> meleeAnim_{};
     // Opacity of the overlays floating above entities (name tags, "?"/"!"),
     // faded toward whether the entity itself is in line of sight.
     std::array<float, World::kMaxPlayers> playerTagAlpha_{};

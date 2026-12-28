@@ -25,6 +25,8 @@ struct PlayerSimOutput {
     };
     bool fired = false;
     Shot shot{};
+    bool melee = false;     // struck this tick (the World resolves the hit)
+    float meleeAngle = 0.0f;
     std::array<Event, 4> events{};
     std::uint8_t eventCount = 0;
 

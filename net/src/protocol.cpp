@@ -61,8 +61,10 @@ void writePlayerFull(ByteWriter& w, const Player& p) {
     w.i32(p.hp);
     for (const std::int32_t a : p.ammo) w.i32(a);
     w.u8(static_cast<std::uint8_t>(p.weapon));
-    w.u8(static_cast<std::uint8_t>((p.reloadEmpty ? 1u : 0u) | (p.triggerReleased ? 2u : 0u)));
+    w.u8(static_cast<std::uint8_t>((p.reloadEmpty ? 1u : 0u) | (p.triggerReleased ? 2u : 0u) |
+                                   (p.meleeReleased ? 4u : 0u)));
     w.u16(p.fireCooldown);
+    w.u16(p.meleeCooldown);
     w.u16(p.switchTicks);
     w.u16(p.reloadTicks);
     w.u16(p.reloadTotal);
@@ -99,7 +101,9 @@ void readPlayerFull(ByteReader& r, Player& p) noexcept {
     const std::uint8_t weaponFlags = r.u8();
     p.reloadEmpty = (weaponFlags & 1u) != 0;
     p.triggerReleased = (weaponFlags & 2u) != 0;
+    p.meleeReleased = (weaponFlags & 4u) != 0;
     p.fireCooldown = r.u16();
+    p.meleeCooldown = r.u16();
     p.switchTicks = r.u16();
     p.reloadTicks = r.u16();
     p.reloadTotal = r.u16();
@@ -165,7 +169,7 @@ void quantizeInput(PlayerInput& in) noexcept {
     in.moveY = dequantizeAxis(quantizeAxis(in.moveY));
     in.aimAngle = dequantizeAngle(quantizeAngle(in.aimAngle));
     in.buttons &= static_cast<std::uint8_t>(InputButton::Fire) | static_cast<std::uint8_t>(InputButton::Reload) |
-                  static_cast<std::uint8_t>(InputButton::Walk);
+                  static_cast<std::uint8_t>(InputButton::Walk) | static_cast<std::uint8_t>(InputButton::Melee);
     if (in.weapon >= kWeaponCount) in.weapon = 0;
 }
 

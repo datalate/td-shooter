@@ -227,6 +227,25 @@ static_assert([] {
     return true;
 }());
 
+// Melee strike: a punch, pistol-whip or rifle-butt with whatever is in hand.
+// Always available (no ammo), on its own button.
+struct MeleeDef {
+    float reach;             // px from the striker's centre
+    float halfArc;           // radians either side of the aim that the strike sweeps
+    std::int32_t damage;
+    float knockback;         // px/s added to the target
+    std::uint16_t cooldown;  // ticks between strikes
+    std::uint16_t recovery;  // ticks before the gun can fire after a strike
+    float noiseRadius;       // px: about as loud as running footsteps
+};
+inline constexpr MeleeDef kMelee{.reach = 15.0f,
+                                 .halfArc = 0.6f,
+                                 .damage = 35,
+                                 .knockback = 140.0f,
+                                 .cooldown = 30,
+                                 .recovery = 14,
+                                 .noiseRadius = 70.0f};
+
 constexpr const WeaponDef& weaponDef(WeaponType t) noexcept { return kWeapons[static_cast<std::size_t>(t)]; }
 
 // Damage of a round after falloff (fraction from WeaponDef::falloffAt): rounded,

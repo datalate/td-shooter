@@ -195,6 +195,9 @@ private:
     };
     // One trigger pull: a single Shot event and a projectile per pellet angle.
     void fireShot(const ShotParams& s, std::span<const float> pelletAngles);
+    // A player's melee strike at `angle`: sweeps a short arc, stopped by walls, and
+    // hits the nearest enemy (or, in deathmatch, player as seen `rewind` ticks ago).
+    void resolveMelee(const Player& p, float angle, std::uint8_t rewind);
     // Player `slot` as seen `rewind` ticks ago (current state if no history).
     Vec2 rewoundPlayerPos(std::uint32_t slot, std::uint8_t rewind) const noexcept;
     void recordPlayerHistory() noexcept;

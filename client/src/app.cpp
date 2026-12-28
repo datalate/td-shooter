@@ -42,6 +42,8 @@ constexpr std::uint8_t kShadowAlpha = 70;
 static_assert(sprites::kPickupByType.size() == kPickupTypeCount);
 constexpr float kPickupGlintRate = 1.3f; // rad/s of the glint wave (a short flash each ~5 s)
 constexpr float kPickupGlint = 0.55f;    // peak flash toward white
+constexpr float kMeleeAnimSeconds = 0.16f; // melee strike: sprite shoved forward and back
+constexpr float kMeleeShove = 3.0f;        // px at the peak of the strike
 constexpr gpu::Color kPickupWeaponTag{226, 190, 96, 220}; // world labels under pickups
 constexpr gpu::Color kPickupAmmoTag{190, 188, 176, 200};
 constexpr float kEnemyFadeIn = 0.4f; // s
@@ -486,6 +488,8 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         // Latched until a sim tick consumes it: a quick click between ticks still fires.
         if (event.button.button == SDL_BUTTON_LEFT && !paused_)
             latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Fire);
+        else if (event.button.button == SDL_BUTTON_RIGHT && !paused_ && !inShop())
+            latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Melee);
         break;
     case SDL_EVENT_KEY_DOWN:
         if (event.key.repeat) break;
@@ -507,6 +511,9 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
             if (complete) returnToMenu(menuScreen);
+            break;
+        case SDLK_V:
+            if (!paused_ && !inShop()) latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Melee);
             break;
         case SDLK_R:
             if (gameOver && !online_) net_->request(net::RequestKind::Restart);
@@ -735,6 +742,21 @@ void App::handleSimEvent(const Event& e) {
     }
     case EventType::DryFire:
         if (local) audio_.play(Sound::DryFire, 0.8f);
+        break;
+    case EventType::Melee:
+        if (e.entity.index < meleeAnim_.size()) meleeAnim_[e.entity.index] = kMeleeAnimSeconds;
+        if (local) audio_.play(Sound::MeleeSwing, 0.6f);
+        else audio_.playAt(Sound::MeleeSwing, e.pos, listener, 0.45f);
+        break;
+    case EventType::MeleeHit:
+        // The victim's hurt event brings the flesh impact and blood; this is the blow itself.
+        if (e.source == slot) {
+            audio_.play(Sound::MeleeHit, 0.8f);
+            vfx_.addTrauma(0.15f);
+            vfx_.addKick(e.dir, 1.2f);
+        } else {
+            audio_.playAt(Sound::MeleeHit, e.pos, listener, 0.7f);
+        }
         break;
     case EventType::ReloadStarted:
         if (!local) break;
@@ -1015,8 +1037,16 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
         // Remote players are already interpolated (prevPos == pos).
         const Vec2 pos = lerp(p.prevPos, p.pos, alpha);
         // Local player aims with the live cursor, not the last sim tick: zero aim lag.
+        const float aim = local && !paused_ ? in.input.aimAngle : p.aim;
+        // Melee strike: a quick shove along the aim, then a slower return.
+        Vec2 shove{};
+        if (float& m = meleeAnim_[slot]; m > 0.0f) {
+            m = std::max(0.0f, m - frameDt);
+            const float u = 1.0f - m / kMeleeAnimSeconds;
+            shove = fromAngle(aim) * (kMeleeShove * (u < 0.3f ? u / 0.3f : (1.0f - u) / 0.7f));
+        }
         const SpriteRegion& sprite = sprites::kPlayerByWeapon[static_cast<std::size_t>(p.weapon)];
-        gpu::SpriteDraw d{sprite, roundVec(pos), local && !paused_ ? in.input.aimAngle : p.aim};
+        gpu::SpriteDraw d{sprite, roundVec(pos + shove), aim};
         if (dm) d.color = kSlotTints[slot];
         if (p.invulnTicks > 0) {
             d.color = {255, 90, 90, 255}; // brief red hit flash

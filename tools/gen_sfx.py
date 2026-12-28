@@ -387,6 +387,34 @@ def main():
         mix_into(shot, env(lowpass(noise(urng, 0.03), 700), 0.008, 0.0003), 0.026, 0.25)
         write(f"smg_shoot_{i}", fade_out(shot, 0.12), 0.88)
 
+    # Melee: a fast swing (cloth and air whoosh, rising then falling band) and a
+    # blunt strike (a low body thump with a slap and gear rattle). Own RNG.
+    mrng = random.Random(4471)
+    for i in range(1, 4):
+        sec = mrng.uniform(0.16, 0.2)
+        air = noise(mrng, sec)
+        # A low band at the ends and a high band in the middle: the pitch of the
+        # air rises and falls as the swing passes by.
+        low = biquad(air, "bp", 550, 1.2)
+        high = biquad(air, "bp", mrng.uniform(1800, 2300), 1.4)
+        whoosh = []
+        for k in range(len(air)):
+            u = math.sin(math.pi * k / len(air))
+            whoosh.append(u * u * (low[k] * (1.0 - u) + high[k] * u))
+        out = silence(sec + 0.05)
+        mix_into(out, whoosh, 0.0, 0.8)
+        mix_into(out, env(lowpass(noise(mrng, 0.05), 500), 0.02, 0.004), 0.0, 0.25)  # clothing
+        write(f"melee_swing_{i}", fade_out(out, 0.03), 0.45)
+    for i in range(1, 4):
+        out = silence(0.3)
+        mix_into(out, env(lowpass(noise(mrng, 0.15), 220), 0.035, 0.0008), 0.0, 1.3)
+        mix_into(out, env(sweep(0.15, 140, 55, 0.025), 0.05, 0.0008), 0.0, 0.8)
+        mix_into(out, env(biquad(noise(mrng, 0.05), "bp", mrng.uniform(900, 1300), 1.0), 0.008, 0.0003), 0.0, 0.55)
+        for _ in range(2):  # gear rattle
+            mix_into(out, env(partials(0.03, [2100, 3300, 4800], mrng, 0.1), 0.006, 0.0003),
+                     mrng.uniform(0.01, 0.06), 0.07)
+        write(f"melee_hit_{i}", fade_out(softclip(out, 1.5), 0.05), 0.8)
+
     print(f"wrote sounds to {OUT}")
 
 

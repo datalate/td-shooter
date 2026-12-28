@@ -425,6 +425,7 @@ bool NetClient::isPredictedEvent(const Event& e) const noexcept {
     case EventType::WeaponSwitched:
     case EventType::ShellLoaded:
     case EventType::ActionCycled:
+    case EventType::Melee:
     case EventType::DryFire: return e.team == Team::Player && e.entity.index == slot;
     default: return false;
     }

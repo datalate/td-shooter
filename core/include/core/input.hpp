@@ -11,6 +11,7 @@ enum class InputButton : std::uint8_t {
     Fire   = 1u << 0,
     Reload = 1u << 1,
     Walk   = 1u << 2, // move slowly and quietly
+    Melee  = 1u << 3, // strike with whatever is in hand (edge-triggered)
 };
 
 // One player's input for one simulation tick. Plain data so it can be sent over

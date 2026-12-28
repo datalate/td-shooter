@@ -170,6 +170,7 @@ struct Bot {
     float targetSpeed = 0.0f;  // smoothed px/s
     float reactTimer = 0.0f;   // > 0: target spotted but not reacted to yet
     float memoryTimer = 0.0f;  // time left to keep a target that went out of sight
+    bool meleeHeld = false;    // melee pressed last tick (released in between strikes)
     std::int32_t lastHp = 0;
     float hurtLook = 0.0f;     // direction to turn after being shot by an unseen player
     float hurtLookTimer = 0.0f;
@@ -205,6 +206,15 @@ struct Bot {
             if (me.owns(w) && (me.ammo[i] > 0 || spare != 0)) return static_cast<std::uint8_t>(w);
         }
         return static_cast<std::uint8_t>(me.weapon);
+    }
+
+    static bool hasAnyAmmo(const td::Player& me) {
+        for (std::size_t i = 0; i < td::kWeaponCount; ++i) {
+            const auto w = static_cast<td::WeaponType>(i);
+            if (me.owns(w) && (me.ammo[i] > 0 || me.reserve[static_cast<std::size_t>(td::weaponDef(w).ammo)] != 0))
+                return true;
+        }
+        return false;
     }
 
     // Heads for the nearest wanted pickup in range (straight-line distance); false if none.
@@ -373,10 +383,21 @@ struct Bot {
             }
             const float want = std::atan2(d.y, d.x) + aimError;
             turnToward(want, skill.turnRate, dt);
-            in.moveX *= 0.4f; // slow down while shooting
-            in.moveY *= 0.4f;
+            const float dist = td::length(d);
+            const bool dry = !hasAnyAmmo(me);
+            if (dry && dist > 1.0f) {
+                in.moveX = d.x / dist; // nothing to shoot with: close in for a melee strike
+                in.moveY = d.y / dist;
+            } else {
+                in.moveX *= 0.4f; // slow down while shooting
+                in.moveY *= 0.4f;
+            }
             reactTimer -= dt;
             const bool onTarget = std::abs(wrapAngle(want - facing)) < kFireTolerance;
+            // Melee when in reach (centre distance: reach plus the target's half
+            // width). Alternate ticks so the button is released between strikes.
+            meleeHeld = !meleeHeld && reactTimer <= 0.0f && onTarget && dist < td::kMelee.reach + 4.0f;
+            if (meleeHeld) in.set(td::InputButton::Melee);
             if (pauseTicks > 0) {
                 --pauseTicks;
             } else if (reactTimer <= 0.0f && onTarget) {

@@ -43,6 +43,8 @@ Snapshot sampleSnapshot() {
     s.local.reloadEmpty = true;
     s.local.triggerReleased = false;
     s.local.fireCooldown = 3;
+    s.local.meleeCooldown = 9;
+    s.local.meleeReleased = false;
     s.local.reloadTicks = 40;
     s.local.reloadTotal = 120;
     s.local.ticksSinceShot = 9;
@@ -180,7 +182,7 @@ TEST_CASE("protocol: quantizeInput is idempotent and matches the wire") {
     quantizeInput(again);
     CHECK(again.moveX == in.moveX);
     CHECK(again.aimAngle == in.aimAngle);
-    CHECK(in.buttons == 0x07);
+    CHECK(in.buttons == 0x0f);
 
     PlayerInput bad;
     bad.weapon = 200; // out of range from a hostile client: falls back to the rifle
@@ -321,6 +323,8 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.local.reloadEmpty);
     CHECK_FALSE(d.local.triggerReleased);
     CHECK(d.local.fireCooldown == 3);
+    CHECK(d.local.meleeCooldown == 9);
+    CHECK_FALSE(d.local.meleeReleased);
     CHECK(d.local.reloadTicks == 40);
     CHECK(d.local.reloadTotal == 120);
     CHECK(d.local.ticksSinceShot == 9);
