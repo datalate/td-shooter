@@ -46,6 +46,13 @@ if(APPLE)
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist"
     BUILD_RPATH "@executable_path/../Frameworks")
+  # Display link for frame pacing (gpu/display_link.hpp). ARC; the __bridge cast
+  # is a C-style cast by syntax, hence -Wno-old-style-cast for this file only.
+  enable_language(OBJCXX)
+  target_sources(td_client PRIVATE src/gpu/display_link_mac.mm)
+  set_source_files_properties(src/gpu/display_link_mac.mm PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc;-Wno-old-style-cast")
+  target_link_libraries(td_client PRIVATE "-framework AppKit" "-framework QuartzCore")
 elseif(UNIX)
   set_target_properties(td_client PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()

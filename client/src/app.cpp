@@ -21,6 +21,9 @@ namespace {
 
 // Clamp huge frame gaps (breakpoints, window drags) to avoid a spiral of death.
 constexpr double kMaxFrameSeconds = 0.25;
+// Display-link pacing: each frame wakes this long before the vblank it's meant
+// for; it covers events + update + submit + GPU (~1-1.5 ms on the user's Mac).
+constexpr std::uint64_t kDisplayLinkLeadNs = 4'000'000;
 constexpr int kVirtualW = 480;
 constexpr int kVirtualH = 270;
 constexpr float kCameraLookAhead = 0.3f;  // fraction of the cursor offset
@@ -117,6 +120,9 @@ bool App::init(int argc, char* argv[]) {
     initAssetRoot();
 
     if (!gpu_.init("TD Shooter", kVirtualW * 3, kVirtualH * 3)) return false;
+    // macOS 14+: frames are paced to the display's vblanks (see paceFrame()).
+    const bool linked = displayLink_.start(gpu_.window());
+    if (debugLog_) SDL_Log("debug: display link pacing %s", linked ? "on" : "unavailable (timer pacing)");
     if (!renderer_.init(gpu_, kVirtualW, kVirtualH)) return false;
 
     audio_.init(); // optional: the game runs silent without an audio device
@@ -1257,22 +1263,53 @@ void App::applyPendingVsync() {
 
 void App::paceFrame() noexcept {
     paceRequestedNs_ = 0;
+    const std::uint64_t now = SDL_GetTicksNS();
+    const std::uint64_t capPeriod =
+        fpsCap_ > 0 ? std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(fpsCap_) : 0;
+
+    // Display link (macOS 14+): wake each frame kDisplayLinkLeadNs before a
+    // vblank, so presents land at the same point of every refresh instead of
+    // drifting into its deadline (which queues frames and blocks nextDrawable).
+    // Vsync on: one frame per refresh, presented just in time (low-latency
+    // vsync). Vsync off: the cap rounded to a whole number of refreshes; a cap
+    // above the refresh rate (or unlimited) keeps the timer below.
+    gpu::DisplayTiming dt;
+    const bool linked = displayLink_.timing(now, dt) && dt.vblankNs > kDisplayLinkLeadNs;
+    if (linked && (gpu_.vsync() || (capPeriod > 0 && capPeriod * 100 >= dt.periodNs * 95))) {
+        nextFrameNs_ = 0;
+        const std::uint64_t refresh = dt.periodNs;
+        const std::uint64_t n = capPeriod > refresh ? (capPeriod + refresh / 2) / refresh : 1;
+        const std::uint64_t lead = std::min(kDisplayLinkLeadNs, refresh / 2);
+        // Never two frames for one slot: at least n refreshes (less half a
+        // refresh of slack) after the last wake. A late frame takes the next slot.
+        std::uint64_t earliest = now;
+        if (lastWakeNs_ != 0) earliest = std::max(earliest, lastWakeNs_ + n * refresh - refresh / 2);
+        const std::uint64_t base = dt.vblankNs - lead; // a past slot
+        std::uint64_t wake = base;
+        if (earliest > base) wake = base + (earliest - base + refresh - 1) / refresh * refresh;
+        if (wake > now) {
+            paceRequestedNs_ = wake - now;
+            SDL_DelayPrecise(paceRequestedNs_);
+        }
+        lastWakeNs_ = wake;
+        return;
+    }
+    lastWakeNs_ = 0;
+
     // One limiter at a time: with vsync on, a cap at or above the display's refresh
     // would only fight the vsync wait (drifting in and out of phase), so vsync rules.
-    if (fpsCap_ <= 0 || (gpu_.vsync() && 1000.0 / fpsCap_ <= refreshMs_ + 0.1)) {
+    if (capPeriod == 0 || (gpu_.vsync() && 1000.0 / fpsCap_ <= refreshMs_ + 0.1)) {
         nextFrameNs_ = 0;
         return;
     }
-    const std::uint64_t period = std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(fpsCap_);
-    const std::uint64_t now = SDL_GetTicksNS();
     // Fixed schedule (no drift), but a frame more than one period late restarts it
     // instead of rushing the following frames to catch up.
-    if (nextFrameNs_ == 0 || now > nextFrameNs_ + period) nextFrameNs_ = now;
+    if (nextFrameNs_ == 0 || now > nextFrameNs_ + capPeriod) nextFrameNs_ = now;
     else if (now < nextFrameNs_) {
         paceRequestedNs_ = nextFrameNs_ - now;
         SDL_DelayPrecise(paceRequestedNs_);
     }
-    nextFrameNs_ += period;
+    nextFrameNs_ += capPeriod;
 }
 
 void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2, std::uint64_t t3) {

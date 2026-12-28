@@ -4,6 +4,7 @@
 #include "audio.hpp"
 #include "core/world.hpp"
 #include "game_server.hpp"
+#include "gpu/display_link.hpp"
 #include "gpu/gpu_device.hpp"
 #include "gpu/renderer.hpp"
 #include "hud.hpp"
@@ -139,6 +140,7 @@ private:
     void applyPendingVsync();
 
     gpu::GpuDevice gpu_;
+    gpu::DisplayLink displayLink_; // after gpu_: stopped before the window goes
     gpu::Renderer renderer_;
     InputMapper inputMapper_;
     Audio audio_;
@@ -246,6 +248,7 @@ private:
     // Frame-rate cap (OPTIONS, 0 = unlimited): paceFrame() sleeps until nextFrameNs_.
     int fpsCap_ = 0;
     std::uint64_t nextFrameNs_ = 0;
+    std::uint64_t lastWakeNs_ = 0; // display-link pacing: when the last frame was woken
     double refreshMs_ = 1000.0 / 60.0; // the window's display, refreshed every second
 
     // Window-title stats.
