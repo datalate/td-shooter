@@ -81,6 +81,13 @@ void Menu::init(std::string_view defaultName, std::string_view cliName) {
                         volume_ = std::clamp(percent, 0, kMaxVolume);
                 }
                 else if (line.starts_with("vsync=")) vsync_ = line.substr(6) != "0";
+                else if (line.starts_with("fps_cap=")) {
+                    const std::string_view v = line.substr(8);
+                    int fps = -1;
+                    if (std::from_chars(v.data(), v.data() + v.size(), fps).ec == std::errc{})
+                        if (const auto it = std::ranges::find(kFpsCaps, fps); it != kFpsCaps.end())
+                            fpsCapIndex_ = static_cast<std::size_t>(it - kFpsCaps.begin());
+                }
                 else if (line.starts_with("completed=")) {
                     std::string_view ids = line.substr(10);
                     while (!ids.empty()) {
@@ -111,6 +118,8 @@ void Menu::savePrefs() const {
     text += std::to_string(volume_);
     text += "\nvsync=";
     text += vsync_ ? '1' : '0';
+    text += "\nfps_cap=";
+    text += std::to_string(fpsCap());
     text += "\ncompleted=";
     for (std::size_t i = 0; i < completed_.size(); ++i) {
         if (i > 0) text += ',';
@@ -154,10 +163,24 @@ Menu::Action Menu::setVolume(int percent) noexcept {
     return Action::VolumeChanged;
 }
 
-Menu::Action Menu::setVolumeAt(float mouseX, Vec2 view) noexcept {
-    const Rect bar = layout(view)[0];
+Menu::Action Menu::setFpsCapIndex(int index) noexcept {
+    const auto i = static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(kFpsCaps.size()) - 1));
+    if (i == fpsCapIndex_) return Action::None;
+    fpsCapIndex_ = i;
+    return Action::FpsCapChanged;
+}
+
+Menu::Action Menu::setSliderAt(std::size_t item, float mouseX, Vec2 view) noexcept {
+    const Rect bar = layout(view)[item];
     const float t = std::clamp((mouseX - bar.pos.x) / bar.size.x, 0.0f, 1.0f);
-    return setVolume(static_cast<int>(std::lround(t * static_cast<float>(kMaxVolume))));
+    if (item == 0) return setVolume(static_cast<int>(std::lround(t * static_cast<float>(kMaxVolume))));
+    // The fps bar is split into equal segments, one per step.
+    return setFpsCapIndex(static_cast<int>(t * static_cast<float>(kFpsCaps.size())));
+}
+
+Menu::Action Menu::stepSlider(std::size_t item, int steps) noexcept {
+    if (item == 0) return setVolume(volume_ + steps * kVolumeStep);
+    return setFpsCapIndex(static_cast<int>(fpsCapIndex_) + steps);
 }
 
 void Menu::setError(std::string_view text) { error_.assign(text); }
@@ -187,8 +210,9 @@ std::array<Menu::Rect, Menu::kMaxItems> Menu::layout(Vec2 view) const noexcept {
         r[n] = {{cx - 60.0f, 92.0f + static_cast<float>(n) * 20.0f + 44.0f}, {120.0f, kButtonH}};
     } else if (screen_ == Screen::Options) {
         r[0] = {{cx - kSliderW * 0.5f, kSliderY}, {kSliderW, kSliderH}};
-        r[1] = {{cx - 80.0f, 138.0f}, {160.0f, kButtonH}};
-        r[2] = {{cx - 60.0f, 170.0f}, {120.0f, kButtonH}};
+        r[1] = {{cx - kSliderW * 0.5f, kSliderY + 32.0f}, {kSliderW, kSliderH}};
+        r[2] = {{cx - 80.0f, kSliderY + 58.0f}, {160.0f, kButtonH}};
+        r[3] = {{cx - 60.0f, kSliderY + 90.0f}, {120.0f, kButtonH}};
     } else {
         const float x = cx - kFieldW * 0.5f;
         r[0] = {{x, 100.0f}, {kFieldW, kFieldH}};
@@ -245,12 +269,12 @@ Menu::Action Menu::activate(std::size_t item) {
         }
     }
     if (screen_ == Screen::Options) {
-        if (item == 1) {
+        if (item == 2) {
             vsync_ = !vsync_;
             return Action::VsyncChanged;
         }
-        if (item == 2) backToMain();
-        return Action::None; // Enter on the slider does nothing
+        if (item == 3) backToMain();
+        return Action::None; // Enter on a slider does nothing
     }
     if (screen_ == Screen::Missions) {
         if (item < missionCount()) {
@@ -288,7 +312,7 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
         // Hovering a button takes the keyboard focus, unless a field is being typed in.
-        if (dragging_) return setVolumeAt(mouseVirtual.x, view);
+        if (dragging_) return setSliderAt(dragItem_, mouseVirtual.x, view);
         if (const int h = hit(mouseVirtual, view); h >= 0 && !isField(focus_) && !isField(static_cast<std::size_t>(h)))
             focus_ = static_cast<std::size_t>(h);
         break;
@@ -299,7 +323,8 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
             if (isSlider(item)) {
                 focus_ = item;
                 dragging_ = true;
-                return setVolumeAt(mouseVirtual.x, view);
+                dragItem_ = item;
+                return setSliderAt(item, mouseVirtual.x, view);
             }
             if (isField(item)) focus_ = item;
             else return activate(item);
@@ -308,12 +333,14 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event.button.button == SDL_BUTTON_LEFT && dragging_) {
             dragging_ = false;
-            return Action::VolumeChanged; // the drag's final level (plays the sample once)
+            // The volume drag's final level (plays the sample once); the fps cap applied as it moved.
+            if (dragItem_ == 0) return Action::VolumeChanged;
         }
         break;
     case SDL_EVENT_MOUSE_WHEEL:
+        // The wheel adjusts the focused slider (hovering focuses it), else the volume.
         if (screen_ == Screen::Options && event.wheel.integer_y != 0)
-            return setVolume(volume_ + event.wheel.integer_y * kVolumeStep);
+            return stepSlider(isSlider(focus_) ? focus_ : 0, event.wheel.integer_y);
         break;
     case SDL_EVENT_TEXT_INPUT:
         if (event.text.text != nullptr) typeText(event.text.text);
@@ -327,12 +354,12 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
             break;
         case SDLK_LEFT:
         case SDLK_A:
-            if (isSlider(focus_)) return setVolume(volume_ - kVolumeStep);
+            if (isSlider(focus_)) return stepSlider(focus_, -1);
             if (isVsyncToggle(focus_)) return activate(focus_);
             break;
         case SDLK_RIGHT:
         case SDLK_D:
-            if (isSlider(focus_)) return setVolume(volume_ + kVolumeStep);
+            if (isSlider(focus_)) return stepSlider(focus_, 1);
             if (isVsyncToggle(focus_)) return activate(focus_);
             break;
         case SDLK_UP:
@@ -429,22 +456,37 @@ void Menu::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         ui::drawTextCentered(batch, atlas, "ENTER START    ESC BACK", cx, view.y - 14.0f, ui::kTextDim);
     } else if (screen_ == Screen::Options) {
         ui::drawTextCentered(batch, atlas, "OPTIONS", cx, 78.0f, ui::kTextDim);
-        const Rect& r = rects[0];
-        const bool hl = highlighted(0) || dragging_;
-        ui::drawText(batch, atlas, "MASTER VOLUME", {r.pos.x, r.pos.y - 8.0f}, hl ? ui::kAccent : ui::kTextDim);
+        const auto slider = [&](std::size_t i, std::string_view label, std::string_view value, float fraction,
+                                std::size_t notches) {
+            const Rect& r = rects[i];
+            const bool hl = highlighted(i) || (dragging_ && dragItem_ == i);
+            ui::drawText(batch, atlas, label, {r.pos.x, r.pos.y - 8.0f}, hl ? ui::kAccent : ui::kTextDim);
+            ui::drawText(batch, atlas, value, {r.pos.x + r.size.x - ui::textWidth(value), r.pos.y - 8.0f}, ui::kText);
+            batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kFieldBg);
+            const float inner = r.size.x - 4.0f;
+            const float fill = std::round(inner * fraction);
+            if (fill > 0.0f)
+                batch.drawRect(gpu::Layer::Ui, atlas, {r.pos.x + 2.0f, r.pos.y + 2.0f}, {fill, r.size.y - 4.0f},
+                               hl ? ui::kAccent : ui::kText);
+            // Segment dividers for a stepped slider.
+            for (std::size_t k = 1; k < notches; ++k) {
+                const float x = std::round(r.pos.x + 2.0f + inner * static_cast<float>(k) / static_cast<float>(notches));
+                batch.drawRect(gpu::Layer::Ui, atlas, {x, r.pos.y + 2.0f}, {1.0f, r.size.y - 4.0f}, kFieldBg);
+            }
+            outline(batch, atlas, r.pos, r.size, hl ? ui::kAccent : ui::kTextDim);
+        };
         std::array<char, 8> buf{};
         const auto res = std::format_to_n(buf.data(), buf.size(), "{}%", volume_);
-        const std::string_view pct{buf.data(), static_cast<std::size_t>(res.out - buf.data())};
-        ui::drawText(batch, atlas, pct, {r.pos.x + r.size.x - ui::textWidth(pct), r.pos.y - 8.0f}, ui::kText);
-        batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kFieldBg);
-        const float inner = r.size.x - 4.0f;
-        const float fill = std::round(inner * volumeGain());
-        if (fill > 0.0f)
-            batch.drawRect(gpu::Layer::Ui, atlas, {r.pos.x + 2.0f, r.pos.y + 2.0f}, {fill, r.size.y - 4.0f},
-                           hl ? ui::kAccent : ui::kText);
-        outline(batch, atlas, r.pos, r.size, hl ? ui::kAccent : ui::kTextDim);
-        button(1, vsync_ ? "VSYNC: ON" : "VSYNC: OFF");
-        button(2, "BACK");
+        slider(0, "MASTER VOLUME", {buf.data(), static_cast<std::size_t>(res.out - buf.data())}, volumeGain(), 0);
+        std::array<char, 12> fpsBuf{};
+        const auto fpsRes = std::format_to_n(fpsBuf.data(), fpsBuf.size(), "{} FPS", fpsCap());
+        const std::string_view fpsText =
+            fpsCap() == 0 ? std::string_view{"UNLIMITED"}
+                          : std::string_view{fpsBuf.data(), static_cast<std::size_t>(fpsRes.out - fpsBuf.data())};
+        slider(1, "FPS CAP", fpsText,
+               static_cast<float>(fpsCapIndex_ + 1) / static_cast<float>(kFpsCaps.size()), kFpsCaps.size());
+        button(2, vsync_ ? "VSYNC: ON" : "VSYNC: OFF");
+        button(3, "BACK");
         ui::drawTextCentered(batch, atlas, "LEFT/RIGHT ADJUST    ENTER TOGGLE    ESC BACK", cx, view.y - 14.0f,
                              ui::kTextDim);
     } else {

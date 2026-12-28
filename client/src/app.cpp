@@ -142,6 +142,7 @@ bool App::init(int argc, char* argv[]) {
     menu_.init(defaultName, cliName_);
     audio_.setMasterGain(menu_.volumeGain());
     if (!menu_.vsync()) gpu_.setVsync(false); // GpuDevice starts with vsync on
+    fpsCap_ = menu_.fpsCap();
     loadMissions();
     if (cliConnect_) startOnline(*cliConnect_);
     else returnToMenu(Menu::Screen::Main);
@@ -436,6 +437,10 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
             if (!menu_.draggingVolume()) audio_.play(Sound::ReloadEnd, 0.7f); // a sample at the new level
             break;
         case Menu::Action::VsyncChanged: vsyncDirty_ = true; break; // applied between frames
+        case Menu::Action::FpsCapChanged:
+            fpsCap_ = menu_.fpsCap();
+            nextFrameNs_ = 0; // restart the schedule
+            break;
         case Menu::Action::Quit: return SDL_APP_SUCCESS;
         case Menu::Action::None: break;
         }
@@ -615,7 +620,9 @@ SDL_AppResult App::iterate() {
 
     // Wait for the GPU and the swapchain image first, then sample input: keeps
     // input-to-photon latency low (on Metal the vsync wait is in the acquire).
+    // The fps cap sleeps first, so input is still sampled right after the wait.
     const std::uint64_t frameStart = SDL_GetPerformanceCounter();
+    paceFrame();
     renderer_.beginFrame();
     const std::uint64_t waited = SDL_GetPerformanceCounter();
     // Before the events: their sounds (menus, shop) count toward this frame's
@@ -1274,6 +1281,17 @@ void App::applyPendingVsync() {
     gpu_.setVsync(menu_.vsync());
 }
 
+void App::paceFrame() noexcept {
+    if (fpsCap_ <= 0) return;
+    const std::uint64_t period = std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(fpsCap_);
+    const std::uint64_t now = SDL_GetTicksNS();
+    // Fixed schedule (no drift), but a frame more than one period late restarts it
+    // instead of rushing the following frames to catch up.
+    if (nextFrameNs_ == 0 || now > nextFrameNs_ + period) nextFrameNs_ = now;
+    else if (now < nextFrameNs_) SDL_DelayPrecise(nextFrameNs_ - now);
+    nextFrameNs_ += period;
+}
+
 void App::countEvent(std::uint32_t type) noexcept {
     auto bump = [](std::uint16_t& n) { if (n != UINT16_MAX) ++n; };
     if (type == SDL_EVENT_MOUSE_MOTION) bump(eventCounts_.motion);
@@ -1298,7 +1316,8 @@ void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, s
 
     // A frame that took over 1.5 refreshes missed at least one; a 2 ms event pump is
     // logged even when the frame still made it (it eats into the budget).
-    if (debugLog_ && (f.total() > 1.5f * static_cast<float>(refreshMs_) || f.events > 2.0f))
+    const double budgetMs = fpsCap_ > 0 ? std::max(refreshMs_, 1000.0 / fpsCap_) : refreshMs_;
+    if (debugLog_ && (f.total() > 1.5f * static_cast<float>(budgetMs) || f.events > 2.0f))
         SDL_Log("debug: slow frame %.2f ms (refresh %.2f ms): wait %.2f events %.2f work %.2f outside %.2f"
                 " | events: motion %u key %u button %u wheel %u window %u other %u",
                 static_cast<double>(f.total()), refreshMs_, static_cast<double>(f.wait),
@@ -1319,9 +1338,10 @@ void App::updateFrameStats(double frameSeconds, double cpuSeconds) {
 
     std::array<char, 192> title{};
     const int n = std::snprintf(title.data(), title.size(),
-                  "TD Shooter | %u fps | avg %.2f ms | worst %.2f ms | cpu %.2f ms | %u sprites | vsync %s",
+                  "TD Shooter | %u fps | avg %.2f ms | worst %.2f ms | cpu %.2f ms | %u sprites | vsync %s | cap %d",
                   statsFrames_, 1000.0 * statsTimer_ / statsFrames_, 1000.0 * statsWorstFrame_,
-                  1000.0 * statsCpu_ / statsFrames_, renderer_.batch().count(), gpu_.vsync() ? "on" : "off");
+                  1000.0 * statsCpu_ / statsFrames_, renderer_.batch().count(), gpu_.vsync() ? "on" : "off",
+                  fpsCap_);
     if (online_ && net_ && n > 0 && static_cast<std::size_t>(n) < title.size())
         std::snprintf(title.data() + n, title.size() - static_cast<std::size_t>(n), " | ping %.0f ms",
                       static_cast<double>(net_->stats().rttMs));
