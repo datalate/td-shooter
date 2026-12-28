@@ -414,7 +414,7 @@ SDL_AppResult App::handleEvent(const SDL_Event& event) {
             audio_.setMasterGain(menu_.volumeGain());
             if (!menu_.draggingVolume()) audio_.play(Sound::ReloadEnd, 0.7f); // a sample at the new level
             break;
-        case Menu::Action::VsyncChanged: gpu_.setVsync(menu_.vsync()); break;
+        case Menu::Action::VsyncChanged: vsyncDirty_ = true; break; // applied between frames
         case Menu::Action::Quit: return SDL_APP_SUCCESS;
         case Menu::Action::None: break;
         }
@@ -592,8 +592,9 @@ SDL_AppResult App::iterate() {
         return SDL_APP_CONTINUE;
     }
 
-    // Wait for the GPU first, then sample input: keeps input-to-photon latency low.
-    renderer_.waitForFrame();
+    // Wait for the GPU and the swapchain image first, then sample input: keeps
+    // input-to-photon latency low (on Metal the vsync wait is in the acquire).
+    renderer_.beginFrame();
     // Before the events: their sounds (menus, shop) count toward this frame's
     // per-sound limit, in every mode.
     audio_.beginFrame();
@@ -608,8 +609,8 @@ SDL_AppResult App::iterate() {
         fireBlocked_ = true;
         iterateMenu(frameSeconds);
         renderer_.render();
-        updateFrameStats(frameSeconds, static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_ -
-                                           renderer_.lastAcquireWaitSeconds());
+        applyPendingVsync();
+        updateFrameStats(frameSeconds, static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_);
         return SDL_APP_CONTINUE;
     }
 
@@ -672,10 +673,9 @@ SDL_AppResult App::iterate() {
 
     buildFrame(in, net_->predictionAlpha(), dt);
     renderer_.render();
+    applyPendingVsync();
 
-    // Our own work only: the swapchain acquire can block on vsync (Metal).
-    const double cpuSeconds =
-        static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_ - renderer_.lastAcquireWaitSeconds();
+    const double cpuSeconds = static_cast<double>(SDL_GetPerformanceCounter() - now) / perfFreq_;
     updateFrameStats(frameSeconds, cpuSeconds);
     return SDL_APP_CONTINUE;
 }
@@ -1216,6 +1216,12 @@ void App::drawDebugOverlay() {
                                      ns.interpDelayTicks, ns.inputSlack, ns.clockRate));
     line(y0 + 16.0f, std::format_to_n(buf.data(), buf.size(), "CORRECTIONS {:.1f}/S  MAX {:.1f}PX  TOTAL {}",
                                       ns.correctionsPerSec, ns.maxCorrectionPx, net_->totalCorrections()));
+}
+
+void App::applyPendingVsync() {
+    if (!vsyncDirty_) return;
+    vsyncDirty_ = false;
+    gpu_.setVsync(menu_.vsync());
 }
 
 void App::updateFrameStats(double frameSeconds, double cpuSeconds) {

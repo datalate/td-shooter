@@ -25,11 +25,19 @@ struct Letterbox {
 //   3. UI layer drawn on top at virtual resolution (always pixel-aligned).
 class Renderer {
 public:
+    Renderer() = default;
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    ~Renderer(); // submits a frame left open by beginFrame()
+
     bool init(GpuDevice& gpu, int virtualWidth, int virtualHeight);
 
-    // Blocks until the GPU can accept a new frame. Call at the start of a frame,
-    // *before* sampling input, to minimise input-to-photon latency.
-    void waitForFrame();
+    // Starts a frame: waits for a frame-in-flight slot and acquires the swapchain
+    // image. Every blocking wait (the GPU fence and, on Metal, the vsync wait for
+    // a free drawable) happens here, so call it at the start of a frame *before*
+    // sampling input to minimise input-to-photon latency. render() finishes it.
+    // Don't change swapchain parameters (vsync) between the two.
+    void beginFrame();
 
     SpriteBatch& batch() noexcept { return batch_; }
     SDL_GPUTexture* atlas() const noexcept { return atlas_.get(); }
@@ -54,13 +62,9 @@ public:
     // frame; on its own grid it glides with the camera.
     void setFocus(Vec2 p) noexcept { focus_ = p; }
 
-    // Uploads the batch, renders all passes and submits.
+    // Uploads the batch, renders all passes and submits the frame begun by
+    // beginFrame() (nothing is drawn if it had no swapchain image).
     void render();
-
-    // Seconds the last render() spent blocked acquiring the swapchain image.
-    // On Metal that's where the vsync wait lands (nextDrawable blocks), so frame
-    // CPU stats subtract it to measure only our own work.
-    double lastAcquireWaitSeconds() const noexcept { return acquireWaitSeconds_; }
 
 private:
     bool createSceneTargets();
@@ -87,7 +91,9 @@ private:
     PipelineHandle fillPipeline_; // visibility triangles -> mask
     PipelineHandle presentPipeline_;
     bool fogEnabled_ = false;
-    double acquireWaitSeconds_ = 0.0;
+    // The open frame between beginFrame() and render().
+    SDL_GPUCommandBuffer* frameCmd_ = nullptr;
+    SDL_GPUTexture* frameSwapchain_ = nullptr;
     Vec2 focus_{};
     Letterbox letterbox_;
     SDL_FColor clearColor_{0.04f, 0.04f, 0.04f, 1.0f};

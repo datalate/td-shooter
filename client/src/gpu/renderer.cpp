@@ -152,7 +152,37 @@ bool Renderer::createPipelines() {
     return true; // shaders are released here; pipelines keep what they need
 }
 
-void Renderer::waitForFrame() { SDL_WaitForGPUSwapchain(device_, gpu_->window()); }
+Renderer::~Renderer() {
+    // Quitting mid-frame: a command buffer holding a swapchain image can't be
+    // cancelled, so submit it (it draws nothing).
+    if (frameCmd_) SDL_SubmitGPUCommandBuffer(frameCmd_);
+}
+
+void Renderer::beginFrame() {
+    if (frameCmd_) SDL_SubmitGPUCommandBuffer(frameCmd_); // render() was skipped
+    frameCmd_ = nullptr;
+    frameSwapchain_ = nullptr;
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
+    if (!cmd) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_AcquireGPUCommandBuffer: %s", SDL_GetError());
+        return;
+    }
+    SDL_GPUTexture* swapchain = nullptr;
+    Uint32 swapW = 0, swapH = 0;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, gpu_->window(), &swapchain, &swapW, &swapH)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Acquire swapchain: %s", SDL_GetError());
+        SDL_CancelGPUCommandBuffer(cmd);
+        return;
+    }
+    if (!swapchain) { // minimized or not ready
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return;
+    }
+    frameCmd_ = cmd;
+    frameSwapchain_ = swapchain;
+    updateLetterbox(swapW, swapH);
+}
 
 void Renderer::updateLetterbox(Uint32 swapW, Uint32 swapH) noexcept {
     const int sx = static_cast<int>(swapW) / virtualW_;
@@ -172,31 +202,11 @@ Vec2 Renderer::windowToVirtual(Vec2 windowPos) const noexcept {
 }
 
 void Renderer::render() {
-    acquireWaitSeconds_ = 0.0;
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
-    if (!cmd) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_AcquireGPUCommandBuffer: %s", SDL_GetError());
-        return;
-    }
-
-    SDL_GPUTexture* swapchain = nullptr;
-    Uint32 swapW = 0, swapH = 0;
-    // waitForFrame() already waited for a frame-in-flight slot, but on Metal this
-    // still blocks until the layer has a free drawable (the vsync wait), so time it.
-    const Uint64 acquireStart = SDL_GetPerformanceCounter();
-    const bool acquired = SDL_AcquireGPUSwapchainTexture(cmd, gpu_->window(), &swapchain, &swapW, &swapH);
-    acquireWaitSeconds_ = static_cast<double>(SDL_GetPerformanceCounter() - acquireStart) /
-                          static_cast<double>(SDL_GetPerformanceFrequency());
-    if (!acquired) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Acquire swapchain: %s", SDL_GetError());
-        SDL_CancelGPUCommandBuffer(cmd);
-        return;
-    }
-    if (!swapchain) { // minimized or not ready
-        SDL_SubmitGPUCommandBuffer(cmd);
-        return;
-    }
-    updateLetterbox(swapW, swapH);
+    SDL_GPUCommandBuffer* cmd = frameCmd_;
+    SDL_GPUTexture* swapchain = frameSwapchain_;
+    frameCmd_ = nullptr;
+    frameSwapchain_ = nullptr;
+    if (!cmd) return; // no swapchain image this frame
 
     batch_.upload(cmd);
     if (fogEnabled_) visibility_.upload(cmd);

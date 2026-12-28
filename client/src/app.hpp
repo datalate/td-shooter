@@ -130,6 +130,9 @@ private:
     void drawCrosshair(const SampledInput& in);
     void drawDebugOverlay();
     void updateFrameStats(double frameSeconds, double cpuSeconds);
+    // Applies a vsync change from the options menu. Swapchain parameters may only
+    // change between frames (not while beginFrame() holds a swapchain image).
+    void applyPendingVsync();
 
     gpu::GpuDevice gpu_;
     gpu::Renderer renderer_;
@@ -209,6 +212,7 @@ private:
 
     std::uint64_t lastCounter_ = 0;
     double perfFreq_ = 1.0;
+    bool vsyncDirty_ = false;
 
     // Fog of war (F4 cycles): vision cone, all-round, or off.
     enum class FogMode : std::uint8_t { Cone, AllRound, Off };

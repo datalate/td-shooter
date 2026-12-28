@@ -103,6 +103,7 @@ Actions are pinned to commit SHAs; keep them pinned when bumping.
   2. `present.frag` composites them. Outside the mask the scene is darkened and desaturated and actors are hidden. The result is upscaled by an integer factor with a sub-pixel camera offset.
   3. The `Layer::Ui` layer is drawn last, on the swapchain.
   - Things the player should only see when in view go on `Layer::Actors`.
+  - Frame order: `Renderer::beginFrame()` (`SDL_WaitAndAcquireGPUSwapchainTexture`: the frame-in-flight fence and, on Metal, the vsync wait for a drawable) runs *before* events and input are sampled, then `render()` submits. Swapchain parameters (vsync) only change between frames (`App::applyPendingVsync`). The title's `cpu` time therefore excludes every GPU/vsync wait.
 
 ## Networking
 - **Model:** the server is authoritative. Clients send inputs (the last ≤8 ticks per packet, unsequenced) and receive snapshots (30 Hz online, 60 Hz in single player).
