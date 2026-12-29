@@ -18,12 +18,15 @@ namespace td {
 
 // Main menu: missions (mission select), survival (endless waves),
 // multiplayer with an address (host[:port]) and name field, or options (master
-// volume, vsync). Event-driven; draws on the UI layer in virtual pixels.
-// Remembers the last address and name, the volume, vsync and the completed
-// missions in a small prefs file.
+// volume, fps cap, vsync, fullscreen). Event-driven; draws on the UI layer in
+// virtual pixels. Remembers the last address and name, the volume, vsync, the
+// fps cap, fullscreen and the completed missions in a small prefs file.
 class Menu {
 public:
-    enum class Action : std::uint8_t { None, StartMission, SinglePlayer, Connect, VolumeChanged, VsyncChanged, FpsCapChanged, Quit };
+    enum class Action : std::uint8_t {
+        None, StartMission, SinglePlayer, Connect, VolumeChanged, VsyncChanged, FpsCapChanged,
+        FullscreenChanged, Quit
+    };
     enum class Screen : std::uint8_t { Main, Missions, Multiplayer, Options };
 
     struct MissionEntry {
@@ -72,8 +75,13 @@ public:
     // A slider over the predefined steps; default unlimited.
     static constexpr std::array<int, 3> kFpsCaps{60, 120, 0};
     int fpsCap() const noexcept { return kFpsCaps[fpsCapIndex_]; }
+    // Fullscreen on/off (Action::FullscreenChanged when toggled). Default off.
+    bool fullscreen() const noexcept { return fullscreen_; }
+    // Keeps the toggle in step with the window when it is changed elsewhere (F11, --fullscreen).
+    void setFullscreen(bool on) noexcept { fullscreen_ = on; }
 
-    // Writes the current address, name, volume, vsync, fps cap and completed missions to the prefs file.
+    // Writes the current address, name, volume, vsync, fps cap, fullscreen and completed missions
+    // to the prefs file.
     void savePrefs() const;
 
 private:
@@ -97,7 +105,7 @@ private:
     // Main: 0 missions, 1 survival, 2 multiplayer, 3 quit.
     // Missions: 0..n-1 the missions, n back.
     // Multiplayer: 0 address, 1 name, 2 connect, 3 back.
-    // Options: 0 volume slider, 1 fps cap slider, 2 vsync toggle, 3 back.
+    // Options: 0 volume slider, 1 fps cap slider, 2 vsync toggle, 3 fullscreen toggle, 4 back.
     static constexpr std::size_t kMainItems = 5; // missions, survival, multiplayer, options, quit
     static constexpr std::size_t kMainOptions = 3;
     static constexpr std::size_t kMaxItems = kMaxMissions + 1;
@@ -107,13 +115,14 @@ private:
         case Screen::Main: return kMainItems;
         case Screen::Missions: return missionCount() + 1;
         case Screen::Multiplayer: return 4;
-        case Screen::Options: return 4;
+        case Screen::Options: return 5;
         }
         return 0;
     }
     bool isSlider(std::size_t item) const noexcept { return screen_ == Screen::Options && item <= 1; }
     bool isField(std::size_t item) const noexcept { return screen_ == Screen::Multiplayer && item < 2; }
-    bool isVsyncToggle(std::size_t item) const noexcept { return screen_ == Screen::Options && item == 2; }
+    // The vsync / fullscreen toggles, which Left/Right flip like a slider.
+    bool isToggle(std::size_t item) const noexcept { return screen_ == Screen::Options && (item == 2 || item == 3); }
     std::array<Rect, kMaxItems> layout(Vec2 view) const noexcept;
     int hit(Vec2 mouse, Vec2 view) const noexcept;
 
@@ -149,6 +158,7 @@ private:
     bool dragging_ = false; // LMB held on a slider
     std::size_t dragItem_ = 0; // which slider
     bool vsync_ = true;
+    bool fullscreen_ = false;
     std::size_t fpsCapIndex_ = kFpsCaps.size() - 1; // unlimited
     float time_ = 0.0f;
 };

@@ -81,6 +81,7 @@ void Menu::init(std::string_view defaultName, std::string_view cliName) {
                         volume_ = std::clamp(percent, 0, kMaxVolume);
                 }
                 else if (line.starts_with("vsync=")) vsync_ = line.substr(6) != "0";
+                else if (line.starts_with("fullscreen=")) fullscreen_ = line.substr(11) != "0";
                 else if (line.starts_with("fps_cap=")) {
                     const std::string_view v = line.substr(8);
                     int fps = -1;
@@ -118,6 +119,8 @@ void Menu::savePrefs() const {
     text += std::to_string(volume_);
     text += "\nvsync=";
     text += vsync_ ? '1' : '0';
+    text += "\nfullscreen=";
+    text += fullscreen_ ? '1' : '0';
     text += "\nfps_cap=";
     text += std::to_string(fpsCap());
     text += "\ncompleted=";
@@ -212,7 +215,8 @@ std::array<Menu::Rect, Menu::kMaxItems> Menu::layout(Vec2 view) const noexcept {
         r[0] = {{cx - kSliderW * 0.5f, kSliderY}, {kSliderW, kSliderH}};
         r[1] = {{cx - kSliderW * 0.5f, kSliderY + 32.0f}, {kSliderW, kSliderH}};
         r[2] = {{cx - 80.0f, kSliderY + 58.0f}, {160.0f, kButtonH}};
-        r[3] = {{cx - 60.0f, kSliderY + 90.0f}, {120.0f, kButtonH}};
+        r[3] = {{cx - 80.0f, kSliderY + 78.0f}, {160.0f, kButtonH}};
+        r[4] = {{cx - 60.0f, kSliderY + 106.0f}, {120.0f, kButtonH}};
     } else {
         const float x = cx - kFieldW * 0.5f;
         r[0] = {{x, 100.0f}, {kFieldW, kFieldH}};
@@ -273,7 +277,11 @@ Menu::Action Menu::activate(std::size_t item) {
             vsync_ = !vsync_;
             return Action::VsyncChanged;
         }
-        if (item == 3) backToMain();
+        if (item == 3) {
+            fullscreen_ = !fullscreen_;
+            return Action::FullscreenChanged;
+        }
+        if (item == 4) backToMain();
         return Action::None; // Enter on a slider does nothing
     }
     if (screen_ == Screen::Missions) {
@@ -355,12 +363,12 @@ Menu::Action Menu::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
         case SDLK_LEFT:
         case SDLK_A:
             if (isSlider(focus_)) return stepSlider(focus_, -1);
-            if (isVsyncToggle(focus_)) return activate(focus_);
+            if (isToggle(focus_)) return activate(focus_);
             break;
         case SDLK_RIGHT:
         case SDLK_D:
             if (isSlider(focus_)) return stepSlider(focus_, 1);
-            if (isVsyncToggle(focus_)) return activate(focus_);
+            if (isToggle(focus_)) return activate(focus_);
             break;
         case SDLK_UP:
             focus_ = (focus_ + n - 1) % n;
@@ -486,7 +494,8 @@ void Menu::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         slider(1, "FPS CAP", fpsText,
                static_cast<float>(fpsCapIndex_ + 1) / static_cast<float>(kFpsCaps.size()), kFpsCaps.size());
         button(2, vsync_ ? "VSYNC: ON" : "VSYNC: OFF");
-        button(3, "BACK");
+        button(3, fullscreen_ ? "FULLSCREEN: ON" : "FULLSCREEN: OFF");
+        button(4, "BACK");
         ui::drawTextCentered(batch, atlas, "LEFT/RIGHT ADJUST    ENTER TOGGLE    ESC BACK", cx, view.y - 14.0f,
                              ui::kTextDim);
     } else {

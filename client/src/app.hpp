@@ -139,6 +139,8 @@ private:
     // Applies a vsync change from the options menu. Swapchain parameters may only
     // change between frames (not while beginFrame() holds a swapchain image).
     void applyPendingVsync();
+    // Fullscreen on/off, keeping the options toggle in step (F11 flips it too).
+    void setFullscreen(bool on);
     // Pumps the OS events once and hands each to handleEvent().
     SDL_AppResult pumpEvents();
     // renderer_.render(), then applyPendingVsync().
