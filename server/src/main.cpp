@@ -1,6 +1,6 @@
 // Dedicated server: authoritative simulation at 60 Hz over ENet.
 //
-//   td_server [--port 27015] [--map path.tmj] [--mode dm|waves] [--frags 25]
+//   td_server [--port 25015] [--map path.tmj] [--mode dm|waves] [--frags 25]
 //             [--time 10] [--max-players 16] [--snapshot-hz 30] [--seed N] [--ticks N]
 //
 // --ticks N stops after N ticks (0 = run until Ctrl+C); handy for headless

@@ -22,7 +22,7 @@ Top-down pixel-art shooter in C++23 that runs on Windows, macOS and Linux.
 cmake --preset debug && cmake --build --preset debug
 ctest --preset debug                 # or ./build/debug/tests/td_tests
 cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
-./build/debug/server/td_server                       # dedicated DM server, port 27015
+./build/debug/server/td_server                       # dedicated DM server, port 25015
 ./build/debug/client/td_client --connect 127.0.0.1 --name A   # join it (no args = main menu)
 ./build/debug/server/td_bots --connect 127.0.0.1 --count 3    # headless bot clients
 ```

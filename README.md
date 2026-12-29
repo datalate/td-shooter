@@ -68,7 +68,7 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 ## Running
 
 ```sh
-./build/debug/server/td_server                                  # dedicated Deathmatch server on port 27015
+./build/debug/server/td_server                                  # dedicated Deathmatch server on port 25015
 ./build/debug/client/td_client --connect 127.0.0.1 --name A     # join it (no arguments = main menu)
 ./build/debug/server/td_bots --connect 127.0.0.1 --count 3      # add 3 bots
 ```
@@ -77,7 +77,7 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 
 | Option | Description |
 |---|---|
-| `--connect host[:port]` | Skip the menu and connect to a server (the default port is 27015) |
+| `--connect host[:port]` | Skip the menu and connect to a server (the default port is 25015) |
 | `--name NAME` | Player name for this run (it is not saved; it defaults to the saved name or `$USER`) |
 | `--fullscreen` | Start fullscreen |
 | `--debug` | Diagnostic logging (frame pacing, slow frames, weapon selection) |
@@ -88,7 +88,7 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 
 | Option | Default | Description |
 |---|---|---|
-| `--port N` | 27015 | UDP port |
+| `--port N` | 25015 | UDP port |
 | `--map path` | `assets/maps/arena.tmj` | Tiled map |
 | `--mode dm\|waves` | `dm` | Deathmatch or wave survival |
 | `--frags N` | 25 | Frag limit |

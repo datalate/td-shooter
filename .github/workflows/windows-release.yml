@@ -78,7 +78,7 @@ jobs:
 
             td_client                                  single player
             td_client --connect HOST[:PORT] --name YOU join a deathmatch server
-            td_server [--port 27015] [--frags 25] [--time 10]
+            td_server [--port 25015] [--frags 25] [--time 10]
             td_bots --connect HOST[:PORT] --count 3 [--skill 0..1]
 
           Controls: WASD move, mouse aim, LMB fire, R reload, Shift walk,

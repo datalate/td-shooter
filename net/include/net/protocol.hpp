@@ -22,7 +22,7 @@ namespace td::net {
 
 inline constexpr std::uint32_t kProtocolMagic = 0x48534454u; // "TDSH"
 inline constexpr std::uint16_t kProtocolVersion = 10; // v10: Sell request, Sold event (v9: armor, v8: melee)
-inline constexpr std::uint16_t kDefaultPort = 27015;
+inline constexpr std::uint16_t kDefaultPort = 25015;
 inline constexpr std::size_t kMaxNameLen = 16;
 inline constexpr std::size_t kMaxMapNameLen = 64;
 inline constexpr std::size_t kMaxInputsPerPacket = 8; // redundancy against loss
