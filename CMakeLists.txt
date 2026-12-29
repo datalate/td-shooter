@@ -12,6 +12,14 @@ option(TD_BUILD_TESTS    "Build unit tests"                ON)
 option(TD_WARNINGS_AS_ERRORS "Treat warnings as errors"    ON)
 option(TD_SANITIZE       "Enable ASan + UBSan (GCC/Clang)" OFF)
 
+# The client's display link (client/src/gpu/display_link_mac.mm) is Objective-C++.
+# Enabled here, not in client/: CMake requires a language to be enabled in the
+# top-most directory using it, otherwise generation can fail with "Missing
+# variable CMAKE_OBJCXX_COMPILE_OBJECT" (seen on the macOS release CI).
+if(APPLE AND TD_BUILD_CLIENT)
+  enable_language(OBJCXX)
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(ProjectOptions)
 include(Dependencies)

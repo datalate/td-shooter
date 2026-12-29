@@ -48,7 +48,7 @@ if(APPLE)
     BUILD_RPATH "@executable_path/../Frameworks")
   # Display link for frame pacing (gpu/display_link.hpp). ARC; the __bridge cast
   # is a C-style cast by syntax, hence -Wno-old-style-cast for this file only.
-  enable_language(OBJCXX)
+  # (OBJCXX is enabled in the top-level CMakeLists.txt.)
   target_sources(td_client PRIVATE src/gpu/display_link_mac.mm)
   set_source_files_properties(src/gpu/display_link_mac.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-Wno-old-style-cast")
