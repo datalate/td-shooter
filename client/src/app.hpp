@@ -7,6 +7,7 @@
 #include "gpu/display_link.hpp"
 #include "gpu/gpu_device.hpp"
 #include "gpu/renderer.hpp"
+#include "gpu/vblank_clock.hpp"
 #include "hud.hpp"
 #include "input_mapper.hpp"
 #include "mapio/mission.hpp"
@@ -138,6 +139,10 @@ private:
     // Applies a vsync change from the options menu. Swapchain parameters may only
     // change between frames (not while beginFrame() holds a swapchain image).
     void applyPendingVsync();
+    // Pumps the OS events once and hands each to handleEvent().
+    SDL_AppResult pumpEvents();
+    // renderer_.render(), then applyPendingVsync().
+    void submitFrame();
 
     gpu::GpuDevice gpu_;
     gpu::DisplayLink displayLink_; // after gpu_: stopped before the window goes
@@ -230,27 +235,50 @@ private:
     // --debug: general diagnostic logging (SDL_Log, "debug:" prefix). Gate any
     // verbose/diagnostic output on this.
     bool debugLog_ = false;
+    // Frame stats in the window title, updated once a second. Off by default on
+    // macOS (--title-stats turns it on): SDL_SetWindowTitle there caused hitches
+    // (docs/mac-frame-pacing.md). The F3 overlay shows the same numbers.
+#if defined(__APPLE__)
+    bool titleStats_ = false;
+#else
+    bool titleStats_ = true;
+#endif
     // Where each frame's time went, in ms (the F3 graph stacks these; --debug logs
     // slow frames). Sum = start of this frame to the start of the next.
     struct FrameTiming {
         float work = 0.0f;    // sim/net update, frame building, GPU submit
-        float events = 0.0f;  // SDL_PumpEvents (incl. our event handlers)
-        float outside = 0.0f; // between iterate() calls (SDL/OS)
+        float events = 0.0f;  // pumpEvents(): SDL_PumpEvents plus our event handlers
+        float pump = 0.0f;    // SDL_PumpEvents's share of events
+        float outside = 0.0f; // between iterate() calls (main.cpp's loop: ~0)
         float wait = 0.0f;    // fps cap sleep + beginFrame (frame-in-flight fence + swapchain/vsync)
         float pace = 0.0f;    // the fps cap's share of wait
         float total() const noexcept { return work + events + outside + wait; }
     };
     std::array<FrameTiming, 240> frameTimings_{};
-    std::uint64_t pacedAt_ = 0; // perf counter when paceFrame() returned this frame
+    std::uint64_t pacedAt_ = 0;  // perf counter when paceFrame() returned this frame
+    std::uint64_t pumpTicks_ = 0; // SDL_PumpEvents alone, to split FrameTiming::events
     std::uint64_t paceRequestedNs_ = 0; // the cap's requested sleep this frame
     std::size_t frameTimeHead_ = 0;
     std::uint64_t prevFrameEnd_ = 0;
     // Frame-rate cap (OPTIONS, 0 = unlimited): paceFrame() sleeps until nextFrameNs_.
     int fpsCap_ = 0;
     std::uint64_t nextFrameNs_ = 0;
-    std::uint64_t lastWakeNs_ = 0; // display-link pacing: when the last frame was woken
-    std::uint64_t targetVblankNs_ = 0;     // display-link pacing: the vblank this frame is aimed at (0 = none)
+    // Vblank pacing (macOS 14+): the display link feeds vblank_, which paceFrame()
+    // uses to start each frame just in time for a vblank. --no-vblank-pace turns
+    // it off (A/B against the plain timer); see docs/mac-frame-pacing.md.
+    bool vblankPace_ = true;
+    bool startFullscreen_ = false; // --fullscreen
+    gpu::VblankClock vblank_;
+    std::uint64_t frameCostNs_ = 0;        // recent frame cost, behind the pacing lead
+    std::uint64_t frameTailNs_ = 0;        // and what runs after the present, before the next pace
+    std::uint64_t paceLeadNs_ = 0;         // the lead used this frame (overlay)
+    std::uint64_t targetVblankNs_ = 0;     // the vblank this frame is aimed at (0 = none)
     std::uint64_t prevTargetVblankNs_ = 0; // the previous frame's, for the frame time step
+    std::uint64_t presentedNs_ = 0;        // when submitFrame() handed this frame over
+    double paceSlackMs_ = 0.0;             // smoothed present -> target vblank distance
+    double paceMissRate_ = 0.0;            // share of frames presented after their target
+    gpu::Rephaser rephaser_; // gives up a refresh when presents get stuck behind the vblank
+    bool prevMissed_ = false; // --debug logs the first miss of each run, not every one
     double refreshMs_ = 1000.0 / 60.0; // the window's display, refreshed every second
 
     // Window-title stats.
@@ -258,6 +286,11 @@ private:
     double statsCpu_ = 0.0;
     std::uint32_t statsFrames_ = 0;
     double statsWorstFrame_ = 0.0;
+    struct ShownStats { // the last full second, for the title and the F3 overlay
+        std::uint32_t fps = 0;
+        double avgMs = 0.0, worstMs = 0.0, cpuMs = 0.0;
+    };
+    ShownStats shownStats_;
 };
 
 } // namespace td

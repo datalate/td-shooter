@@ -21,11 +21,16 @@ namespace {
 
 // Clamp huge frame gaps (breakpoints, window drags) to avoid a spiral of death.
 constexpr double kMaxFrameSeconds = 0.25;
-// Display-link pacing: each frame wakes this share of a refresh before the
-// vblank it's meant for; it must cover events + update + submit + GPU, and
-// macOS's event pump alone can take ~4 ms (M1). Half a refresh keeps presents
-// as far as possible from the deadline: 8.3 ms at 60 Hz, 4.2 ms at 120 Hz.
-constexpr std::uint64_t kDisplayLinkLeadDiv = 2;
+// How fast the frame-cost estimate behind the pacing lead decays (it rises
+// instantly). Low: a one-off slow frame must not throw the schedule around.
+constexpr double kFrameCostGain = 0.1;
+// Smoothing for the pacing numbers on the debug overlay.
+constexpr double kPaceStatGain = 0.05;
+// The most of a blocking swapchain acquire the pacing lead budgets for. Waiting on
+// our own GPU work is worth starting earlier for; waiting on a full drawable queue
+// is not, because that one ends at the vblank however early we ask for it, so
+// budgeting for it would only pull the wake into a longer block.
+constexpr std::uint64_t kAcquireBudgetNs = 4'000'000;
 constexpr int kVirtualW = 480;
 constexpr int kVirtualH = 270;
 constexpr float kCameraLookAhead = 0.3f;  // fraction of the cursor offset
@@ -122,9 +127,15 @@ bool App::init(int argc, char* argv[]) {
     initAssetRoot();
 
     if (!gpu_.init("TD Shooter", kVirtualW * 3, kVirtualH * 3)) return false;
+    // Start fullscreen (F11 toggles it): what Game Mode needs on macOS. Measured as
+    // no help for frame pacing there - see docs/mac-frame-pacing.md, which has the
+    // windowed/fullscreen A/B.
+    if (startFullscreen_) SDL_SetWindowFullscreen(gpu_.window(), true);
     // macOS 14+: frames are paced to the display's vblanks (see paceFrame()).
-    const bool linked = displayLink_.start(gpu_.window());
-    if (debugLog_) SDL_Log("debug: display link pacing %s", linked ? "on" : "unavailable (timer pacing)");
+    const bool linked = vblankPace_ && displayLink_.start(gpu_.window());
+    if (debugLog_)
+        SDL_Log("debug: display link %s",
+                linked ? "on" : (vblankPace_ ? "unavailable (timer pacing)" : "off (--no-vblank-pace)"));
     if (!renderer_.init(gpu_, kVirtualW, kVirtualH)) return false;
 
     audio_.init(); // optional: the game runs silent without an audio device
@@ -166,10 +177,17 @@ bool App::parseArgs(int argc, char* argv[]) {
             cliName_ = argv[++i];
         } else if (arg == "--debug") {
             debugLog_ = true;
+        } else if (arg == "--title-stats") {
+            titleStats_ = true; // off by default on macOS (see titleStats_)
+        } else if (arg == "--no-vblank-pace") {
+            vblankPace_ = false; // fall back to the plain timer, to A/B the pacing
+        } else if (arg == "--fullscreen") {
+            startFullscreen_ = true;
         } else if (arg.starts_with("-psn")) {
             // macOS Finder launch argument.
         } else {
-            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug]");
+            SDL_Log("usage: td_client [--connect host[:port]] [--name NAME] [--debug] "
+                    "[--fullscreen] [--title-stats] [--no-vblank-pace]");
             return false;
         }
     }
@@ -591,13 +609,15 @@ SDL_AppResult App::iterate() {
         const double dt = std::min(static_cast<double>(now - lastCounter_) / perfFreq_, kMaxFrameSeconds);
         lastCounter_ = now;
         prevTargetVblankNs_ = 0;
+        targetVblankNs_ = 0; // no schedule to continue from when we come back
         if (mode_ == Mode::Game) {
             PlayerInput idle;
             idle.weapon = selectedWeapon_;
             net_->update(dt, idle);
         }
         SDL_Delay(10);
-        return SDL_APP_CONTINUE;
+        return pumpEvents(); // restore, quit
+
     }
 
     // Wait for the GPU and the swapchain image first, then sample input: keeps
@@ -611,7 +631,10 @@ SDL_AppResult App::iterate() {
     // Before the events: their sounds (menus, shop) count toward this frame's
     // per-sound limit, in every mode.
     audio_.beginFrame();
-    SDL_PumpEvents(); // may switch modes (event callbacks run in here)
+    // May switch modes. Safe while beginFrame() holds the swapchain image: mode
+    // switches do no GPU work, and vsync changes wait for applyPendingVsync().
+    // Quitting here is fine too: ~Renderer submits the acquired frame.
+    if (const SDL_AppResult r = pumpEvents(); r != SDL_APP_CONTINUE) return r;
 
     const std::uint64_t now = SDL_GetPerformanceCounter();
     // The frame clock ticks when the frame starts (after the pacing/vsync wait),
@@ -629,8 +652,7 @@ SDL_AppResult App::iterate() {
     if (mode_ != Mode::Game) {
         fireBlocked_ = true;
         iterateMenu(frameSeconds);
-        renderer_.render();
-        applyPendingVsync();
+        submitFrame();
         recordFrame(frameSeconds, frameStart, waited, now, SDL_GetPerformanceCounter());
         return SDL_APP_CONTINUE;
     }
@@ -693,8 +715,7 @@ SDL_AppResult App::iterate() {
     }
 
     buildFrame(in, net_->predictionAlpha(), dt);
-    renderer_.render();
-    applyPendingVsync();
+    submitFrame();
     recordFrame(frameSeconds, frameStart, waited, now, SDL_GetPerformanceCounter());
     return SDL_APP_CONTINUE;
 }
@@ -1257,7 +1278,16 @@ void App::drawDebugOverlay() {
         const std::string_view text{buf.data(), static_cast<std::size_t>(std::min<std::ptrdiff_t>(res.size, 96))};
         ui::drawText(batch, atlas, text, {4.0f, y}, {200, 230, 200, 255});
     };
-    const float y0 = baseY - 70.0f - 26.0f;
+    const float y0 = baseY - 70.0f - 34.0f;
+    // Pacing: how long before the target vblank the frame starts, how much of
+    // that was still left when it was presented, and how often it missed.
+    if (targetVblankNs_ != 0)
+        line(y0 - 16.0f, std::format_to_n(buf.data(), buf.size(), "PACE LEAD {:.1f}MS  SLACK {:.1f}MS  MISS {:.0f}%",
+                                          static_cast<double>(paceLeadNs_) / 1e6, paceSlackMs_,
+                                          paceMissRate_ * 100.0));
+    // Frame stats (the window title shows them too, except on macOS: titleStats_).
+    line(y0 - 8.0f, std::format_to_n(buf.data(), buf.size(), "FPS {}  AVG {:.2f}MS  WORST {:.2f}MS  CPU {:.2f}MS",
+                                     shownStats_.fps, shownStats_.avgMs, shownStats_.worstMs, shownStats_.cpuMs));
     line(y0, std::format_to_n(buf.data(), buf.size(), "RTT {:.0f}MS  LOSS {:.1f}%  SNAP {:.0f}/S", ns.rttMs,
                               ns.lossPct, ns.snapshotsPerSec));
     line(y0 + 8.0f, std::format_to_n(buf.data(), buf.size(), "INTERP {:.1f}T  SLACK {:.1f}T  RATE {:.3f}",
@@ -1272,46 +1302,80 @@ void App::applyPendingVsync() {
     gpu_.setVsync(menu_.vsync());
 }
 
+SDL_AppResult App::pumpEvents() {
+    // Our own loop (main.cpp), so this is the only pump per frame and events are
+    // handled right here, after the frame wait, rather than a frame later.
+    const std::uint64_t pumpStart = SDL_GetPerformanceCounter();
+    SDL_PumpEvents();
+    pumpTicks_ = SDL_GetPerformanceCounter() - pumpStart;
+    SDL_Event event;
+    while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0)
+        if (const SDL_AppResult r = handleEvent(event); r != SDL_APP_CONTINUE) return r;
+    return SDL_APP_CONTINUE;
+}
+
+void App::submitFrame() {
+    renderer_.render();
+    presentedNs_ = SDL_GetTicksNS();
+    applyPendingVsync();
+}
+
 void App::paceFrame() noexcept {
+    const std::uint64_t prevTarget = targetVblankNs_; // set for the previous frame
     paceRequestedNs_ = 0;
     targetVblankNs_ = 0;
+    paceLeadNs_ = 0;
     const std::uint64_t now = SDL_GetTicksNS();
     const std::uint64_t capPeriod =
         fpsCap_ > 0 ? std::uint64_t{1'000'000'000} / static_cast<std::uint64_t>(fpsCap_) : 0;
+    // What the previous frame did after presenting (stats, the window title once
+    // a second): it delays this frame's start, so the lead has to cover it too.
+    if (presentedNs_ != 0 && now > presentedNs_) {
+        const std::uint64_t tail = now - presentedNs_;
+        frameTailNs_ = tail > frameTailNs_
+                           ? tail
+                           : frameTailNs_ - static_cast<std::uint64_t>(
+                                                kFrameCostGain * static_cast<double>(frameTailNs_ - tail));
+    }
 
-    // Display link (macOS 14+): wake each frame refresh / kDisplayLinkLeadDiv before a
-    // vblank, so presents land at the same point of every refresh instead of
-    // drifting into its deadline (which queues frames and blocks nextDrawable).
-    // Vsync on: one frame per refresh, presented just in time (low-latency
-    // vsync). Vsync off: the cap rounded to a whole number of refreshes; a cap
-    // above the refresh rate (or unlimited) keeps the timer below.
+    // Vblank pacing (macOS 14+): one frame per refresh (or per n-th, under a lower
+    // cap), started just late enough that its present lands shortly before the
+    // vblank it is meant for. The display never shows more than one frame per
+    // refresh, so rendering faster only adds queued frames and makes nextDrawable
+    // block at random points; presenting *just* before the vblank instead gives
+    // both an even cadence and the lowest latency, with vsync on or off.
     gpu::DisplayTiming dt;
-    const bool linked = displayLink_.timing(now, dt) && dt.vblankNs > dt.periodNs;
-    if (linked && (gpu_.vsync() || (capPeriod > 0 && capPeriod * 100 >= dt.periodNs * 95))) {
+    if (vblankPace_ && displayLink_.timing(now, dt) && dt.vblankNs > dt.periodNs)
+        vblank_.sample(dt.vblankNs, dt.periodNs);
+    if (vblank_.valid()) {
         nextFrameNs_ = 0;
-        const std::uint64_t refresh = dt.periodNs;
+        const auto refresh = static_cast<std::uint64_t>(vblank_.periodNs());
         const std::uint64_t n = capPeriod > refresh ? (capPeriod + refresh / 2) / refresh : 1;
-        if (debugLog_ && lastWakeNs_ == 0)
-            SDL_Log("debug: display link pacing: refresh %.2f ms, a frame every %u refresh(es)",
-                    static_cast<double>(refresh) / 1e6, static_cast<unsigned>(n));
-        const std::uint64_t lead = refresh / kDisplayLinkLeadDiv;
-        // Never two frames for one slot: at least n refreshes (less half a
-        // refresh of slack) after the last wake. A late frame takes the next slot.
-        std::uint64_t earliest = now;
-        if (lastWakeNs_ != 0) earliest = std::max(earliest, lastWakeNs_ + n * refresh - refresh / 2);
-        const std::uint64_t base = dt.vblankNs - lead; // a past slot
-        std::uint64_t wake = base;
-        if (earliest > base) wake = base + (earliest - base + refresh - 1) / refresh * refresh;
-        if (wake > now) {
-            paceRequestedNs_ = wake - now;
+        const std::uint64_t interval = n * refresh;
+        paceLeadNs_ = gpu::paceLead(frameCostNs_ + frameTailNs_, interval);
+        // Stuck behind the vblank (see gpu::Rephaser): aim a refresh further out for
+        // one frame, so the queued picture gets its refresh and the acquire stops
+        // blocking.
+        std::uint64_t from = prevTarget;
+        if (rephaser_.takeSkip() && from != 0) {
+            from += interval;
+            if (debugLog_)
+                SDL_Log("debug: pacing skipped a refresh to re-phase (present was %.2f ms late)",
+                        -paceSlackMs_);
+        }
+        const gpu::PacePlan plan = gpu::planFrame(vblank_, now, from, interval, paceLeadNs_);
+        if (plan.wakeNs > now) {
+            paceRequestedNs_ = plan.wakeNs - now;
             SDL_DelayPrecise(paceRequestedNs_);
         }
-        lastWakeNs_ = wake;
-        targetVblankNs_ = wake + lead;
+        targetVblankNs_ = plan.targetNs;
+        if (debugLog_ && prevTarget == 0)
+            SDL_Log("debug: vblank pacing: refresh %.2f ms, a frame every %u refresh(es)",
+                    static_cast<double>(refresh) / 1e6, static_cast<unsigned>(n));
         return;
     }
-    lastWakeNs_ = 0;
 
+    rephaser_.reset();
     // One limiter at a time: with vsync on, a cap at or above the display's refresh
     // would only fight the vsync wait (drifting in and out of phase), so vsync rules.
     if (capPeriod == 0 || (gpu_.vsync() && 1000.0 / fpsCap_ <= refreshMs_ + 0.1)) {
@@ -1337,19 +1401,59 @@ void App::recordFrame(double frameSeconds, std::uint64_t t0, std::uint64_t t1, s
     f.wait = ms(t0, t1);
     f.pace = pacedAt_ >= t0 && pacedAt_ <= t1 ? ms(t0, pacedAt_) : 0.0f;
     f.events = ms(t1, t2);
+    f.pump = static_cast<float>(static_cast<double>(pumpTicks_) * 1000.0 / perfFreq_);
     f.work = ms(t2, t3);
     prevFrameEnd_ = t3;
     frameTimeHead_ = (frameTimeHead_ + 1) % frameTimings_.size();
+
+    // What this frame cost from the pacing wake to the present, which is what the
+    // next frame's lead has to cover. It rises at once (a frame that ran long
+    // means the next one needs more room) and decays slowly, so the schedule
+    // doesn't swing around a single spike. The acquire's share is capped
+    // (kAcquireBudgetNs): a block on a full drawable queue is not a cost waking up
+    // earlier can pay, and feeding it in here used to pin the lead at its maximum.
+    if (pacedAt_ >= t0 && t1 >= pacedAt_ && t3 > t1) {
+        const auto ns = [this](std::uint64_t a, std::uint64_t b) {
+            return static_cast<std::uint64_t>(static_cast<double>(b - a) * 1e9 / perfFreq_);
+        };
+        const std::uint64_t costNs = std::min(ns(pacedAt_, t1), kAcquireBudgetNs) + ns(t1, t3);
+        frameCostNs_ = costNs > frameCostNs_
+                           ? costNs
+                           : frameCostNs_ - static_cast<std::uint64_t>(
+                                                kFrameCostGain * static_cast<double>(frameCostNs_ - costNs));
+    }
+    // How close the present landed to the vblank it was aimed at. Negative means
+    // it missed and the picture waits a whole refresh.
+    if (targetVblankNs_ != 0 && presentedNs_ != 0) {
+        const double slackMs =
+            (static_cast<double>(targetVblankNs_) - static_cast<double>(presentedNs_)) / 1e6;
+        paceSlackMs_ += kPaceStatGain * (slackMs - paceSlackMs_);
+        paceMissRate_ += kPaceStatGain * ((slackMs < 0.0 ? 1.0 : 0.0) - paceMissRate_);
+        // The start of each miss run, with where the frame's time went. One line per
+        // episode rather than per frame: a dropped frame every few seconds shows up
+        // on the Metal HUD but stays well under the slow-frame threshold below.
+        const bool missed = slackMs < 0.0;
+        if (debugLog_ && missed && !prevMissed_)
+            SDL_Log("debug: missed the vblank by %.1f ms: wait %.1f (cap %.1f, acquire %.1f) "
+                    "events %.1f (pump %.1f) work %.1f outside %.1f",
+                    -slackMs, static_cast<double>(f.wait), static_cast<double>(f.pace),
+                    static_cast<double>(f.wait - f.pace), static_cast<double>(f.events),
+                    static_cast<double>(f.pump), static_cast<double>(f.work),
+                    static_cast<double>(f.outside));
+        prevMissed_ = missed;
+        rephaser_.present(missed);
+    }
 
     // A frame that took over 1.5 refreshes missed at least one; a 2 ms event pump is
     // logged even when the frame still made it (it eats into the budget).
     const double budgetMs = fpsCap_ > 0 ? std::max(refreshMs_, 1000.0 / fpsCap_) : refreshMs_;
     if (debugLog_ && (f.total() > 1.5f * static_cast<float>(budgetMs) || f.events > 2.0f))
-        SDL_Log("debug: slow frame %.1f ms (budget %.1f): wait %.1f (cap %.1f of %.1f requested, acquire %.1f) events %.1f work %.1f outside %.1f",
+        SDL_Log("debug: slow frame %.1f ms (budget %.1f): wait %.1f (cap %.1f of %.1f requested, acquire %.1f) events %.1f (pump %.1f) work %.1f outside %.1f",
                 static_cast<double>(f.total()), budgetMs, static_cast<double>(f.wait),
                 static_cast<double>(f.pace), static_cast<double>(paceRequestedNs_) / 1e6,
-                static_cast<double>(f.wait - f.pace),
-                static_cast<double>(f.events), static_cast<double>(f.work), static_cast<double>(f.outside));
+                static_cast<double>(f.wait - f.pace), static_cast<double>(f.events),
+                static_cast<double>(f.pump), static_cast<double>(f.work),
+                static_cast<double>(f.outside));
     updateFrameStats(frameSeconds, static_cast<double>(f.work) / 1000.0);
 }
 
@@ -1361,16 +1465,23 @@ void App::updateFrameStats(double frameSeconds, double cpuSeconds) {
     statsWorstFrame_ = std::max(statsWorstFrame_, frameSeconds);
     if (statsTimer_ < 1.0) return;
 
-    std::array<char, 192> title{};
-    const int n = std::snprintf(title.data(), title.size(),
-                  "TD Shooter | %u fps | avg %.2f ms | worst %.2f ms | cpu %.2f ms | %u sprites | vsync %s | cap %d",
-                  statsFrames_, 1000.0 * statsTimer_ / statsFrames_, 1000.0 * statsWorstFrame_,
-                  1000.0 * statsCpu_ / statsFrames_, renderer_.batch().count(), gpu_.vsync() ? "on" : "off",
-                  fpsCap_);
-    if (online_ && net_ && n > 0 && static_cast<std::size_t>(n) < title.size())
-        std::snprintf(title.data() + n, title.size() - static_cast<std::size_t>(n), " | ping %.0f ms",
-                      static_cast<double>(net_->stats().rttMs));
-    SDL_SetWindowTitle(gpu_.window(), title.data());
+    shownStats_ = {statsFrames_, 1000.0 * statsTimer_ / statsFrames_, 1000.0 * statsWorstFrame_,
+                   1000.0 * statsCpu_ / statsFrames_};
+    if (titleStats_) {
+        std::array<char, 192> title{};
+        const int n = std::snprintf(title.data(), title.size(),
+                      "TD Shooter | %u fps | avg %.2f ms | worst %.2f ms | cpu %.2f ms | %u sprites | vsync %s | cap %d",
+                      shownStats_.fps, shownStats_.avgMs, shownStats_.worstMs, shownStats_.cpuMs,
+                      renderer_.batch().count(), gpu_.vsync() ? "on" : "off", fpsCap_);
+        if (online_ && net_ && n > 0 && static_cast<std::size_t>(n) < title.size())
+            std::snprintf(title.data() + n, title.size() - static_cast<std::size_t>(n), " | ping %.0f ms",
+                          static_cast<double>(net_->stats().rttMs));
+        SDL_SetWindowTitle(gpu_.window(), title.data());
+    }
+    if (debugLog_ && targetVblankNs_ != 0)
+        SDL_Log("debug: pacing %u fps, refresh %.2f ms, lead %.2f ms, present %.2f ms before the vblank, missed %.1f%%",
+                statsFrames_, vblank_.periodNs() / 1e6, static_cast<double>(paceLeadNs_) / 1e6, paceSlackMs_,
+                paceMissRate_ * 100.0);
 
     statsTimer_ = 0.0;
     if (const SDL_DisplayMode* dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(gpu_.window()));

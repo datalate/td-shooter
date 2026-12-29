@@ -7,11 +7,17 @@
 namespace td::gpu {
 
 // When the window's display last refreshed (vblank) and its refresh period, so
-// App::paceFrame() can start each frame at a fixed point in the refresh cycle.
-// Why: SDL 3.4.8's Metal backend presents as soon as the GPU finishes, without
+// App::paceFrame() can start each frame so that its present lands just before a
+// vblank.
+// Why: SDL 3.4's Metal backend presents as soon as the GPU finishes, without
 // pacing to the display (SDL issue #14456). A frame timer that isn't locked to
 // the display drifts against it, so presents now and then land just after a
 // refresh's deadline; frames queue up and nextDrawable blocks for a refresh.
+//
+// The link runs on its own thread. On the main run loop its callback is only
+// delivered inside SDL_PumpEvents, i.e. once per frame at whatever moment the
+// pacing happens to pick, and the timestamps it reports then scatter by up to
+// half a refresh - which fed straight back into the pacing (docs/mac-frame-pacing.md).
 //
 // macOS 14+ only (NSView's CADisplayLink); elsewhere start() returns false and
 // the caller keeps its own timer.
@@ -31,14 +37,14 @@ public:
     DisplayLink(DisplayLink&&) = delete;
     DisplayLink& operator=(DisplayLink&&) = delete;
 
-    // Follows the display the window is on. Must be stopped (or destroyed)
-    // before the window. The link's callback runs on the main run loop, i.e.
-    // inside SDL_PumpEvents, so timing() is only read on the main thread.
+    // Follows the display the window is on. Must be called on the main thread
+    // (it reads the window's view) and stopped (or destroyed) before the window.
     bool start(SDL_Window* window);
     void stop();
 
-    // False until the first callback, and when the link has gone quiet (window
-    // hidden or minimized), so the caller falls back to its timer.
+    // The newest reading, or false before the first callback and when the link
+    // has gone quiet (window hidden or minimized), so the caller falls back to
+    // its timer. Safe to call from the thread that drives the frame loop.
     bool timing(std::uint64_t nowNs, DisplayTiming& out) const noexcept;
 
 private:
