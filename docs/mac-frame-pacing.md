@@ -14,11 +14,11 @@ what was ruled out, what the code does now and what is still open.
 
 ## The cause
 
-SDL 3.4.8's Metal backend (`SDL_gpu_metal.m`) gets a drawable with `nextDrawable` (around
-line 3927) and presents with `[cmd presentDrawable:]` (around 4077) as soon as the GPU is
-done, with no display-link pacing. `displaySyncEnabled = (presentMode != IMMEDIATE)`
-(around 3676 and 4021). macOS throttles the app through `nextDrawable`, so frames sometimes
-miss a refresh and the rate drops to about 80 or 60 Hz for a while on a 120 Hz screen, even
+SDL's Metal backend (`SDL_gpu_metal.m`; measured on 3.4.8, unchanged in this path as of
+3.4.22) gets a drawable with `nextDrawable` (around line 3936 in 3.4.22) and presents with
+`[cmd presentDrawable:]` (around 4094) as soon as the GPU is done, with no display-link
+pacing. `displaySyncEnabled = (presentMode != IMMEDIATE)` (around 3681 and 4030). macOS
+throttles the app through `nextDrawable`, so frames sometimes miss a refresh and the rate drops to about 80 or 60 Hz for a while on a 120 Hz screen, even
 for a frame that only clears the screen. The wait shows up wherever the game first waits
 on macOS: usually the swapchain acquire (WAIT), sometimes `SDL_PumpEvents` (EVENTS).
 
