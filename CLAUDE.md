@@ -163,6 +163,7 @@ cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
 - **Enemy AI:**
   - Stealth-style. States are `Idle`, `Investigate`, `Search` and `Chase`.
   - Vision is a cone (`sightRange`, `fovHalf`) plus short peripheral vision. An awareness meter fills faster when the player is close or moving.
+  - With several players an enemy looks at all of them, not just the nearest: it takes the nearest *visible* one (`Enemy::target`, a slot, set only while `seesTarget`/`noticing`) and switches to another visible player only when that one is clearly closer (`kTargetStickiness`). `World::enemyTarget` is what the behaviour code acts on.
   - Enemies hear gunshots (`WeaponDef::noiseRadius`, muffled by walls) and running footsteps.
   - When they lose sight they go to the last seen position and search there.
   - Walking to a goal (last seen position, noise, post, visible target) goes through `World::steerToward`: straight if the body fits (`walkClear`), otherwise a BFS to that goal (`findWaypoint`, rechecked every 6 ticks per enemy, no allocations) and the furthest tile on the route it can walk straight to. It only uses what the enemy knows; the player flow field is just for the idle drift in Waves.
@@ -192,6 +193,11 @@ cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
   - the armor vest (2026-12-28): 60% absorb, $1000 in the mission shop, carries over between stages, one vest on the DM arena; "armor feels great".
   - selling guns in the mission shop (2026-12-28): 50% of the shop price, right click or Delete/Backspace; tested and working.
   - the BLACKSITE mission (2026-12-28): 8 linear close-quarters stages, 10→24 enemies; "spot on", no tweaks for now. Use the same linear style (`Level.exit` + `validate_linear`) for future missions in that vein.
+- **Known small bugs (from the review of 2027-01-01, not fixed yet):**
+  - AZERTY: the weapon keys compare `event.key.key` with `SDLK_1..4` (`App::handleGameEvent`), but that number row needs Shift for digits, so they do nothing. Use scancodes (`SDL_SCANCODE_1..4`) for them.
+  - IPv6: `parseEndpoint` (`client/src/address.hpp`) and `td_bots --connect` split at the last `:`, so a bare IPv6 address is cut up. Accept `[addr]:port` and treat an address with several colons as host only; also check that ENet as we use it can connect over IPv6 at all.
+  - Quitting during a server lookup waits for it: `~ConnectJob` (`client/src/app.hpp`) joins the DNS thread, also for `abandonedJobs_`. The job's state would have to outlive the App (shared with a detached thread) or the lookup be cancellable.
+  - Kill credit after a player leaves: projectiles keep only `ownerSlot`, so if the slot is reused while a bullet is in the air, the newcomer gets the kill. Compare the player's `EntityId` generation too, or drop the credit in `removePlayer`.
 - **Deferred or possible next steps:**
   - co-op missions (the suggested next big feature): a shared shop where the stage starts once every player is ready, spectating or revival after a death, and joining from the multiplayer menu;
   - grittier world pass (worn tiles, decor/shadow layers, persistent bullet holes and blood) approved by the user ("spot on"). Possible follow-up: a vignette or film grain in `present.frag` (`spirv-cross` is now installed here, so shader edits can regenerate both SPIR-V and MSL);

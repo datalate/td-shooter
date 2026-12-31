@@ -401,3 +401,105 @@ TEST_CASE("Mission enemies find the way back to their post") {
         return e.state == AiState::Idle && length(e.pos - e.home) < 40.0f && lineOfSight(w.map(), e.pos, e.home);
     }));
 }
+
+namespace {
+
+// Open room with a horizontal wall below the middle (gap on the left). Player 0
+// walks under it to (224, 232), next to the enemies but out of their sight;
+// player 1 stays in the open at the spawn (64, 160).
+World makeTwoPlayerWorld() {
+    World w{7};
+    Tilemap m(40, 20, Tile::Floor);
+    for (int x = 0; x < 40; ++x) {
+        m.set(x, 0, Tile::Wall);
+        m.set(x, 19, Tile::Wall);
+        if (x >= 6) m.set(x, 12, Tile::Wall);
+    }
+    for (int y = 0; y < 20; ++y) {
+        m.set(0, y, Tile::Wall);
+        m.set(39, y, Tile::Wall);
+    }
+    m.setSpawnPoint({64.0f, 160.0f});
+    w.setMap(std::move(m));
+    w.setWavesEnabled(false);
+    for (std::uint32_t slot = 0; slot < 2; ++slot) {
+        w.addPlayer();
+        w.setGodMode(slot, true);
+    }
+    return w;
+}
+
+void walkTo(World& w, std::size_t slot, Vec2 goal) {
+    for (int t = 0; t < 600 && length(goal - w.players()[slot].pos) > 4.0f; ++t) {
+        std::array<PlayerInput, 2> in{};
+        const Vec2 dir = normalizeOrZero(goal - w.players()[slot].pos);
+        in[slot].moveX = dir.x;
+        in[slot].moveY = dir.y;
+        w.step(in);
+    }
+    REQUIRE(length(goal - w.players()[slot].pos) <= 4.0f);
+    for (int t = 0; t < 60; ++t) w.step({}); // come to a stop
+}
+
+} // namespace
+
+TEST_CASE("Enemies spot a player in plain sight while a nearer one is behind a wall") {
+    World w = makeTwoPlayerWorld();
+    walkTo(w, 0, {64.0f, 232.0f});
+    walkTo(w, 0, {184.0f, 232.0f});
+    const EntityId id = w.spawnEnemy(EnemyType::Grunt, {184.0f, 160.0f}, 3.14159265f);
+    const Enemy& e = w.enemies()[id.index];
+    REQUIRE(length(w.players()[0].pos - e.pos) < length(w.players()[1].pos - e.pos));
+
+    bool shotAtPlayer1 = false;
+    for (int t = 0; t < 180; ++t) {
+        w.step({});
+        if (e.seesTarget) CHECK(e.target == 1);
+        for (const Event& ev : w.events())
+            if (ev.type == EventType::Shot) shotAtPlayer1 |= ev.dir.x < -0.9f;
+    }
+    CHECK(e.state == AiState::Chase);
+    CHECK(shotAtPlayer1);
+}
+
+TEST_CASE("Enemies stay on their target unless another player is much closer") {
+    World w = makeTwoPlayerWorld();
+    walkTo(w, 0, {64.0f, 120.0f});
+    const EntityId id = w.spawnEnemy(EnemyType::Grunt, {184.0f, 144.0f}, 3.14159265f);
+    const Enemy& e = w.enemies()[id.index];
+    for (int t = 0; t < 120 && !e.seesTarget; ++t) w.step({});
+    REQUIRE(e.seesTarget);
+    const std::uint8_t first = e.target;
+    const std::uint8_t other = first == 0 ? 1 : 0;
+
+    SUBCASE("standing still: it circles, but only changes target for a much closer player") {
+        std::uint8_t last = first;
+        for (int t = 0; t < 300; ++t) {
+            const Vec2 from = e.pos; // it looks before it moves
+            w.step({});
+            if (!e.seesTarget || e.target == last) continue;
+            CHECK(length(w.players()[e.target].pos - from) < 0.75f * length(w.players()[last].pos - from));
+            last = e.target;
+        }
+    }
+    SUBCASE("the other one comes right up") {
+        bool switched = false;
+        for (int t = 0; t < 240 && !switched; ++t) {
+            std::array<PlayerInput, 2> in{};
+            const Vec2 dir = normalizeOrZero(e.pos - w.players()[other].pos);
+            in[other].moveX = dir.x;
+            in[other].moveY = dir.y;
+            w.step(in);
+            switched = e.target == other;
+        }
+        CHECK(switched);
+    }
+    SUBCASE("the target leaves: straight on to the other one") {
+        w.removePlayer(first);
+        w.step({});
+        CHECK(e.target != first);
+        for (int t = 0; t < 12; ++t) w.step({});
+        CHECK(e.seesTarget);
+        CHECK(e.target == other);
+    }
+}

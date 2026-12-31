@@ -594,6 +594,7 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, e.aggroTicks);
         hashI(h, e.noticing);
         hashI(h, e.seesTarget);
+        hashI(h, e.target);
         hashI(h, e.strafeSign);
         hashV(h, e.wanderDir);
         hashI(h, e.wanderTicks);

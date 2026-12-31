@@ -63,6 +63,7 @@ struct Enemy {
     bool seesTarget = false; // spotted and currently visible
     bool noticing = false;   // something is in view but not yet identified: stop and stare
     std::int8_t strafeSign = 1;
+    std::uint8_t target = kNoSlot; // player slot it is looking at while seesTarget / noticing
     Vec2 pos;
     Vec2 prevPos;
     Vec2 vel;
@@ -240,6 +241,9 @@ private:
     // of sight) come to investigate. `except` is the noise maker, if an enemy.
     void makeNoise(Vec2 pos, float radius, float blockedRadius, const Enemy* except = nullptr);
     void alertEnemy(Enemy& e, Vec2 pos, float minAwareness) noexcept;
+    // The player an enemy acts on: the one it sees, else (idle drift, "is anyone
+    // alive") the nearest. Stops seeing a target that died or left.
+    const Player* enemyTarget(Enemy& e, float* outDist) const noexcept;
     float enemyFacingTarget(const Enemy& e, const Player* target) const noexcept;
     // Direction to walk to reach `goal`, around walls if needed.
     Vec2 steerToward(Enemy& e, Vec2 goal);

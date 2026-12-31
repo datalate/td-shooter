@@ -37,6 +37,7 @@ constexpr float kAwarenessDecay = 0.2f;    // per second while nothing is seen
 constexpr float kInvestigateThreshold = 0.3f; // a glimpse this strong makes them come and look
 constexpr float kFootstepRange = 52.0f;    // running is audible this close; walking is silent
 constexpr float kRunningFraction = 0.6f;   // of max speed
+constexpr float kTargetStickiness = 0.7f;  // switch to another visible player only when this much closer
 
 // Behaviour.
 constexpr std::uint16_t kLostSightTicks = 150; // chase toward last seen position before searching
@@ -229,34 +230,51 @@ void World::makeNoise(Vec2 pos, float radius, float blockedRadius, const Enemy* 
 void World::thinkEnemy(Enemy& e, std::size_t index) {
     if ((tick_ + index) % kThinkInterval != 0) return;
     const EnemyTuning& t = e.tuning();
-    float dist = 0.0f;
-    const Player* target = nearestAlivePlayer(e.pos, &dist);
+    const bool chasing = e.state == AiState::Chase;
+    const float sight = t.sightRange * (chasing ? kChaseSightScale : 1.0f);
+    const float fovHalf = chasing ? kChaseFovHalf : t.fovHalf;
 
-    bool visible = false;
+    // Look at every player, not just the nearest: that one may be behind a wall.
+    // Picks the nearest visible one, preferring whoever it was already looking at.
+    const Player* target = nullptr; // visible
+    float targetScore = std::numeric_limits<float>::max();
     float gain = 0.0f;
-    if (target) {
-        const bool chasing = e.state == AiState::Chase;
-        const float sight = t.sightRange * (chasing ? kChaseSightScale : 1.0f);
-        const float off = std::fabs(wrapAngle(angleOf(target->pos - e.pos) - e.aim));
-        const bool inCone = dist <= sight && off <= (chasing ? kChaseFovHalf : t.fovHalf);
-        const bool peripheral = dist <= kPeripheralRange && off <= kPeripheralFovHalf;
+    const Player* heard = nullptr; // nearest one running close by
+    float heardDist = kFootstepRange;
+    for (const Player& p : players_) {
+        if (!p.active || !p.alive) continue;
+        const Vec2 to = p.pos - e.pos;
+        const float dist = length(to);
+        const float off = std::fabs(wrapAngle(angleOf(to) - e.aim));
+        const bool inCone = dist <= sight && off <= fovHalf;
         const bool touch = dist <= kTouchRange;
-        if ((inCone || peripheral || touch) && lineOfSight(map_, e.pos, target->pos)) {
-            visible = true;
-            const float speedFrac = std::min(1.0f, length(target->vel) / playerTuning_.maxSpeed);
-            const float distFrac = std::min(1.0f, dist / t.sightRange);
-            gain = inCone ? kGainNear + (kGainFar - kGainNear) * distFrac : 1.5f;
-            gain *= 0.6f + 0.6f * speedFrac; // movement catches the eye; standing still helps
-            if (touch) gain = 20.0f;
+        const bool inView = inCone || touch || (dist <= kPeripheralRange && off <= kPeripheralFovHalf);
+        const float speed = length(p.vel);
+        // Running footsteps are heard even from behind (walls permitting).
+        const bool audible = !chasing && dist <= heardDist && speed > playerTuning_.maxSpeed * kRunningFraction;
+        if ((!inView && !audible) || !lineOfSight(map_, e.pos, p.pos)) continue;
+        if (!inView) {
+            heard = &p;
+            heardDist = dist;
+            continue;
         }
 
-        // Running footsteps are heard even from behind (walls permitting).
-        if (!visible && e.state != AiState::Chase && dist <= kFootstepRange &&
-            length(target->vel) > playerTuning_.maxSpeed * kRunningFraction &&
-            lineOfSight(map_, e.pos, target->pos)) {
-            alertEnemy(e, target->pos, 0.5f);
+        const float speedFrac = std::min(1.0f, speed / playerTuning_.maxSpeed);
+        const float distFrac = std::min(1.0f, dist / t.sightRange);
+        float g = inCone ? kGainNear + (kGainFar - kGainNear) * distFrac : 1.5f;
+        g *= 0.6f + 0.6f * speedFrac; // movement catches the eye; standing still helps
+        if (touch) g = 20.0f;
+        gain = std::max(gain, g);
+
+        const float score = p.id.index == e.target ? dist * kTargetStickiness : dist;
+        if (score < targetScore) {
+            targetScore = score;
+            target = &p;
         }
     }
+    const bool visible = target != nullptr;
+    e.target = visible ? static_cast<std::uint8_t>(target->id.index) : kNoSlot;
+    if (!visible && heard) alertEnemy(e, heard->pos, 0.5f);
 
     const bool wasNoticing = e.noticing;
     if (visible) {
@@ -274,6 +292,20 @@ void World::thinkEnemy(Enemy& e, std::size_t index) {
     if (wasNoticing && !e.noticing && e.state != AiState::Chase && e.awareness >= kInvestigateThreshold) {
         setEnemyState(e, AiState::Investigate);
     }
+}
+
+const Player* World::enemyTarget(Enemy& e, float* outDist) const noexcept {
+    if (e.target != kNoSlot) {
+        const Player& p = players_[e.target];
+        if (p.active && p.alive) {
+            *outDist = length(p.pos - e.pos);
+            return &p;
+        }
+        // Died or left since the last look; thinkEnemy finds the next one.
+        e.target = kNoSlot;
+        e.seesTarget = e.noticing = false;
+    }
+    return nearestAlivePlayer(e.pos, outDist);
 }
 
 float World::enemyFacingTarget(const Enemy& e, const Player* target) const noexcept {
@@ -419,7 +451,7 @@ void World::stepEnemies() {
 
         thinkEnemy(e, i);
         float dist = 0.0f;
-        const Player* target = nearestAlivePlayer(e.pos, &dist);
+        const Player* target = enemyTarget(e, &dist);
         if (!target && e.state != AiState::Idle) {
             setEnemyState(e, AiState::Idle);
             e.seesTarget = e.noticing = false;
