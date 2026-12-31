@@ -224,8 +224,6 @@ void GameServer::onInput(Session& s, const net::InputMsg& msg) {
 void GameServer::onRequest(const Session& s, const net::Request& req) {
     const GameMode mode = world_.rules().mode;
     if (mode == GameMode::Mission) {
-        // Shop requests work for any player (co-op ready); Ready starts the stage
-        // (later in co-op: once everyone is ready).
         if (req.kind == net::RequestKind::Buy) {
             if (req.arg < static_cast<std::uint8_t>(ShopItem::Count)) world_.buy(s.slot, static_cast<ShopItem>(req.arg));
             return;
@@ -235,7 +233,16 @@ void GameServer::onRequest(const Session& s, const net::Request& req) {
             return;
         }
         if (req.kind == net::RequestKind::Ready) {
-            world_.startStage();
+            world_.setReady(s.slot, req.arg != 0);
+            return;
+        }
+        if (req.kind == net::RequestKind::Restart) {
+            if (world_.gameOver() || world_.matchPhase() == MatchPhase::MissionComplete) {
+                log(std::format("{} restarted the mission", s.name.view()));
+                world_.restartMission();
+                missionFailed_ = false;
+                paused_ = false;
+            }
             return;
         }
     }
@@ -246,8 +253,7 @@ void GameServer::onRequest(const Session& s, const net::Request& req) {
     case net::RequestKind::Resume: paused_ = false; break;
     case net::RequestKind::Restart:
         if (world_.gameOver()) {
-            if (mode == GameMode::Mission) world_.restartMission();
-            else world_.restartWaves();
+            world_.restartWaves();
             paused_ = false;
         }
         break;
@@ -298,8 +304,17 @@ void GameServer::recordEvents() {
             log(std::format("round over: {} wins with {} frags", winner, frags));
         } else if (e.type == EventType::RoundStarted) {
             log("new round");
+        } else if (e.type == EventType::StageStarted) {
+            log(std::format("stage {} started ({} players)", e.value + 1, playerCount()));
+        } else if (e.type == EventType::StageCleared) {
+            log(std::format("stage {} cleared", e.value + 1));
+        } else if (e.type == EventType::MissionComplete) {
+            log("mission complete");
         }
     }
+    const bool failed = world_.mission() != nullptr && world_.gameOver();
+    if (failed && !missionFailed_) log(std::format("mission failed on stage {}", world_.stage() + 1));
+    missionFailed_ = failed;
 }
 
 // ---- Sending -------------------------------------------------------------------

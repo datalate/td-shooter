@@ -608,7 +608,7 @@ TEST_CASE("Netloop: a mission over the loopback (shop, ready, kills, next stage)
     CHECK(client.localPlayer().maxHp == 5000 + kMaxHpStep);
     CHECK(client.localPlayer().money == 300 - kMaxHpPrices[0]);
 
-    client.request(net::RequestKind::Ready);
+    client.request(net::RequestKind::Ready, 1);
     frames(10, none);
     REQUIRE(view().phase == MatchPhase::Playing);
     REQUIRE(client.hasLocalPlayer());
@@ -654,4 +654,179 @@ TEST_CASE("Netloop: a mission over the loopback (shop, ready, kills, next stage)
     CHECK(reloads >= 1);
     CHECK(client.localPlayer().reserve[static_cast<std::size_t>(AmmoType::Rifle556)] < 60);
     CHECK(combatCorrections == 0);
+}
+
+namespace {
+
+// Two tiny stages; the first enemy stands next to where the second player spawns.
+MissionDef coopMission() {
+    const auto stageDef = [](EnemyType type, Vec2 enemyPos) {
+        StageDef s;
+        s.name = "S";
+        s.map = arenaBox();
+        s.placed = {{type, enemyPos, 3.14159f}};
+        return s;
+    };
+    MissionDef m;
+    m.id = "coop";
+    m.startHp = 100;
+    m.startOwned = kAllWeapons;
+    m.startReserve = {180, 34, 7};
+    m.stages = {stageDef(EnemyType::Grunt, {230.0f, 160.0f}), stageDef(EnemyType::Grunt, {230.0f, 160.0f})};
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("Netloop: a co-op mission over a bad link (content on join, ready, stages, leaving, restart)") {
+    double clock = 0.0;
+    net::LoopbackNetwork network(kBadLink, &clock);
+    auto st = network.listen();
+    const MissionDef mission = coopMission();
+    server::ServerConfig cfg;
+    cfg.rules.mode = GameMode::Mission;
+    cfg.mapName = mission.id;
+    cfg.seed = 5;
+    cfg.mission = mission;
+    server::GameServer srv(*st, Tilemap{}, cfg);
+
+    struct Peer {
+        Tilemap map; // filled in when the Welcome names the mission
+        std::unique_ptr<netclient::NetClient> net;
+        netclient::ViewState view;
+        PlayerInput input;
+        int resolved = 0;
+        int cleared = 0;
+    };
+    std::array<Peer, 2> peers;
+    const auto join = [&](Peer& p, const char* name) {
+        p.net = std::make_unique<netclient::NetClient>(network.connect(), p.map, name);
+        p.net->setContentResolver([&p, &mission](const net::Welcome& w) -> std::expected<std::uint64_t, std::string> {
+            ++p.resolved;
+            if (w.rules.mode != GameMode::Mission || w.mapNameView() != mission.id) return std::unexpected("unknown mission");
+            p.map = mission.stages[0].map;
+            return missionHash(mission);
+        });
+    };
+    const auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            clock += 1000.0 / 60.0;
+            srv.tick();
+            for (Peer& p : peers) {
+                if (!p.net) continue;
+                p.net->update(1.0 / 60.0, p.input);
+                p.net->buildView(p.view);
+                for (const Event& e : p.net->events()) p.cleared += e.type == EventType::StageCleared;
+            }
+        }
+    };
+    // Player 0 shoots the enemy.
+    const auto hunt = [&] {
+        Peer& p = peers[0];
+        p.input = {};
+        p.input.weapon = static_cast<std::uint8_t>(WeaponType::AssaultRifle);
+        for (const Enemy& e : p.view.enemies) {
+            const Vec2 d = e.pos - p.net->localPlayer().pos;
+            p.input.aimAngle = std::atan2(d.y, d.x);
+            p.input.set(InputButton::Fire);
+        }
+    };
+    const auto ready = [](Peer& p, std::uint8_t on = 1) { p.net->request(net::RequestKind::Ready, on); };
+
+    join(peers[0], "ann");
+    join(peers[1], "bob");
+    frames(90);
+    for (Peer& p : peers) {
+        REQUIRE(p.net->state() == netclient::ConnectionState::Connected);
+        CHECK(p.resolved == 1);
+        CHECK(p.view.phase == MatchPhase::Shop);
+    }
+
+    // Ready shows on both screens, for the own player too, and can be taken back.
+    const std::uint8_t a = peers[0].net->localSlot(), b = peers[1].net->localSlot();
+    ready(peers[0]);
+    frames(40);
+    CHECK(srv.world().matchPhase() == MatchPhase::Shop);
+    CHECK(peers[0].view.players[a].ready);
+    CHECK(peers[1].view.players[a].ready);
+    CHECK_FALSE(peers[0].view.players[b].ready);
+    ready(peers[0], 0);
+    frames(40);
+    CHECK_FALSE(peers[1].view.players[a].ready);
+    ready(peers[0]);
+    ready(peers[1]);
+    frames(40);
+    REQUIRE(peers[0].view.phase == MatchPhase::Playing);
+    REQUIRE(peers[1].view.players[a].alive);
+    CHECK(peers[1].view.players[b].alive);
+    CHECK(length(srv.world().players()[a].pos - srv.world().players()[b].pos) > 7.0f);
+
+    for (int i = 0; i < 1800 && peers[0].view.stage == 0 && !peers[0].view.gameOver; ++i) {
+        hunt();
+        frames(1);
+    }
+    frames(40);
+    REQUIRE(peers[0].view.stage == 1);
+    CHECK(peers[1].view.stage == 1);
+    for (const Peer& p : peers) CHECK(p.cleared == 1);
+    const std::int32_t bounty = tuningFor(EnemyType::Grunt).bounty;
+    CHECK(srv.world().players()[a].money == bounty + kStageClearBonus);
+    CHECK(srv.world().players()[b].money == kStageClearBonus);
+
+    // Ann waits for Bob, who leaves instead: the stage starts. She then does
+    // nothing until the enemy gets her, and restarts.
+    peers[0].input = {};
+    ready(peers[0]);
+    frames(40);
+    CHECK(srv.world().matchPhase() == MatchPhase::Shop);
+    peers[1].net->disconnect();
+    peers[1].net.reset();
+    frames(40);
+    CHECK(srv.world().matchPhase() == MatchPhase::Playing);
+    peers[0].net->request(net::RequestKind::Restart); // not while it's going
+    frames(40);
+    CHECK(srv.world().stage() == 1);
+    for (int i = 0; i < 6000 && !peers[0].view.gameOver; ++i) {
+        // Pacing in front of the enemy, so it notices.
+        peers[0].input.moveX = (i / 40) % 2 == 0 ? 0.5f : -0.5f;
+        frames(1);
+    }
+    REQUIRE(peers[0].view.gameOver);
+    // Bob comes back: still failed, and either of them can restart.
+    peers[1].map = {};
+    join(peers[1], "bob");
+    frames(90);
+    REQUIRE(peers[1].net->state() == netclient::ConnectionState::Connected);
+    CHECK(peers[1].view.gameOver);
+    peers[1].net->request(net::RequestKind::Restart);
+    frames(40);
+    for (const Peer& p : peers) {
+        CHECK(p.view.phase == MatchPhase::Shop);
+        CHECK(p.view.stage == 0);
+        CHECK_FALSE(p.view.gameOver);
+    }
+}
+
+TEST_CASE("Netloop: joining a server whose content we don't have says so") {
+    double clock = 0.0;
+    net::LoopbackNetwork network({}, &clock);
+    auto st = network.listen();
+    server::ServerConfig cfg;
+    cfg.rules.mode = GameMode::Mission;
+    cfg.mapName = "secret";
+    cfg.mission = coopMission();
+    server::GameServer srv(*st, Tilemap{}, cfg);
+    const Tilemap map = arenaBox();
+    netclient::NetClient client(network.connect(), map, "x");
+    client.setContentResolver([](const net::Welcome& w) -> std::expected<std::uint64_t, std::string> {
+        return std::unexpected("unknown mission " + std::string(w.mapNameView()));
+    });
+    for (int i = 0; i < 30; ++i) {
+        clock += 1000.0 / 60.0;
+        srv.tick();
+        client.update(1.0 / 60.0, PlayerInput{});
+    }
+    CHECK(client.state() == netclient::ConnectionState::Disconnected);
+    CHECK(client.disconnectReason() == "unknown mission secret");
+    CHECK(srv.playerCount() == 0);
 }

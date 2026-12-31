@@ -140,8 +140,44 @@ Shop::Result Shop::handleEvent(const SDL_Event& event, Vec2 mouseVirtual, Vec2 v
     return {};
 }
 
-void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 mouseVirtual, const Player& p,
-                const MissionDef& mission, std::uint32_t stage) const {
+// Everyone's name with a filled (ready) or hollow box, in the space left and
+// right of the button.
+void Shop::drawReadyList(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, const Rect& button,
+                         const netclient::ViewState& v) {
+    constexpr std::size_t kPerSide = 4;
+    constexpr float kRow = 8.0f;
+    const std::array<float, 2> columns{kMargin, button.pos.x + button.size.x + 12.0f};
+    const std::array<float, 2> ends{button.pos.x - 12.0f, view.x - kMargin};
+    const auto total = static_cast<std::size_t>(std::ranges::count_if(v.players, &Player::active));
+    std::size_t shown = 0;
+    std::array<char, 24> buf{};
+    for (std::size_t slot = 0; slot < v.players.size(); ++slot) {
+        const Player& p = v.players[slot];
+        if (!p.active) continue;
+        const std::size_t side = shown / kPerSide;
+        const float x = columns[side];
+        const float y = button.pos.y - 8.0f + kRow * static_cast<float>(shown % kPerSide);
+        // The last cell sums up the rest of a big group.
+        if (shown == 2 * kPerSide - 1 && total > 2 * kPerSide) {
+            ui::drawText(batch, atlas, fmt(buf, "+{} MORE", total - shown), {x, y}, ui::kTextDim);
+            break;
+        }
+        const gpu::Color tint = ui::kSlotTints[slot];
+        batch.drawRect(gpu::Layer::Ui, atlas, {x, y}, {5.0f, 5.0f}, p.ready ? kMoney : kDisabled);
+        if (!p.ready) batch.drawRect(gpu::Layer::Ui, atlas, {x + 1.0f, y + 1.0f}, {3.0f, 3.0f}, {10, 6, 14, 255});
+        ui::drawText(batch, atlas, v.names[slot].view(), {x + 9.0f, y}, tint);
+        const std::string_view state = p.ready ? "READY" : "SHOPPING";
+        ui::drawText(batch, atlas, state, {ends[side] - ui::textWidth(state), y}, p.ready ? kMoney : kDisabled);
+        ++shown;
+    }
+}
+
+void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 mouseVirtual,
+                const netclient::ViewState& v, const MissionDef& mission) const {
+    if (v.local() == nullptr) return;
+    const Player& p = *v.local();
+    const std::uint32_t stage = v.stage;
+    const bool coop = std::ranges::count_if(v.players, &Player::active) > 1;
     std::array<char, 64> buf{};
     const float right = view.x - kMargin;
     const float cx = std::floor(view.x * 0.5f);
@@ -250,15 +286,22 @@ void Shop::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, Vec2 
         }
     }
 
-    // START STAGE.
+    // START STAGE, or READY with teammates around.
     {
         const Rect& r = rects[kStartRow];
         const bool hl = highlighted == kStartRow;
         if (hl) batch.drawRect(gpu::Layer::Ui, atlas, r.pos, r.size, kHighlight);
-        ui::drawTextCentered(batch, atlas, stage == 0 ? "START MISSION" : "START STAGE", cx, r.pos.y + 4.0f,
+        const char* label = coop         ? (p.ready ? "CANCEL READY" : "READY UP")
+                            : stage == 0 ? "START MISSION"
+                                         : "START STAGE";
+        ui::drawTextCentered(batch, atlas, label, cx, r.pos.y + 4.0f,
                              hl ? ui::kAccent : ui::kText, 2);
+        if (coop) drawReadyList(batch, atlas, view, r, v);
     }
-    ui::drawTextCentered(batch, atlas, "CLICK/ENTER: BUY    RMB/DEL: SELL GUN    ESC: PAUSE", cx, view.y - 14.0f, ui::kTextDim);
+    ui::drawTextCentered(batch, atlas,
+                         coop ? "CLICK/ENTER: BUY    RMB/DEL: SELL GUN    ESC: MENU"
+                              : "CLICK/ENTER: BUY    RMB/DEL: SELL GUN    ESC: PAUSE",
+                         cx, view.y - 14.0f, ui::kTextDim);
 }
 
 } // namespace td

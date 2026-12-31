@@ -67,7 +67,7 @@ Snapshot sampleSnapshot() {
     NetPlayer p;
     p.slot = 2;
     p.generation = 5;
-    p.flags = kPlayerAlive | kPlayerReloading;
+    p.flags = kPlayerAlive | kPlayerReloading | kPlayerReady;
     p.pos = {123.5f, 78.875f};
     p.aim = -2.0f;
     p.hp = 73;
@@ -378,7 +378,7 @@ TEST_CASE("protocol: snapshot round-trip") {
     REQUIRE(d.players.size() == 2);
     CHECK(d.players[0].slot == 2);
     CHECK(d.players[0].generation == 5);
-    CHECK(d.players[0].flags == (kPlayerAlive | kPlayerReloading));
+    CHECK(d.players[0].flags == (kPlayerAlive | kPlayerReloading | kPlayerReady));
     CHECK(d.players[0].pos.x == 123.5f);
     CHECK(d.players[0].pos.y == 78.875f);
     CHECK(d.players[0].aim == doctest::Approx(-2.0f).epsilon(1e-3));

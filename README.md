@@ -6,7 +6,8 @@ The shooting is meant to feel grounded rather than arcade: bullets are thin and 
 
 ## Features
 
-- **Missions:** single-player campaigns made of 6–8 stages each (DOCKLANDS, THE COMPOUND, BLACKSITE). Between stages there is a shop where you buy and sell guns, ammo, armor and max-HP upgrades with the money you earn from kills and cleared stages. Ammo is limited, and dying ends the run.
+- **Missions:** campaigns made of 6–8 stages each (DOCKLANDS, THE COMPOUND, BLACKSITE). Between stages there is a shop where you buy and sell guns, ammo, armor and max-HP upgrades with the money you earn from kills and cleared stages. Ammo is limited, and dying ends the run.
+- **Co-op missions:** the same missions with friends, on a dedicated server (`td_server --mission docklands`). The stage starts when everyone is ready. If you die you watch a teammate and come back at the next stage; the mission fails when everyone is down. Kills pay the player who made them, and clearing a stage pays everyone.
 - **Survival:** endless waves of AI enemies.
 - **Deathmatch:** online multiplayer against a dedicated server, with client-side prediction, interpolation and lag compensation. Headless bots can fill the server.
 - **Weapons:** Glock 17, Uzi, Remington 870 (pump, shell-by-shell reloads, 8 pellets) and M4, plus melee. Magazines and spare rounds are tracked per gun and per cartridge.
@@ -24,18 +25,18 @@ Running the client with no arguments opens the main menu (Missions, Survival, Mu
 |---|---|
 | WASD | Move |
 | Mouse | Aim |
-| LMB | Fire |
-| RMB / V | Melee |
-| R | Reload (or restart after a single-player game over) |
+| LMB | Fire (while spectating in co-op: next teammate) |
+| RMB / V | Melee (while spectating, RMB: previous teammate) |
+| R | Reload (or restart after a single-player game over; in co-op, any player can restart a failed or completed mission) |
 | Shift | Walk: slower and quieter, with tighter spread |
 | 1–4 | Glock, Uzi, M870, M4 (only the guns you own) |
 | Mouse wheel | Cycle through owned guns |
-| Tab | Scoreboard |
+| Tab | Scoreboard (online) |
 | Esc | Pause in single player; menu online (the game keeps running) |
 | Q | Back to the main menu (from the pause menu, game over or disconnect screens) |
 | F11 | Toggle fullscreen |
 
-In the mission shop, right click or Delete/Backspace sells the highlighted gun.
+In the mission shop, right click or Delete/Backspace sells the highlighted gun. In co-op the start button is a ready toggle, and you can keep shopping after readying up.
 
 Debug keys:
 
@@ -71,6 +72,7 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 ./build/debug/server/td_server                                  # dedicated Deathmatch server on port 25015
 ./build/debug/client/td_client --connect 127.0.0.1 --name A     # join it (no arguments = main menu)
 ./build/debug/server/td_bots --connect 127.0.0.1 --count 3      # add 3 bots
+./build/debug/server/td_server --mission docklands              # co-op mission server; join and add bots the same way
 ```
 
 ### `td_client`
@@ -91,6 +93,7 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 | `--port N` | 25015 | UDP port, 1–65535 |
 | `--map path` | `assets/maps/arena.tmj` | Tiled map |
 | `--mode dm\|waves` | `dm` | Deathmatch or wave survival |
+| `--mission ID` | | Host a co-op mission from `assets/missions.json` (`docklands`, `compound`, `blacksite`). Can't be combined with `--map`, `--mode`, `--frags` or `--time`. Starts over when the last player leaves. |
 | `--frags N` | 25 | Frag limit, 0 for none |
 | `--time N` | 10 | Time limit in minutes, 0 for none |
 | `--max-players N` | 16 | 1–16 |
@@ -106,7 +109,9 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 | `--count N` | Number of bots, 1–16 |
 | `--skill 0..1` | 0.1 is easy, 0.5 (the default) in between, 0.9 hard. It scales reaction time, turn rate, aim error and how eagerly the bots go for pickups. |
 | `--seconds N` | Quit after N seconds |
-| `--map path` | The map the server runs |
+| `--map path` | The map the server runs (not needed for missions, which the bots load by themselves) |
+
+On a mission server the bots play as teammates: they ready up at once (without buying anything), hunt the enemies, and restart 10 seconds after a failure or a win.
 
 The bots path around the map and shoot the players they spot. They perceive the way a player does (vision cone, reaction delay, limited turn rate), and when they exit they print kills, deaths and prediction-correction stats.
 

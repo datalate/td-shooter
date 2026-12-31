@@ -143,6 +143,9 @@ public:
     // Shop -> Playing: spawns the players (full health) and the stage's enemies.
     // Returns false outside the shop.
     bool startStage();
+    // Shop phase: marks a player ready (or not). The stage starts as soon as
+    // every active player is ready, so a lone player starts it at once.
+    bool setReady(std::uint32_t slot, bool ready);
     // Shop only: buys `item` for player `slot` (see applyPurchase()).
     bool buy(std::uint32_t slot, ShopItem item);
     // Shop only: sells gun `item` back for player `slot` (see applySale()).
@@ -217,6 +220,8 @@ private:
 
     // world.cpp: match flow
     Vec2 pickSpawn(std::uint32_t forSlot);
+    Vec2 missionSpawn(std::uint32_t slot) const noexcept;
+    bool startIfAllReady();
     void spawnPlayer(Player& p);
     void stepMatch();
     void endRound();

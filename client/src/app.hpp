@@ -103,7 +103,10 @@ private:
     void loadMissions();
     void startSinglePlayer();
     void startMission(std::size_t index);
+    bool loadMission(std::size_t index);
+    std::expected<std::uint64_t, std::string> loadServerContent(const net::Welcome& w);
     bool inMission() const noexcept { return mission_.has_value(); }
+    bool inCoop() const noexcept { return online_ && inMission(); }
     bool inShop() const noexcept;
     void syncMissionState();
     void updateCursor();
@@ -123,9 +126,13 @@ private:
     bool ownsWeapon(std::size_t w) const noexcept;
     Vec2 mouseVirtual() const noexcept;
     Vec2 listenerPos() const noexcept;
+    void updateViewedPlayer(float dt);
+    const Player* viewedPlayer() const noexcept; // the living player on screen, or nullptr
+    bool spectating() const noexcept { return viewedPlayer() != nullptr && viewSlot_ != view_.localSlot; }
+    void cycleSpectated(int step) noexcept;
 
     void buildFrame(const SampledInput& in, float alpha, float frameDt);
-    void updateFog(const SampledInput& in, Vec2 playerPos, bool alive);
+    void updateFog(Vec2 eyePos, float aim, bool hasEyes);
     void drawTiles();
     void drawEntities(const SampledInput& in, float alpha, float frameDt);
     void drawProjectiles(float alpha);
@@ -199,6 +206,8 @@ private:
     std::uint8_t selectedWeapon_ = 0; // WeaponType sent with every input (wheel / number keys)
     bool hadLocal_ = false;
     bool wasGameOver_ = false;
+    std::uint8_t viewSlot_ = kNoSlot; // whose eyes we see through (ourselves, or a co-op teammate)
+    float deathBeat_ = 0.0f;          // seconds left on our own body before spectating
     bool paused_ = false; // single player: game paused; online: menu open (game keeps running)
 
     Vec2 cameraBase_{}; // camera position before screen shake is applied

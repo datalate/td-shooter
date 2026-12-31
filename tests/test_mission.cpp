@@ -795,3 +795,179 @@ TEST_CASE("Mission: identical seeds and inputs give identical states") {
     REQUIRE(d.startStage());
     CHECK(c.stateHash() != d.stateHash());
 }
+
+// ---- Co-op ------------------------------------------------------------------------
+
+namespace {
+
+// Everybody idle except slot 0, who hunts.
+void stepCoop(World& w, bool hunting = true) {
+    std::array<PlayerInput, World::kMaxPlayers> in{};
+    if (hunting) in[0] = hunt(w);
+    w.step(in);
+}
+
+World coopWorld(MissionDef m, int players, std::uint64_t seed = 3) {
+    World w = missionWorld(std::move(m), seed);
+    for (int i = 1; i < players; ++i) REQUIRE(w.addPlayer().index == static_cast<std::uint32_t>(i));
+    return w;
+}
+
+} // namespace
+
+TEST_CASE("Co-op: the stage starts once every player is ready") {
+    World w = coopWorld(strongMission({stage("A", {{EnemyType::Grunt, {400.0f, 168.0f}, 0.0f}})}), 3);
+    CHECK(w.setReady(0, true));
+    CHECK(w.setReady(1, true));
+    CHECK(w.matchPhase() == MatchPhase::Shop);
+    CHECK(w.players()[0].ready);
+    CHECK(w.setReady(0, false)); // changed their mind
+    CHECK(w.setReady(2, true));
+    CHECK(w.matchPhase() == MatchPhase::Shop);
+    CHECK_FALSE(w.setReady(5, true)); // nobody there
+
+    SUBCASE("the last one gets ready") { CHECK(w.setReady(0, true)); }
+    SUBCASE("the last one leaves") { w.removePlayer(0); }
+    CHECK(w.matchPhase() == MatchPhase::Playing);
+    CHECK(w.players()[1].alive);
+    CHECK_FALSE(w.players()[1].ready);
+    CHECK_FALSE(w.setReady(1, true)); // only in the shop
+}
+
+TEST_CASE("Co-op: a lone player starts at once") {
+    World w = missionWorld(strongMission({stage("A", {{EnemyType::Grunt, {400.0f, 168.0f}, 0.0f}})}));
+    CHECK(w.setReady(0, true));
+    CHECK(w.matchPhase() == MatchPhase::Playing);
+    CHECK(w.players()[0].pos == kSpawn);
+}
+
+TEST_CASE("Co-op: bounty to the killer, bonus to everyone; late joiners and the dead return next stage") {
+    World w = coopWorld(strongMission({
+                            stage("A", {{EnemyType::Grunt, {140.0f, 168.0f}, 3.14f}}),
+                            stage("B", {{EnemyType::Grunt, {400.0f, 168.0f}, 0.0f}}),
+                        }),
+                        2);
+    REQUIRE(w.startStage());
+    // Joins mid-stage: watches, and isn't what keeps the mission alive.
+    REQUIRE(w.addPlayer().index == 2);
+    CHECK_FALSE(w.players()[2].alive);
+    CHECK_FALSE(w.gameOver());
+
+    for (int t = 0; t < 3000 && w.matchPhase() == MatchPhase::Playing; ++t) stepCoop(w);
+    REQUIRE(w.matchPhase() == MatchPhase::StageCleared);
+    CHECK(w.players()[0].money == tuningFor(EnemyType::Grunt).bounty + kStageClearBonus);
+    CHECK(w.players()[1].money == kStageClearBonus);
+    CHECK(w.players()[2].money == kStageClearBonus);
+
+    for (int t = 0; t < 200; ++t) stepCoop(w, false);
+    REQUIRE(w.matchPhase() == MatchPhase::Shop);
+    // Joining now catches up on the bonus for the stage it missed.
+    REQUIRE(w.addPlayer().index == 3);
+    CHECK(w.players()[3].money == kStageClearBonus);
+    for (std::uint32_t s = 0; s < 4; ++s) CHECK(w.setReady(s, true));
+    REQUIRE(w.matchPhase() == MatchPhase::Playing);
+    for (std::size_t s = 0; s < 4; ++s) CHECK(w.players()[s].alive);
+}
+
+TEST_CASE("Co-op: a dead player stays out until the next stage, then returns with their gear") {
+    MissionDef m = strongMission({
+        stage("A", {{EnemyType::Rusher, {104.0f, 168.0f}, 3.14f}, {EnemyType::Grunt, {560.0f, 40.0f}, 0.0f}}),
+        stage("B", {{EnemyType::Grunt, {400.0f, 168.0f}, 0.0f}}),
+    });
+    m.startHp = 10;
+    m.startOwned = kAllWeapons;
+    World w = coopWorld(m, 2);
+    REQUIRE(w.startStage());
+    REQUIRE(w.setGodMode(0, true)); // the rusher only gets the other one
+    for (int t = 0; t < 3000 && w.players()[1].alive; ++t) stepCoop(w, false);
+    REQUIRE_FALSE(w.players()[1].alive);
+    CHECK_FALSE(w.gameOver());
+    for (int t = 0; t < 300; ++t) stepCoop(w, false);
+    CHECK_FALSE(w.players()[1].alive);
+
+    SUBCASE("the survivor finishes the stage") {
+        // The far enemy is out of sight range: walk up to it.
+        for (int t = 0; t < 6000 && w.matchPhase() == MatchPhase::Playing; ++t) {
+            std::array<PlayerInput, World::kMaxPlayers> in{};
+            in[0] = hunt(w);
+            float nearest = std::numeric_limits<float>::max();
+            for (const Enemy& e : w.enemies())
+                if (e.alive) nearest = std::min(nearest, length(e.pos - w.players()[0].pos));
+            if (nearest > 80.0f) {
+                in[0].moveX = std::cos(in[0].aimAngle);
+                in[0].moveY = std::sin(in[0].aimAngle);
+            }
+            if (t % 2 == 0) in[0].set(InputButton::Melee);
+            w.step(in);
+        }
+        for (int t = 0; t < 200; ++t) stepCoop(w, false);
+        REQUIRE(w.matchPhase() == MatchPhase::Shop);
+        CHECK(w.players()[1].money == kStageClearBonus);
+        REQUIRE(w.startStage());
+        CHECK(w.players()[1].alive);
+        CHECK(w.players()[1].hp == 10);
+        CHECK(w.players()[1].ownedMask == kAllWeapons);
+    }
+    SUBCASE("the survivor leaves: failed, and it can be restarted") {
+        w.removePlayer(0);
+        CHECK(w.gameOver());
+        REQUIRE(w.addPlayer().valid()); // joining doesn't save it
+        CHECK(w.gameOver());
+        w.restartMission();
+        CHECK(w.matchPhase() == MatchPhase::Shop);
+        CHECK_FALSE(w.players()[0].ready);
+        CHECK_FALSE(w.players()[1].ready);
+    }
+    SUBCASE("everyone leaves: the mission starts over") {
+        w.removePlayer(1);
+        w.removePlayer(0);
+        CHECK(w.matchPhase() == MatchPhase::Shop);
+        CHECK(w.stage() == 0);
+        CHECK(w.enemiesAlive() == 0);
+    }
+}
+
+TEST_CASE("Co-op: everyone gets their own spot on every shipped stage") {
+    auto list = mapio::parseMissionList(readAsset("missions.json"));
+    REQUIRE(list.has_value());
+    const mapio::MapLoader loader = [](const std::string& path) { return mapio::parseTiledMap(readAsset(path)); };
+    for (const mapio::MissionInfo& info : *list) {
+        auto loaded = mapio::buildMission(info, loader);
+        REQUIRE(loaded.has_value());
+        for (const StageDef& sd : loaded->def.stages) {
+            INFO(info.id << " " << sd.name);
+            MissionDef single = loaded->def;
+            single.stages = {sd};
+            World w = coopWorld(std::move(single), static_cast<int>(World::kMaxPlayers));
+            REQUIRE(w.startStage());
+            CHECK(w.players()[0].pos == sd.map.spawnPoint());
+            for (std::size_t i = 0; i < World::kMaxPlayers; ++i) {
+                const Player& p = w.players()[i];
+                CHECK_FALSE(overlapsSolid(w.map(), p.bounds(PlayerTuning{})));
+                CHECK(length(p.pos - sd.map.spawnPoint()) < 16.0f * kTileSize);
+                for (std::size_t o = 0; o < i; ++o) CHECK(length(p.pos - w.players()[o].pos) >= kTileSize * 0.49f);
+            }
+        }
+    }
+}
+
+TEST_CASE("Co-op: two players with identical inputs give identical states; ready is part of the state") {
+    const auto make = [] {
+        return coopWorld(strongMission({stage("A", {}, {{EnemyType::Grunt, 4}, {EnemyType::Rusher, 3}})}), 2, 11);
+    };
+    World a = make();
+    World b = make();
+    a.setReady(1, true);
+    CHECK(a.stateHash() != b.stateHash());
+    b.setReady(1, true);
+    CHECK(a.stateHash() == b.stateHash());
+    a.setReady(0, true);
+    b.setReady(0, true);
+    for (int t = 0; t < 1500; ++t) {
+        std::array<PlayerInput, 2> in{hunt(a), PlayerInput{}};
+        in[1].moveX = (t / 60) % 2 == 0 ? 1.0f : -1.0f;
+        a.step(in);
+        b.step(in);
+    }
+    CHECK(a.stateHash() == b.stateHash());
+}

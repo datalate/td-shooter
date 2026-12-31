@@ -25,7 +25,7 @@ struct ServerConfig {
     std::size_t maxPlayers = World::kMaxPlayers;
     std::uint8_t snapshotInterval = 2; // ticks between snapshots (2 = 30 Hz)
     std::string mapName = "arena";
-    // Single player: honour Pause/Resume/Restart requests (Waves/Mission, one client).
+    // Single player: honour Pause/Resume/God (and Waves Restart) requests, one client.
     bool allowRequests = false;
     // Mission mode: overrides rules.mode and the map (stage maps come from the
     // def); Welcome carries missionHash() and mapName should be the mission id.
@@ -91,6 +91,7 @@ private:
     World world_;
     std::uint64_t mapHash_ = 0;
     bool paused_ = false;
+    bool missionFailed_ = false; // for the log
     std::uint32_t frame_ = 0; // server loop iterations (advances while paused)
 
     std::vector<Session> sessions_;

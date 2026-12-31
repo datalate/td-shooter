@@ -364,7 +364,8 @@ NetPlayer toNet(const Player& p) noexcept {
     n.generation = p.id.generation;
     n.flags = static_cast<std::uint8_t>((p.alive ? kPlayerAlive : 0u) | (p.spawnProtectTicks > 0 ? kPlayerProtected : 0u) |
                                         (p.reloadTicks > 0 ? kPlayerReloading : 0u) |
-                                        (p.invulnTicks > 0 ? kPlayerHurt : 0u));
+                                        (p.invulnTicks > 0 ? kPlayerHurt : 0u) |
+                                        (p.ready ? kPlayerReady : 0u));
     n.weapon = p.weapon;
     n.pos = p.pos;
     n.aim = p.aim;

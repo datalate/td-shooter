@@ -21,7 +21,7 @@
 namespace td::net {
 
 inline constexpr std::uint32_t kProtocolMagic = 0x48534454u; // "TDSH"
-inline constexpr std::uint16_t kProtocolVersion = 11; // v11: stowed weapon cooldowns (v10: Sell request, Sold event)
+inline constexpr std::uint16_t kProtocolVersion = 12; // v12: co-op ready flag, Ready arg (v11: stowed weapon cooldowns)
 inline constexpr std::uint16_t kDefaultPort = 25015;
 inline constexpr std::size_t kMaxNameLen = 16;
 inline constexpr std::size_t kMaxMapNameLen = 64;
@@ -79,8 +79,10 @@ struct PlayerLeft {
     std::uint8_t slot = 0;
 };
 
-// Pause/Resume/Restart: single player (Waves or Mission, one local client) only.
-// Buy/Sell (arg = ShopItem) and Ready (start the stage): Mission mode, Shop phase.
+// Pause/Resume/God: single player (Waves or Mission, one local client) only.
+// Restart: single player, or anyone in a mission that failed or was completed.
+// Buy/Sell (arg = ShopItem) and Ready (arg = 1 ready, 0 not): Mission mode, Shop
+// phase. The stage starts when every player is ready.
 enum class RequestKind : std::uint8_t { Pause, Resume, Restart, Buy, Ready, God, Sell };
 struct Request {
     RequestKind kind = RequestKind::Pause;
@@ -111,6 +113,7 @@ inline constexpr std::uint8_t kPlayerAlive = 1u << 0;
 inline constexpr std::uint8_t kPlayerProtected = 1u << 1; // spawn protection
 inline constexpr std::uint8_t kPlayerReloading = 1u << 2;
 inline constexpr std::uint8_t kPlayerHurt = 1u << 3; // just took damage (flash)
+inline constexpr std::uint8_t kPlayerReady = 1u << 4; // mission shop: ready for the next stage
 
 // Remote player, quantized for rendering and the scoreboard.
 struct NetPlayer {

@@ -1,4 +1,6 @@
-// Headless bot clients for testing deathmatch alone and for soak runs. Each bot
+// Headless bot clients for testing deathmatch or co-op missions alone and for soak
+// runs. The server decides which: against a mission server the bots ready up, hunt
+// the enemies and restart a finished mission after a while. Each bot
 // is a full NetClient (prediction, interpolation) over its own ENet connection.
 //
 //   td_bots [--connect host[:port]] [--count 4] [--skill 0..1] [--seconds N] [--map path.tmj]
@@ -9,7 +11,9 @@
 // opening fire, a turn-rate limit on aiming, and aim error that grows when the
 // target moves. --skill scales all of these (default 0.5). Getting shot makes a
 // bot turn toward the nearest visible player, as if it heard the shooter.
+#include "assets.hpp"
 #include "cli.hpp"
+#include "core/mission.hpp"
 #include "core/collision.hpp"
 #include "core/rng.hpp"
 #include "mapio/tiled.hpp"
@@ -24,7 +28,6 @@
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
-#include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
@@ -47,11 +50,8 @@ td::Tilemap loadMap(const std::optional<std::string>& explicitPath, const char* 
         std::println(stderr, "td_bots: --map {}: {}", *explicitPath, map.error());
         std::exit(2);
     }
-    const std::array<std::filesystem::path, 2> candidates{
-        std::filesystem::path(argv0).parent_path() / "assets/maps/arena.tmj", TD_SOURCE_ASSET_DIR "/maps/arena.tmj"};
-    for (const auto& path : candidates) {
-        if (!std::filesystem::exists(path)) continue;
-        if (auto map = td::mapio::loadTiledMapFile(path)) return std::move(map->tilemap);
+    if (const auto path = td::server::findAsset(argv0, "maps/arena.tmj")) {
+        if (auto map = td::mapio::loadTiledMapFile(*path)) return std::move(map->tilemap);
     }
     std::println("td_bots: using built-in test arena");
     return td::makeTestArena();
@@ -158,8 +158,19 @@ struct PathField {
 
 struct Bot {
     std::unique_ptr<td::netclient::NetClient> net;
+    // Its own copy, because the bots reach a new mission stage at different times.
+    td::Tilemap map;
+    std::uint32_t shownStage = 0xffffffffu;
+    int requestTicks = 0; // mission: until the next Ready/Restart request
     PathField path;
     td::netclient::ViewState view;
+    // What the bot shoots at: the other players, or the enemies in a mission.
+    struct Target {
+        std::uint32_t index = kNoTarget;
+        td::Vec2 pos;
+    };
+    static constexpr std::uint32_t kNoTarget = 0xffffffffu;
+    std::vector<Target> targets; // reused
     td::Rng rng{1};
     td::Vec2 goal{};
     int goalTicks = 0;
@@ -170,7 +181,7 @@ struct Bot {
     int pauseTicks = 0;
     float aimError = 0.0f;
     float facing = 0.0f;       // where the bot looks; aim follows it at a limited rate
-    std::uint8_t targetSlot = 0xff;
+    std::uint32_t targetIndex = kNoTarget;
     td::Vec2 targetLastPos{};
     float targetSpeed = 0.0f;  // smoothed px/s
     float reactTimer = 0.0f;   // > 0: target spotted but not reacted to yet
@@ -226,7 +237,7 @@ struct Bot {
     }
 
     // Heads for the nearest wanted pickup in range (straight-line distance); false if none.
-    bool seekPickup(const td::Tilemap& map, const td::Player& me, const Skill& skill, int tx, int ty) {
+    bool seekPickup(const td::Player& me, const Skill& skill, int tx, int ty) {
         const std::vector<td::PickupSpawn>& pickups = map.pickups();
         int best = -1;
         float bestDist = 0.0f;
@@ -252,7 +263,7 @@ struct Bot {
         return true;
     }
 
-    bool canSee(const td::Tilemap& map, const td::Player& me, const td::Player& p) const {
+    bool canSee(const td::Player& me, const Target& p) const {
         const td::Vec2 d = p.pos - me.pos;
         const float dist = td::length(d);
         if (dist > kSightRange) return false;
@@ -260,10 +271,64 @@ struct Bot {
         return td::lineOfSight(map, me.pos, p.pos);
     }
 
-    const td::Player* playerInSlot(std::uint8_t slot) const {
+    bool inMission() const { return view.rules.mode == td::GameMode::Mission; }
+
+    void gatherTargets() {
+        targets.clear();
+        if (inMission()) {
+            for (const td::Enemy& e : view.enemies) targets.push_back({e.id.index, e.pos});
+            return;
+        }
         for (const td::Player& p : view.players)
-            if (p.active && p.alive && p.id.index == slot) return &p;
+            if (p.active && p.alive && p.id.index != net->localSlot()) targets.push_back({p.id.index, p.pos});
+    }
+
+    const Target* targetWithIndex(std::uint32_t index) const {
+        for (const Target& t : targets)
+            if (t.index == index) return &t;
         return nullptr;
+    }
+
+    // Follows the server's stage and does what a player does between stages.
+    void stepMission(const td::MissionDef& mission) {
+        if (!net->welcomed() || !inMission() || !view.hasLocal) return;
+        if (view.stage != shownStage && view.stage < mission.stages.size()) {
+            const td::StageDef& stage = mission.stages[view.stage];
+            map = stage.map; // in place: the NetClient refers to it
+            td::placeRandomPickups(map, stage, net->welcome().matchSeed, view.stage);
+            shownStage = view.stage;
+            path.dist.clear();
+            goalTicks = 0;
+            pickupGoal = -1;
+        }
+        const bool over = view.gameOver || view.phase == td::MatchPhase::MissionComplete;
+        const bool unready = view.phase == td::MatchPhase::Shop && !view.local()->ready;
+        if (!over && !unready) {
+            requestTicks = kRestartDelay;
+        } else if (unready) {
+            requestTicks = std::min(requestTicks, 30) - 1;
+            if (requestTicks > 0) return;
+            net->request(td::net::RequestKind::Ready, 1);
+            requestTicks = 30;
+        } else if (--requestTicks <= 0) {
+            net->request(td::net::RequestKind::Restart);
+            requestTicks = kRestartDelay;
+        }
+    }
+    static constexpr int kRestartDelay = 10 * static_cast<int>(td::kTickRate); // people get to press R first
+
+    // Mission: the way to the nearest enemy (straight-line distance).
+    bool headForEnemy(const td::Player& me, int tx, int ty) {
+        const Target* nearest = nullptr;
+        for (const Target& t : targets)
+            if (!nearest || td::length(t.pos - me.pos) < td::length(nearest->pos - me.pos)) nearest = &t;
+        if (!nearest) return false;
+        const int gx = static_cast<int>(nearest->pos.x / td::kTileSize), gy = static_cast<int>(nearest->pos.y / td::kTileSize);
+        if (!path.walkable(map, gx, gy)) return false;
+        path.build(map, gx, gy);
+        if (path.at(map, tx, ty) == PathField::kUnreachable) return false;
+        goal = nearest->pos;
+        return true;
     }
 
     void turnToward(float angle, float rate, float dt) {
@@ -272,16 +337,17 @@ struct Bot {
         facing = wrapAngle(facing + std::clamp(diff, -step, step));
     }
 
-    td::PlayerInput think(const td::Tilemap& map, const Skill& skill, float dt) {
+    td::PlayerInput think(const Skill& skill, float dt) {
         td::PlayerInput in{};
         in.aimAngle = facing;
         if (!net->hasLocalPlayer()) return in;
         const td::Player& me = net->localPlayer();
         if (!me.alive || view.phase != td::MatchPhase::Playing) {
-            targetSlot = 0xff;
+            targetIndex = kNoTarget;
             lastHp = me.hp;
             return in;
         }
+        gatherTargets();
         const bool hurt = me.hp < lastHp;
         lastHp = me.hp;
 
@@ -297,7 +363,7 @@ struct Bot {
         }
         if (--pickupCheck <= 0) {
             pickupCheck = skill.pickupInterval;
-            if (!seekPickup(map, me, skill, tx, ty) && pickupGoal >= 0) {
+            if (!seekPickup(me, skill, tx, ty) && pickupGoal >= 0) {
                 pickupGoal = -1;
                 goalTicks = 0;
             }
@@ -308,7 +374,8 @@ struct Bot {
             pickupCheck = 180;
         }
         if (pickupGoal < 0 && (--goalTicks <= 0 || td::length(goal - me.pos) < 12.0f || stuckTicks > 30)) {
-            for (int tries = 0; tries < 20; ++tries) {
+            const bool hunting = inMission() && stuckTicks <= 30 && headForEnemy(me, tx, ty);
+            for (int tries = 0; !hunting && tries < 20; ++tries) {
                 const int gx = static_cast<int>(rng.range(0.0f, static_cast<float>(map.width())));
                 const int gy = static_cast<int>(rng.range(0.0f, static_cast<float>(map.height())));
                 if (!path.walkable(map, gx, gy)) continue;
@@ -317,7 +384,7 @@ struct Bot {
                 goal = {(static_cast<float>(gx) + 0.5f) * td::kTileSize, (static_cast<float>(gy) + 0.5f) * td::kTileSize};
                 break;
             }
-            goalTicks = 240 + static_cast<int>(rng.range(0.0f, 360.0f));
+            goalTicks = hunting ? 60 : 240 + static_cast<int>(rng.range(0.0f, 360.0f));
             stuckTicks = 0;
         }
         const float moved = td::length(me.pos - lastPos);
@@ -331,25 +398,24 @@ struct Bot {
         in.moveY = dir.y;
 
         // Keep the current target while it stays visible (or briefly occluded),
-        // otherwise look for the nearest player inside the vision cone.
-        const td::Player* target = targetSlot != 0xff ? playerInSlot(targetSlot) : nullptr;
-        if (target && canSee(map, me, *target)) {
+        // otherwise look for the nearest one inside the vision cone.
+        const Target* target = targetIndex != kNoTarget ? targetWithIndex(targetIndex) : nullptr;
+        if (target && canSee(me, *target)) {
             memoryTimer = kMemorySeconds;
         } else if (target && (memoryTimer -= dt) > 0.0f) {
             // remembered: keep tracking its last known motion
         } else {
             target = nullptr;
             float best = kSightRange;
-            for (const td::Player& p : view.players) {
-                if (!p.active || !p.alive || p.id.index == net->localSlot()) continue;
+            for (const Target& p : targets) {
                 const float d = td::length(p.pos - me.pos);
-                if (d < best && canSee(map, me, p)) {
+                if (d < best && canSee(me, p)) {
                     best = d;
                     target = &p;
                 }
             }
             if (target) {
-                targetSlot = static_cast<std::uint8_t>(target->id.index);
+                targetIndex = target->index;
                 targetLastPos = target->pos;
                 targetSpeed = 0.0f;
                 reactTimer = skill.reaction * rng.range(0.7f, 1.3f);
@@ -357,16 +423,15 @@ struct Bot {
                 burstTicks = 0;
                 pauseTicks = 0;
             } else {
-                targetSlot = 0xff;
+                targetIndex = kNoTarget;
             }
         }
 
         if (!target && hurt) {
-            // Shot by someone unseen: turn toward the nearest player with a clear
+            // Shot by someone unseen: turn toward the nearest target with a clear
             // line (the shooter, most likely), still limited by turn rate.
             float best = kSightRange;
-            for (const td::Player& p : view.players) {
-                if (!p.active || !p.alive || p.id.index == net->localSlot()) continue;
+            for (const Target& p : targets) {
                 const float d = td::length(p.pos - me.pos);
                 if (d < best && td::lineOfSight(map, me.pos, p.pos)) {
                     best = d;
@@ -468,16 +533,28 @@ int main(int argc, char* argv[]) {
     }
 
     const td::Tilemap map = loadMap(mapPath, argv[0]);
+    std::optional<td::MissionDef> mission; // loaded when the server says it plays one
+    const auto resolve = [&](const td::net::Welcome& w) -> std::expected<std::uint64_t, std::string> {
+        if (w.rules.mode != td::GameMode::Mission) return map.contentHash();
+        if (!mission) {
+            auto loaded = td::server::loadMission(argv[0], w.mapNameView());
+            if (!loaded) return std::unexpected(loaded.error());
+            mission = std::move(loaded->def);
+        }
+        return td::missionHash(*mission);
+    };
     const Skill skill(skillLevel);
     std::vector<Bot> bots(count);
     for (std::size_t i = 0; i < bots.size(); ++i) {
+        bots[i].map = map;
         std::string error;
         auto transport = td::net::connectEnet(host, port, &error);
         if (!transport) {
             std::println(stderr, "td_bots: {}", error);
             return 1;
         }
-        bots[i].net = std::make_unique<td::netclient::NetClient>(std::move(transport), map, std::format("bot{}", i + 1));
+        bots[i].net = std::make_unique<td::netclient::NetClient>(std::move(transport), bots[i].map, std::format("bot{}", i + 1));
+        bots[i].net->setContentResolver(resolve);
         bots[i].rng = td::Rng(0x9e3779b97f4a7c15ull * (i + 1));
     }
     std::println("td_bots: {} bots (skill {:.2f}) -> {}:{}", count, skillLevel, host, port);
@@ -498,8 +575,9 @@ int main(int argc, char* argv[]) {
         std::size_t alive = 0;
         for (std::size_t i = 0; i < bots.size(); ++i) {
             Bot& b = bots[i];
-            b.net->update(frameDt, b.think(map, skill, static_cast<float>(frameDt)));
+            b.net->update(frameDt, b.think(skill, static_cast<float>(frameDt)));
             b.net->buildView(b.view);
+            if (mission) b.stepMission(*mission);
             for (const td::Event& e : b.net->events())
                 if (e.type == td::EventType::PickedUp && e.entity.index == b.net->localSlot()) ++b.pickedUp;
             if (b.net->state() == td::netclient::ConnectionState::Disconnected) {

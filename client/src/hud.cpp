@@ -308,6 +308,7 @@ void Hud::update(float dt, const netclient::ViewState& view) noexcept {
     if (dead && !localDead_) deadTime_ = 0.0f;
     localDead_ = dead;
     if (localDead_) deadTime_ += dt;
+    failTime_ = view.gameOver ? failTime_ + dt : 0.0f;
 }
 
 void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v,
@@ -318,6 +319,7 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
     const Player& p = *lp;
     const bool dm = v.rules.mode == GameMode::Deathmatch;
     const bool mission = v.rules.mode == GameMode::Mission;
+    const bool coop = mission && opt.online;
     std::array<char, 48> buf{};
 
     // Damage flash: red tint over the whole view.
@@ -381,6 +383,10 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
             const float y = std::round(20.0f + static_cast<float>(i) * 8.0f - std::min(m.age * 20.0f, 3.0f));
             ui::drawText(batch, atlas, g, {view.x - 6.0f - ui::textWidth(g), y}, withAlpha(kMoney, a));
         }
+        if (coop) {
+            drawTeam(batch, atlas, v);
+            drawKillFeed(batch, atlas, v, view, 54.0f); // below the money popups
+        }
     } else {
         // Wave + enemies, top-left; kills, top-right.
         if (v.wave > 0) {
@@ -392,7 +398,7 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
     }
 
     // Centre banner: quick fade in, hold, fade out.
-    if (bannerTime_ > 0.0f && !localDead_ &&
+    if (bannerTime_ > 0.0f && (!localDead_ || (coop && !v.gameOver)) &&
         (v.phase == MatchPhase::Playing || v.phase == MatchPhase::StageCleared)) {
         const float elapsed = bannerDuration_ - bannerTime_;
         const float a = std::min({elapsed * 6.0f, bannerTime_ * 2.0f, 1.0f});
@@ -429,15 +435,18 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
         ui::drawTextCentered(batch, atlas, fmt(buf, "{} STAGES   KILLS {}   ${}", opt.stageCount, p.kills, p.money),
                              cx, cy + 2.0f, gpu::kWhite, 2);
         if (std::fmod(time_, 1.0f) < 0.7f)
-            ui::drawTextCentered(batch, atlas, "ENTER OR Q: MISSIONS", cx, cy + 26.0f, kAccent);
-    } else if (localDead_ && mission) {
-        const float t = std::min(1.0f, deadTime_ * 1.5f);
+            ui::drawTextCentered(batch, atlas, coop ? "R PLAY AGAIN    Q LEAVE" : "ENTER OR Q: MISSIONS", cx, cy + 26.0f, kAccent);
+    } else if (mission && v.gameOver) {
+        const float t = std::min(1.0f, failTime_ * 1.5f);
         batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, alpha(t * 0.6f)});
         ui::drawTextCentered(batch, atlas, "MISSION FAILED", cx, cy - 30.0f, withAlpha(kDanger, t), 4);
         ui::drawTextCentered(batch, atlas, fmt(buf, "STAGE {}/{}   KILLS {}", v.stage + 1, opt.stageCount, p.kills), cx,
                              cy + 2.0f, {255, 255, 255, alpha(t)}, 2);
-        if (deadTime_ > 1.0f && v.gameOver && std::fmod(deadTime_, 1.0f) < 0.7f)
-            ui::drawTextCentered(batch, atlas, "R RESTART MISSION    Q MISSIONS", cx, cy + 24.0f, kAccent);
+        if (failTime_ > 1.0f && std::fmod(failTime_, 1.0f) < 0.7f)
+            ui::drawTextCentered(batch, atlas,
+                                 coop ? "R RESTART MISSION    Q LEAVE" : "R RESTART MISSION    Q MISSIONS", cx, cy + 24.0f, kAccent);
+    } else if (localDead_ && mission) {
+        if (coop) drawSpectating(batch, atlas, v, opt);
     } else if (localDead_) {
         const float t = std::min(1.0f, deadTime_ * 1.5f);
         batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, alpha(t * 0.6f)});
@@ -449,7 +458,8 @@ void Hud::draw(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::
         }
     }
 
-    if (dm && opt.showScores && v.phase == MatchPhase::Playing) {
+    if (opt.showScores && ((dm && v.phase == MatchPhase::Playing) ||
+                           (coop && !v.gameOver && !betweenStages(v)))) {
         batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 120});
         drawScoreboard(batch, atlas, v, view, 40.0f);
     }
@@ -462,8 +472,10 @@ void Hud::drawPause(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 view, b
     const float cy = std::round(view.y * 0.5f);
     batch.drawRect(gpu::Layer::Ui, atlas, {0, 0}, view, {10, 6, 14, 150});
     ui::drawTextCentered(batch, atlas, online ? "MENU" : "PAUSED", cx, cy - 16.0f, gpu::kWhite, 3);
-    ui::drawTextCentered(batch, atlas, mission ? "ESC RESUME    Q MISSIONS" : "ESC RESUME    Q MAIN MENU", cx, cy + 6.0f,
-                         kTextDim);
+    ui::drawTextCentered(batch, atlas, online    ? "ESC RESUME    Q LEAVE"
+                         : mission ? "ESC RESUME    Q MISSIONS"
+                                   : "ESC RESUME    Q MAIN MENU",
+                         cx, cy + 6.0f, kTextDim);
 }
 
 void Hud::drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v,
@@ -490,8 +502,14 @@ void Hud::drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const n
         ui::drawTextCentered(batch, atlas, fmt(buf, "{}:{:02}", s / 60, s % 60), view.x * 0.5f, 6.0f, c);
     }
 
-    // Top-right: kill feed, newest on top.
-    float y = 6.0f;
+    drawKillFeed(batch, atlas, v, view, 6.0f);
+}
+
+// Kill feed on the right, newest on top.
+void Hud::drawKillFeed(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v, Vec2 view,
+                       float top) const {
+    std::array<char, 48> buf{};
+    float y = top;
     for (std::size_t i = 0; i < killCount_; ++i) {
         const Kill& k = kills_[i];
         const float a = std::min(1.0f, (kKillFeedSeconds - k.age) * 2.0f);
@@ -503,6 +521,38 @@ void Hud::drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const n
         ui::drawText(batch, atlas, s, {view.x - 6.0f - ui::textWidth(s), y}, c);
         y += 8.0f;
     }
+}
+
+// Co-op: the other players under the stage info, with their health.
+void Hud::drawTeam(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v) const {
+    std::array<char, 16> buf{};
+    float y = 26.0f;
+    for (std::size_t slot = 0; slot < v.players.size(); ++slot) {
+        const Player& p = v.players[slot];
+        if (!p.active || slot == v.localSlot) continue;
+        const std::string_view hp = p.alive ? fmt(buf, "{}", std::max(0, p.hp)) : std::string_view{"DEAD"};
+        const gpu::Color c = !p.alive ? kTextDim : p.hp <= 30 ? kDanger : kHealth;
+        ui::drawText(batch, atlas, hp, {6.0f, y}, c);
+        ui::drawText(batch, atlas, nameOf(v, static_cast<std::uint8_t>(slot)), {34.0f, y},
+                     p.alive ? ui::kSlotTints[slot] : kTextDim);
+        y += 8.0f;
+    }
+}
+
+// Co-op: out until the next stage, watching a teammate (or our own body for a moment).
+void Hud::drawSpectating(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v,
+                         const Options& opt) const {
+    std::array<char, 48> buf{};
+    const float cx = opt.viewSize.x * 0.5f;
+    const float y = opt.viewSize.y - 44.0f;
+    if (opt.spectated == kNoSlot) {
+        ui::drawTextCentered(batch, atlas, "YOU DIED", cx, y, kDanger, 2);
+        return;
+    }
+    ui::drawTextCentered(batch, atlas, fmt(buf, "SPECTATING {}", nameOf(v, opt.spectated)), cx, y, kText, 2);
+    if (v.stage + 1 < opt.stageCount) ui::drawTextCentered(batch, atlas, "BACK NEXT STAGE", cx, y + 16.0f, kAccent);
+    if (std::ranges::count_if(v.players, [](const Player& p) { return p.active && p.alive; }) > 1)
+        ui::drawTextCentered(batch, atlas, "LMB/RMB SWITCH PLAYER", cx, y + 26.0f, kTextDim);
 }
 
 void Hud::drawScoreboard(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& v, Vec2 view,

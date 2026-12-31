@@ -3,6 +3,7 @@
 #include "assets.hpp"
 #include "core/weapons.hpp"
 #include "sprites.hpp"
+#include "ui_style.hpp"
 #include "text.hpp"
 
 #include <algorithm>
@@ -36,6 +37,8 @@ constexpr int kVirtualH = 270;
 constexpr float kCameraLookAhead = 0.3f;  // fraction of the cursor offset
 constexpr float kCameraMaxLead = 40.0f;   // px
 constexpr float kCameraSharpness = 10.0f; // higher = snappier
+constexpr float kSpectateLead = 24.0f;    // px ahead of a spectated teammate's aim
+constexpr float kDeathBeatSeconds = 1.5f; // co-op: on our own body before spectating
 constexpr const char* kMapFile = "maps/arena.tmj";
 constexpr const char* kMissionsFile = "missions.json";
 // Main menu background: camera drift across the map (rad/s of the Lissajous path).
@@ -68,14 +71,7 @@ constexpr float kVisionNearRadius = 26.0f; // px: you always sense what's right 
 constexpr float kTagSightInset = 1.0f; // px inside the hitbox edge, so wall-huggers aren't sampled in the wall
 constexpr float kTagFadeRate = 8.0f;   // 1/s: ~0.12 s fade in/out
 
-// Deathmatch: each player slot gets its own tint.
-constexpr std::array<gpu::Color, World::kMaxPlayers> kSlotTints{{
-    {255, 255, 255, 255}, {255, 150, 140, 255}, {150, 200, 255, 255}, {170, 240, 150, 255},
-    {255, 220, 120, 255}, {220, 160, 255, 255}, {120, 240, 230, 255}, {255, 170, 210, 255},
-    {200, 200, 160, 255}, {255, 190, 150, 255}, {170, 170, 255, 255}, {210, 255, 190, 255},
-    {240, 240, 180, 255}, {200, 150, 200, 255}, {150, 220, 190, 255}, {230, 200, 200, 255},
-}};
-
+static_assert(ui::kSlotTints.size() == World::kMaxPlayers);
 static_assert(sprites::kPlayerByWeapon.size() == kWeaponCount);
 static_assert(sprites::kEnemyByType.size() == kEnemyTypeCount);
 
@@ -254,6 +250,17 @@ void App::startSinglePlayer() {
 
 void App::startMission(std::size_t index) {
     if (index >= missions_.size()) return;
+    endSession();
+    if (!loadMission(index)) {
+        menu_.setError("COULD NOT LOAD THE MISSION");
+        return;
+    }
+    startLocalServer(mission_->def);
+    enterGame(loopback_->connect(), missionHash(mission_->def));
+}
+
+// Loads a mission's maps and makes its first stage the current map.
+bool App::loadMission(std::size_t index) {
     const mapio::MapLoader loader = [](const std::string& path) -> std::expected<mapio::MapData, std::string> {
         const FileData file = loadAssetFile(path);
         if (!file) return std::unexpected("can't read " + path);
@@ -263,19 +270,29 @@ void App::startMission(std::size_t index) {
     if (!loaded) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "mission %s: %s", missions_[index].id.c_str(),
                      loaded.error().c_str());
-        menu_.setError("COULD NOT LOAD THE MISSION");
-        return;
+        return false;
     }
-    endSession();
-    online_ = false;
     mission_ = std::move(*loaded);
     missionIndex_ = index;
     shownStage_ = kNoStage; // placed once the Welcome brings the match seed
     missionSaved_ = false;
+    // Copy-assigned in place: a NetClient may hold a reference to map_.tilemap.
     map_ = mission_->maps.front(); // buildMission guarantees at least one stage
-    const std::uint64_t hash = missionHash(mission_->def);
-    startLocalServer(mission_->def);
-    enterGame(loopback_->connect(), hash);
+    return true;
+}
+
+// Online: the Welcome says what the server is playing. Loads it from our own
+// assets and returns its hash, for the NetClient to compare with the server's.
+std::expected<std::uint64_t, std::string> App::loadServerContent(const net::Welcome& w) {
+    if (w.rules.mode != GameMode::Mission) return map_.tilemap.contentHash(); // the arena, already loaded
+    // Matched against our own list; the server's text never becomes a file path.
+    const std::string_view id = w.mapNameView();
+    const auto it = std::ranges::find(missions_, id, &mapio::MissionInfo::id);
+    if (it == missions_.end()) return std::unexpected("unknown mission " + std::string(id));
+    if (!loadMission(static_cast<std::size_t>(it - missions_.begin())))
+        return std::unexpected("could not load mission " + it->id);
+    cameraBase_ = map_.tilemap.spawnPoint();
+    return missionHash(mission_->def);
 }
 
 void App::startOnline(const Endpoint& endpoint) {
@@ -306,6 +323,7 @@ void App::pollConnect() {
 void App::enterGame(std::unique_ptr<net::Transport> transport, std::optional<std::uint64_t> mapHash) {
     menu_.close(gpu_.window());
     net_ = std::make_unique<netclient::NetClient>(std::move(transport), map_.tilemap, menu_.name(), mapHash);
+    if (online_) net_->setContentResolver([this](const net::Welcome& w) { return loadServerContent(w); });
     cameraBase_ = map_.tilemap.spawnPoint();
     mode_ = Mode::Game;
     updateCursor(); // replaced by the in-game crosshair (shown again in the shop)
@@ -335,6 +353,8 @@ void App::endSession() {
     selectedWeapon_ = 0;
     hadLocal_ = false;
     wasGameOver_ = false;
+    viewSlot_ = kNoSlot;
+    deathBeat_ = 0.0f;
     paused_ = false;
     enemyAge_.fill(kEnemyFadeIn);
     playerTagAlpha_.fill(0.0f);
@@ -405,15 +425,64 @@ void App::syncMissionState() {
         enemyTagAlpha_.fill(0.0f);
         hadLocal_ = false;
     }
-    if (view_.phase == MatchPhase::MissionComplete && !missionSaved_) {
-        menu_.markCompleted(mission_->def.id);
+    const bool complete = view_.phase == MatchPhase::MissionComplete;
+    if (complete && !missionSaved_) {
+        // Co-op: not for someone who only joined to see the end screen.
+        if (hadLocal_) menu_.markCompleted(mission_->def.id);
         missionSaved_ = true;
+    } else if (!complete && missionSaved_) {
+        missionSaved_ = false; // co-op: someone started the mission over
+        onRestarted();
+    }
+}
+
+// Whose eyes we see through: our own while alive; in co-op, a living teammate's
+// after that. Our own death stays on screen for a moment before the cut.
+void App::updateViewedPlayer(float dt) {
+    const std::uint8_t before = viewSlot_;
+    const Player* lp = view_.local();
+    if (lp != nullptr && lp->alive) {
+        viewSlot_ = view_.localSlot;
+        deathBeat_ = 0.0f;
+    } else if (!inCoop() || lp == nullptr || inShop()) {
+        viewSlot_ = kNoSlot;
+        deathBeat_ = 0.0f;
+    } else {
+        if (viewSlot_ == view_.localSlot) {
+            deathBeat_ = kDeathBeatSeconds;
+            viewSlot_ = kNoSlot;
+        }
+        deathBeat_ = std::max(0.0f, deathBeat_ - dt);
+        if (deathBeat_ <= 0.0f && viewedPlayer() == nullptr) cycleSpectated(1);
+    }
+    if (viewSlot_ != before && viewSlot_ != kNoSlot) cameraBase_ = view_.players[viewSlot_].pos; // cut, don't pan
+}
+
+const Player* App::viewedPlayer() const noexcept {
+    if (viewSlot_ >= view_.players.size()) return nullptr;
+    const Player& p = view_.players[viewSlot_];
+    return p.active && p.alive ? &p : nullptr;
+}
+
+// To the next / previous living teammate (kNoSlot if there is none).
+void App::cycleSpectated(int step) noexcept {
+    constexpr int n = static_cast<int>(World::kMaxPlayers);
+    int s = viewSlot_ < World::kMaxPlayers ? viewSlot_ : view_.localSlot;
+    viewSlot_ = kNoSlot;
+    for (int i = 0; i < n; ++i) {
+        s = (s + step + n) % n;
+        const Player& p = view_.players[static_cast<std::size_t>(s)];
+        if (!p.active || !p.alive) continue;
+        viewSlot_ = static_cast<std::uint8_t>(s);
+        cameraBase_ = p.pos;
+        return;
     }
 }
 
 Vec2 App::listenerPos() const noexcept {
+    if (const Player* p = viewedPlayer()) return p->pos;
     const Player* p = view_.local();
-    return p ? p->pos : cameraBase_;
+    return p && hadLocal_ ? p->pos : cameraBase_; // never spawned (joined mid-stage): no position yet
 }
 
 SDL_AppResult App::handleEvent(const SDL_Event& event) {
@@ -490,7 +559,7 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
             else if (r.action == Shop::Action::Sell)
                 net_->request(net::RequestKind::Sell, static_cast<std::uint8_t>(r.item));
             else if (r.action == Shop::Action::Start)
-                net_->request(net::RequestKind::Ready);
+                net_->request(net::RequestKind::Ready, inCoop() && view_.local()->ready ? 0 : 1);
             return SDL_APP_CONTINUE;
         }
     }
@@ -515,6 +584,12 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (spectating()) {
+            if (paused_) break;
+            if (event.button.button == SDL_BUTTON_LEFT) cycleSpectated(1);
+            else if (event.button.button == SDL_BUTTON_RIGHT) cycleSpectated(-1);
+            break;
+        }
         // Latched until a sim tick consumes it: a quick click between ticks still fires.
         if (event.button.button == SDL_BUTTON_LEFT && !paused_)
             latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Fire);
@@ -560,7 +635,8 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
             if (!paused_ && !inShop()) latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Melee);
             break;
         case SDLK_R:
-            if (gameOver && !online_) net_->request(net::RequestKind::Restart);
+            // Co-op: any player can start over, after a failure or a win.
+            if ((gameOver && (!online_ || inCoop())) || (complete && inCoop())) net_->request(net::RequestKind::Restart);
             else if (!paused_) latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Reload);
             break;
         case SDLK_F3:
@@ -690,6 +766,7 @@ SDL_AppResult App::iterate() {
     for (const Event& e : net_->events()) handleSimEvent(e);
     net_->buildView(view_);
     syncMissionState();
+    updateViewedPlayer(static_cast<float>(frameSeconds));
     updateCursor();
 
     if (wasGameOver_ && !view_.gameOver) onRestarted();
@@ -697,9 +774,9 @@ SDL_AppResult App::iterate() {
     // Can't pause a finished game: Esc is off on the end screens, so a pause that
     // crossed the end on the wire would stay up.
     const bool ended = view_.gameOver || (inMission() && view_.phase == MatchPhase::MissionComplete);
-    if (ended && paused_ && !online_) {
+    if (ended && paused_) {
         paused_ = false;
-        net_->request(net::RequestKind::Resume);
+        if (!online_) net_->request(net::RequestKind::Resume);
     }
     if (const Player* lp = view_.local(); !hadLocal_ && lp != nullptr && lp->alive) {
         cameraBase_ = lp->pos; // first spawn: no pan from the map's corner
@@ -921,6 +998,7 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     batch.begin();
 
     const Vec2 viewSize = renderer_.virtualSize();
+    const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
     if (inShop()) {
         // Between stages: the next stage's map drifts behind the shop.
         menuTime_ += frameDt;
@@ -929,27 +1007,34 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
         renderer_.setFocus(cameraBase_);
         fogOn_ = false;
         drawTiles();
-        shop_.draw(batch, atlas, viewSize, mouseVirtual(), *view_.local(), mission_->def, view_.stage);
-        if (paused_) hud_.drawPause(batch, atlas, viewSize, false, true);
+        shop_.draw(batch, atlas, viewSize, mouseVirtual(), view_, mission_->def);
+        if (disconnected) hud_.drawConnection(batch, atlas, viewSize, "DISCONNECTED", net_->disconnectReason(), true);
+        else if (paused_) hud_.drawPause(batch, atlas, viewSize, online_, true);
         if (showDebug_) drawDebugOverlay();
         return;
     }
 
     const Player* player = view_.local();
     const bool alive = player && player->alive;
-    const Vec2 playerPos = player ? lerp(player->prevPos, player->pos, alpha) : cameraBase_;
+    // The player on screen: us, or the teammate we spectate.
+    const Player* viewed = viewedPlayer();
+    const Player* eyes = viewed != nullptr ? viewed : player;
+    const Vec2 eyePos = eyes ? lerp(eyes->prevPos, eyes->pos, alpha) : cameraBase_;
 
     // Camera: follow the interpolated player, leaning toward the cursor. Shake is
     // applied on top so it never accumulates into the follow state.
-    if (alive) {
-        Vec2 lead = (in.mouseWorld - playerPos) * kCameraLookAhead;
+    if (viewed != nullptr) {
+        Vec2 lead = alive ? (in.mouseWorld - eyePos) * kCameraLookAhead : fromAngle(viewed->aim) * kSpectateLead;
         if (const float len = length(lead); len > kCameraMaxLead) lead = lead * (kCameraMaxLead / len);
         gpu::Camera follow{cameraBase_, renderer_.camera().viewSize};
-        follow.follow(playerPos + lead, kCameraSharpness, frameDt);
+        follow.follow(eyePos + lead, kCameraSharpness, frameDt);
         cameraBase_ = follow.position;
     }
     renderer_.camera().position = cameraBase_ + vfx_.cameraOffset();
-    updateFog(in, playerPos, alive);
+    // The live cursor for ourselves, like the player sprite. Fog stays up over our
+    // own death too when there's a teammate to cut to.
+    updateFog(eyePos, alive ? in.input.aimAngle : eyes ? eyes->aim : 0.0f,
+              viewed != nullptr || (deathBeat_ > 0.0f && !view_.gameOver));
 
     drawTiles();
     vfx_.drawGround(batch, atlas);
@@ -957,7 +1042,6 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     drawProjectiles(alpha);
     vfx_.drawAir(batch, atlas);
 
-    const bool disconnected = net_->state() == netclient::ConnectionState::Disconnected;
     if (disconnected) {
         hud_.drawConnection(batch, atlas, viewSize, "DISCONNECTED", net_->disconnectReason(), true);
     } else if (online_ && !net_->hasLocalPlayer()) {
@@ -968,10 +1052,11 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
         opt.viewSize = viewSize;
         opt.paused = paused_;
         opt.online = online_;
+        opt.spectated = spectating() ? viewSlot_ : kNoSlot;
         opt.showScores = keys[SDL_SCANCODE_TAB];
         opt.tuning = net_->tuning();
         opt.stageCount = mission_ ? static_cast<std::uint32_t>(mission_->def.stages.size()) : 0;
-        opt.playerScreen = renderer_.camera().worldToVirtual(playerPos);
+        opt.playerScreen = renderer_.camera().worldToVirtual(eyePos);
         hud_.draw(batch, atlas, view_, opt);
         if (alive && !paused_) drawCrosshair(in);
     }
@@ -979,9 +1064,9 @@ void App::buildFrame(const SampledInput& in, float alpha, float frameDt) {
     if (showDebug_) drawDebugOverlay();
 }
 
-void App::updateFog(const SampledInput& in, Vec2 playerPos, bool alive) {
-    // Dead players (and F4 "off") see everything.
-    const bool on = alive && fogMode_ != FogMode::Off;
+void App::updateFog(Vec2 eyePos, float aim, bool hasEyes) {
+    // With no one alive to look through (or F4 "off") everything is visible.
+    const bool on = hasEyes && fogMode_ != FogMode::Off;
     fogOn_ = on;
     renderer_.setFogEnabled(on);
     if (!on) return;
@@ -989,13 +1074,13 @@ void App::updateFog(const SampledInput& in, Vec2 playerPos, bool alive) {
     const gpu::Camera& cam = renderer_.camera();
     const Vec2 tl = cam.snappedTopLeft();
     VisionCone cone;
-    cone.aimAngle = in.input.aimAngle; // live cursor, like the player sprite
+    cone.aimAngle = aim;
     cone.range = kVisionRange;
     if (fogMode_ == FogMode::Cone) {
         cone.fovHalf = kVisionFovHalf;
         cone.nearRadius = kVisionNearRadius;
     }
-    visibility_.compute(map_.tilemap, playerPos, cone, tl, tl + cam.viewSize + Vec2{1.0f, 1.0f});
+    visibility_.compute(map_.tilemap, eyePos, cone, tl, tl + cam.viewSize + Vec2{1.0f, 1.0f});
     renderer_.visibility().begin();
     renderer_.visibility().add(visibility_.triangles());
 }
@@ -1068,7 +1153,6 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
                    {sprites::kPuff, roundVec(pos + Vec2{0.0f, 5.0f}), 0.0f, {0, 0, 0, a}, {0.5f, 0.5f}, {2.2f, 1.0f}});
     };
 
-    const bool dm = view_.rules.mode == GameMode::Deathmatch;
     const float time = static_cast<float>(SDL_GetTicks()) * 0.001f;
 
     // Pickups: under everyone, with a faint shadow and an occasional glint
@@ -1110,7 +1194,7 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
         }
         const SpriteRegion& sprite = sprites::kPlayerByWeapon[static_cast<std::size_t>(p.weapon)];
         gpu::SpriteDraw d{sprite, roundVec(pos + shove), aim};
-        if (dm) d.color = kSlotTints[slot];
+        if (online_) d.color = ui::kSlotTints[slot];
         if (p.invulnTicks > 0) {
             d.color = {255, 90, 90, 255}; // brief red hit flash
             d.flash = 0.8f;
@@ -1119,7 +1203,7 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
             d.flash = 0.25f + 0.2f * std::sin(time * 14.0f);
             d.color.a = 190;
         }
-        if (local) {
+        if (slot == viewSlot_) {
             // Own grid, aligned to the exact position: glides with the camera
             // instead of snapping a whole world pixel at a time (see Renderer::setFocus).
             renderer_.setFocus(pos);
@@ -1163,13 +1247,13 @@ void App::drawEntities(const SampledInput& in, float alpha, float frameDt) {
     const float playerHalf = net_->tuning().halfExtents.x;
     for (std::size_t slot = 0; slot < view_.players.size() && slot < playerTagAlpha_.size(); ++slot) {
         const Player& p = view_.players[slot];
-        if (!dm || !p.active || !p.alive || (view_.hasLocal && slot == view_.localSlot)) {
+        if (!online_ || !p.active || !p.alive || slot == viewSlot_) {
             playerTagAlpha_[slot] = 0.0f;
             continue;
         }
         const float a = tagAlpha(playerTagAlpha_[slot], p.pos, playerHalf);
         if (a <= 0.0f) continue;
-        const gpu::Color tint = kSlotTints[slot];
+        const gpu::Color tint = ui::kSlotTints[slot];
         ui::drawTextCentered(batch, atlas, view_.names[slot].view(), std::round(p.pos.x), std::round(p.pos.y) - 16.0f,
                              {tint.r, tint.g, tint.b, static_cast<std::uint8_t>(210.0f * a)}, 1, true,
                              gpu::Layer::Actors);

@@ -23,6 +23,7 @@ public:
         bool showScores = false; // Tab held
         PlayerTuning tuning;
         std::uint32_t stageCount = 0; // Mission: number of stages
+        std::uint8_t spectated = kNoSlot; // co-op: the teammate on screen while we're out
         Vec2 playerScreen;            // local player, virtual pixels (damage direction arcs)
     };
 
@@ -43,6 +44,11 @@ private:
     void showBanner(std::string_view text, float seconds) noexcept;
     void drawDeathmatch(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
                         Vec2 size) const;
+    void drawTeam(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view) const;
+    void drawSpectating(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
+                        const Options& opt) const;
+    void drawKillFeed(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view, Vec2 size,
+                      float top) const;
     void drawDamageDirections(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, Vec2 center) const;
     void drawWeapon(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const Player& p, Vec2 view) const;
     void drawScoreboard(gpu::SpriteBatch& batch, SDL_GPUTexture* atlas, const netclient::ViewState& view,
@@ -61,6 +67,7 @@ private:
     float damageFlash_ = 0.0f;    // 0..1, red screen tint after taking damage
     float hpPulse_ = 0.0f;        // 0..1, HP display bump after taking damage
     float deadTime_ = 0.0f;       // seconds since the local player died (or the game ended)
+    float failTime_ = 0.0f;       // Mission: seconds since it failed
     float weaponList_ = 0.0f;     // seconds left showing the weapon list (after a switch)
     bool localDead_ = false;
     std::uint8_t killedBy_ = kNoSlot;

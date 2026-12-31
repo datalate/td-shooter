@@ -2,21 +2,21 @@
 //
 //   td_server [--port 25015] [--map path.tmj] [--mode dm|waves] [--frags 25]
 //             [--time 10] [--max-players 16] [--snapshot-hz 30] [--seed N] [--ticks N]
+//   td_server --mission docklands   (co-op; not with --map, --mode, --frags or --time)
 //
 // --ticks N stops after N ticks (0 = run until Ctrl+C); handy for headless
 // ASan runs. A bare number is accepted as --ticks for compatibility.
+#include "assets.hpp"
 #include "cli.hpp"
 #include "game_server.hpp"
 #include "mapio/tiled.hpp"
 #include "net/protocol.hpp"
 #include "net/transport.hpp"
 
-#include <array>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
-#include <filesystem>
 #include <limits>
 #include <optional>
 #include <print>
@@ -42,15 +42,12 @@ td::Tilemap loadMap(const std::optional<std::string>& explicitPath, const char* 
         std::println("td_server: map {}", *explicitPath);
         return std::move(map->tilemap);
     }
-    const std::array<std::filesystem::path, 2> candidates{
-        std::filesystem::path(argv0).parent_path() / "assets/maps/arena.tmj", TD_SOURCE_ASSET_DIR "/maps/arena.tmj"};
-    for (const auto& path : candidates) {
-        if (!std::filesystem::exists(path)) continue;
-        if (auto map = td::mapio::loadTiledMapFile(path)) {
-            std::println("td_server: map {}", path.string());
+    if (const auto path = td::server::findAsset(argv0, "maps/arena.tmj")) {
+        if (auto map = td::mapio::loadTiledMapFile(*path)) {
+            std::println("td_server: map {}", path->string());
             return std::move(map->tilemap);
         } else {
-            std::println(stderr, "td_server: {}: {}", path.string(), map.error());
+            std::println(stderr, "td_server: {}: {}", path->string(), map.error());
         }
     }
     std::println("td_server: using built-in test arena");
@@ -60,6 +57,7 @@ td::Tilemap loadMap(const std::optional<std::string>& explicitPath, const char* 
 [[noreturn]] void usage() {
     std::println(stderr,
                  "usage: td_server [--port N] [--map path] [--mode dm|waves] [--frags N] [--time MIN]\n"
+                 "       td_server [--port N] --mission ID   (co-op)\n"
                  "                 [--max-players N] [--snapshot-hz HZ] [--seed N] [--ticks N]");
     std::exit(2);
 }
@@ -75,6 +73,8 @@ int main(int argc, char* argv[]) {
 
     std::uint16_t port = td::net::kDefaultPort;
     std::optional<std::string> mapPath;
+    std::optional<std::string> missionId;
+    std::string_view notForMissions; // an option given that a mission would ignore
     td::server::ServerConfig config;
     config.rules.mode = td::GameMode::Deathmatch;
     config.seed = static_cast<std::uint64_t>(Clock::now().time_since_epoch().count());
@@ -89,7 +89,9 @@ int main(int argc, char* argv[]) {
             if (i + 1 >= argc) usage();
             return argv[++i];
         };
+        if (arg == "--map" || arg == "--mode" || arg == "--frags" || arg == "--time") notForMissions = arg;
         if (arg == "--port") port = static_cast<std::uint16_t>(number(arg, value(), 1, 65535));
+        else if (arg == "--mission") missionId = value();
         else if (arg == "--map") mapPath = value();
         else if (arg == "--mode") {
             const std::string_view m = value();
@@ -117,7 +119,24 @@ int main(int argc, char* argv[]) {
     config.snapshotInterval = static_cast<std::uint8_t>(td::kTickRate / snapshotHz);
     config.log = [](std::string_view msg) { std::println("td_server: {}", msg); };
 
-    td::Tilemap map = loadMap(mapPath, argv[0]);
+    td::Tilemap map;
+    if (missionId) {
+        if (!notForMissions.empty()) {
+            std::println(stderr, "td_server: {} can't be combined with --mission", notForMissions);
+            return 2;
+        }
+        auto mission = td::server::loadMission(argv[0], *missionId);
+        if (!mission) {
+            std::println(stderr, "td_server: --mission: {}", mission.error());
+            return 2;
+        }
+        std::println("td_server: mission {} ({} stages)", mission->def.name, mission->def.stages.size());
+        config.rules.mode = td::GameMode::Mission;
+        config.mapName = *missionId;
+        config.mission = std::move(mission->def);
+    } else {
+        map = loadMap(mapPath, argv[0]);
+    }
 
     std::string error;
     auto transport = td::net::listenEnet(port, config.maxPlayers + 4, &error);
@@ -128,7 +147,10 @@ int main(int argc, char* argv[]) {
 
     td::server::GameServer server(*transport, std::move(map), config);
     std::println("td_server: {} on UDP port {}, up to {} players, {} Hz snapshots",
-                 config.rules.mode == td::GameMode::Deathmatch ? "deathmatch" : "waves", port, config.maxPlayers,
+                 config.rules.mode == td::GameMode::Deathmatch ? "deathmatch"
+                 : missionId                                   ? "co-op mission"
+                                                               : "waves",
+                 port, config.maxPlayers,
                  td::kTickRate / config.snapshotInterval);
 
     std::signal(SIGINT, onSignal);

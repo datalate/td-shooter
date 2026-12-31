@@ -176,6 +176,16 @@ void NetClient::onPacket(std::span<const std::byte> data) {
 }
 
 void NetClient::onWelcome(const net::Welcome& w) {
+    if (welcomed_) return;
+    if (resolver_) {
+        const auto hash = resolver_(w);
+        if (!hash) {
+            transport_->disconnect(0);
+            fail(hash.error());
+            return;
+        }
+        expectedMapHash_ = *hash;
+    }
     if (w.mapHash != expectedMapHash_.value_or(map_.contentHash())) {
         transport_->disconnect(0);
         fail("server runs a different map");
@@ -559,6 +569,7 @@ void NetClient::buildView(ViewState& v) {
         p.invulnTicks = (d.flags & net::kPlayerHurt) ? 1 : 0;
         p.kills = pb.kills;
         p.deaths = pb.deaths;
+        p.ready = (pb.flags & net::kPlayerReady) != 0;
         p.respawnTicks = pb.respawnTicks;
         if (dm && p.alive && pb.slot != welcome_.slot) targets_.push_back(p.bounds(pt));
     }
@@ -566,7 +577,9 @@ void NetClient::buildView(ViewState& v) {
     // Local player: prediction (smoothed), scores from the newest snapshot.
     if (v.hasLocal) {
         Player& p = v.players[welcome_.slot];
+        const bool ready = p.ready; // server state, not predicted
         p = prediction_.current();
+        p.ready = ready;
         p.pos += errorOffset_;
         p.prevPos += errorOffset_;
         p.active = true;

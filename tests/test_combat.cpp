@@ -395,7 +395,9 @@ TEST_CASE("Mission enemies find the way back to their post") {
     shot.set(InputButton::Fire);
     const float wallX = 15.0f * kTileSize;
     CHECK(run(900, shot, [&](const Enemy& e) { return e.pos.x < wallX; }));
-    // The player is gone: the enemy gives up and goes home.
+    // The player is gone (someone else still waits for the next stage, so the
+    // mission goes on): the enemy gives up and goes home.
+    REQUIRE(w.addPlayer().valid());
     w.removePlayer(0);
     CHECK(run(2400, {}, [&](const Enemy& e) {
         return e.state == AiState::Idle && length(e.pos - e.home) < 40.0f && lineOfSight(w.map(), e.pos, e.home);

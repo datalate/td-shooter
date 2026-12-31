@@ -1,7 +1,9 @@
 #include "core/world.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
 #include <limits>
 
 namespace td {
@@ -60,12 +62,12 @@ EntityId World::addPlayer() {
         p.id = id;
         p.active = true;
         if (mission_) {
+            // Never spawned here: whoever joins mid-stage watches until the next
+            // one starts. Stages already cleared pay their bonus, to catch up.
             giveMissionLoadout(p);
-            // Between stages: spawned when the next stage starts.
-            if (phase_ == MatchPhase::Shop || phase_ == MatchPhase::MissionComplete) {
-                p.pos = p.prevPos = map_.spawnPoint();
-                return p.id;
-            }
+            p.money += static_cast<std::int32_t>(stage_) * kStageClearBonus;
+            p.pos = p.prevPos = map_.spawnPoint();
+            return p.id;
         }
         spawnPlayer(p);
         return p.id;
@@ -76,8 +78,14 @@ EntityId World::addPlayer() {
 void World::removePlayer(std::uint32_t slot) {
     if (slot >= players_.size()) return;
     Player& p = players_[slot];
+    if (!p.active) return;
     p.active = false;
     p.alive = false;
+    p.ready = false;
+    if (!mission_) return;
+    // Everyone left: a fresh mission for whoever comes next.
+    if (std::ranges::none_of(players_, &Player::active)) restartMission();
+    else startIfAllReady(); // the others may only have been waiting for this one
 }
 
 void World::spawnPlayer(Player& p) {
@@ -136,7 +144,33 @@ void World::spawnPlayer(Player& p) {
     emit({EventType::PlayerSpawned, Team::Player, p.id, p.pos, {}, 0});
 }
 
+// Slot 0 stands on the map's spawn point, the others on the closest floor tiles
+// around it (by walking distance).
+Vec2 World::missionSpawn(std::uint32_t slot) const noexcept {
+    struct Cell {
+        int x, y;
+    };
+    const Vec2 origin = map_.spawnPoint();
+    if (slot == 0 || slot >= kMaxPlayers) return origin;
+    std::array<Cell, kMaxPlayers> cells{};
+    std::size_t count = 0;
+    cells[count++] = {static_cast<int>(std::floor(origin.x / kTileSize)), static_cast<int>(std::floor(origin.y / kTileSize))};
+    constexpr std::array<Cell, 4> kDirs{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+    for (std::size_t head = 0; head < count; ++head) {
+        for (const Cell d : kDirs) {
+            const Cell c{cells[head].x + d.x, cells[head].y + d.y};
+            if (map_.solid(c.x, c.y)) continue;
+            const auto end = cells.begin() + static_cast<std::ptrdiff_t>(count);
+            if (std::any_of(cells.begin(), end, [c](Cell o) { return o.x == c.x && o.y == c.y; })) continue;
+            if (count == slot) return {(static_cast<float>(c.x) + 0.5f) * kTileSize, (static_cast<float>(c.y) + 0.5f) * kTileSize};
+            cells[count++] = c;
+        }
+    }
+    return origin; // a tiny pocket: share the spot
+}
+
 Vec2 World::pickSpawn(std::uint32_t forSlot) {
+    if (mission_) return missionSpawn(forSlot);
     const auto& spawns = map_.playerSpawns();
     if (rules_.mode != GameMode::Deathmatch || spawns.empty()) return map_.spawnPoint();
 
@@ -415,6 +449,7 @@ void World::enterShop() {
     for (Player& p : players_) {
         if (!p.active) continue;
         p.alive = false;
+        p.ready = false;
         p.vel = {};
         p.pos = p.prevPos = map_.spawnPoint();
         p.reloadTicks = p.reloadTotal = 0;
@@ -434,6 +469,20 @@ bool World::startStage() {
     spawnStageEnemies(mission_->stages[stage_]);
     emit({EventType::StageStarted, Team::Player, {}, {}, {}, static_cast<std::int32_t>(stage_)});
     return true;
+}
+
+bool World::setReady(std::uint32_t slot, bool ready) {
+    if (!mission_ || phase_ != MatchPhase::Shop || slot >= players_.size() || !players_[slot].active) return false;
+    players_[slot].ready = ready;
+    startIfAllReady();
+    return true;
+}
+
+bool World::startIfAllReady() {
+    if (phase_ != MatchPhase::Shop) return false;
+    for (const Player& p : players_)
+        if (p.active && !p.ready) return false;
+    return startStage();
 }
 
 void World::spawnStageEnemies(const StageDef& stage) {
@@ -567,6 +616,7 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, p.hpUpgrades);
         hashI(h, p.armor);
         hashI(h, p.god ? 1 : 0);
+        hashI(h, p.ready ? 1 : 0);
         hashI(h, p.ownedMask);
         for (const std::int32_t r : p.reserve) hashI(h, r);
     }

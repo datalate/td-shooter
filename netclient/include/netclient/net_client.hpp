@@ -20,11 +20,14 @@
 #include "netclient/view_state.hpp"
 
 #include <array>
+#include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace td::netclient {
@@ -51,6 +54,12 @@ public:
     NetClient(std::unique_ptr<net::Transport> transport, const Tilemap& map, std::string_view name,
               std::optional<std::uint64_t> expectedMapHash = std::nullopt);
     ~NetClient();
+    // Called when the server's Welcome arrives, before its map hash is checked:
+    // loads whatever the server plays (the map passed to the constructor may be
+    // filled in here) and returns the expected hash. An error disconnects with
+    // that text as the reason.
+    using ContentResolver = std::function<std::expected<std::uint64_t, std::string>(const net::Welcome&)>;
+    void setContentResolver(ContentResolver resolver) { resolver_ = std::move(resolver); }
     NetClient(const NetClient&) = delete;
     NetClient& operator=(const NetClient&) = delete;
 
@@ -112,6 +121,7 @@ private:
     std::unique_ptr<net::Transport> transport_;
     const Tilemap& map_;
     std::optional<std::uint64_t> expectedMapHash_;
+    ContentResolver resolver_;
     PlayerTuning tuning_; // must match the server World's (both default)
     net::Name name_;
 
