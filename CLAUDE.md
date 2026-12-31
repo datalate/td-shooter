@@ -194,7 +194,6 @@ cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
   - selling guns in the mission shop (2026-12-28): 50% of the shop price, right click or Delete/Backspace; tested and working.
   - the BLACKSITE mission (2026-12-28): 8 linear close-quarters stages, 10→24 enemies; "spot on", no tweaks for now. Use the same linear style (`Level.exit` + `validate_linear`) for future missions in that vein.
 - **Known small bugs (from the review of 2027-01-01, not fixed yet):**
-  - AZERTY: the weapon keys compare `event.key.key` with `SDLK_1..4` (`App::handleGameEvent`), but that number row needs Shift for digits, so they do nothing. Use scancodes (`SDL_SCANCODE_1..4`) for them.
   - IPv6: `parseEndpoint` (`client/src/address.hpp`) and `td_bots --connect` split at the last `:`, so a bare IPv6 address is cut up. Accept `[addr]:port` and treat an address with several colons as host only; also check that ENet as we use it can connect over IPv6 at all.
   - Quitting during a server lookup waits for it: `~ConnectJob` (`client/src/app.hpp`) joins the DNS thread, also for `abandonedJobs_`. The job's state would have to outlive the App (shared with a detached thread) or the lookup be cancellable.
   - Kill credit after a player leaves: projectiles keep only `ownerSlot`, so if the slot is reused while a bullet is in the air, the newcomer gets the kill. Compare the player's `EntityId` generation too, or drop the credit in `removePlayer`.

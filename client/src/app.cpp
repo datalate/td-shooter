@@ -523,6 +523,20 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         break;
     case SDL_EVENT_KEY_DOWN:
         if (event.key.repeat) break;
+        // Weapon slots go by key position, like WASD: some layouts (AZERTY, Czech)
+        // type digits only with Shift, and SDL's keycodes make up for that only on
+        // the French one ("french_numbers" in SDL_HINT_KEYCODE_OPTIONS).
+        static_assert(kWeaponCount <= 9 && SDL_SCANCODE_9 - SDL_SCANCODE_1 == 8);
+        if (const int slot = static_cast<int>(event.key.scancode) - static_cast<int>(SDL_SCANCODE_1);
+            slot >= 0 && slot < static_cast<int>(kWeaponCount)) {
+            if (const auto w = static_cast<std::size_t>(kWeaponSlots[static_cast<std::size_t>(slot)]);
+                !paused_ && ownsWeapon(w)) {
+                if (debugLog_ && selectedWeapon_ != w)
+                    SDL_Log("debug: select %s -> %s (key)", kWeapons[selectedWeapon_].name, kWeapons[w].name);
+                selectedWeapon_ = static_cast<std::uint8_t>(w);
+            }
+            break;
+        }
         switch (event.key.key) {
         case SDLK_ESCAPE:
             if (disconnected) {
@@ -548,19 +562,6 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
         case SDLK_R:
             if (gameOver && !online_) net_->request(net::RequestKind::Restart);
             else if (!paused_) latchedButtons_ |= static_cast<std::uint8_t>(InputButton::Reload);
-            break;
-        case SDLK_1:
-        case SDLK_2:
-        case SDLK_3:
-        case SDLK_4:
-            // One case per weapon slot: add a key here when kWeaponSlots grows.
-            static_assert(kWeaponCount == 4, "number keys 1..kWeaponCount must each have a case");
-            if (const auto w = static_cast<std::size_t>(kWeaponSlots[static_cast<std::size_t>(event.key.key - SDLK_1)]);
-                !paused_ && ownsWeapon(w)) {
-                if (debugLog_ && selectedWeapon_ != w)
-                    SDL_Log("debug: select %s -> %s (key)", kWeapons[selectedWeapon_].name, kWeapons[w].name);
-                selectedWeapon_ = static_cast<std::uint8_t>(w);
-            }
             break;
         case SDLK_F3:
             showDebug_ = !showDebug_;
