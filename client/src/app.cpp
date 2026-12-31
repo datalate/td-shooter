@@ -497,7 +497,7 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
 
     switch (event.type) {
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-        if (!paused_ && !gameOver && !disconnected) {
+        if (!paused_ && !gameOver && !complete && !disconnected) {
             paused_ = true;
             if (!online_) net_->request(net::RequestKind::Pause);
         }
@@ -693,7 +693,13 @@ SDL_AppResult App::iterate() {
 
     if (wasGameOver_ && !view_.gameOver) onRestarted();
     wasGameOver_ = view_.gameOver;
-    if (view_.gameOver && paused_ && !online_) paused_ = false; // can't pause a finished game
+    // Can't pause a finished game: Esc is off on the end screens, so a pause that
+    // crossed the end on the wire would stay up.
+    const bool ended = view_.gameOver || (inMission() && view_.phase == MatchPhase::MissionComplete);
+    if (ended && paused_ && !online_) {
+        paused_ = false;
+        net_->request(net::RequestKind::Resume);
+    }
     if (const Player* lp = view_.local(); !hadLocal_ && lp != nullptr && lp->alive) {
         cameraBase_ = lp->pos; // first spawn: no pan from the map's corner
         hadLocal_ = true;
