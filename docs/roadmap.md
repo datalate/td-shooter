@@ -1,0 +1,32 @@
+# History and direction
+
+- **Approved by the user:**
+  - milestones 1–8 of the original plan (`~/.claude/plans/im-creating-a-top-down-immutable-lecun.md`);
+  - the realistic-guns pass;
+  - stealth AI;
+  - fog of war with the vision cone.
+  - networked Deathmatch with a dedicated server (ENet), tested by the user on the Mac (netcode and bots work; bots were too hard, so `--skill` was added).
+  - the main menu (single player / multiplayer with an address field).
+  - mission mode (2026-12-27): "good for now", and the user will tweak it later.
+  - item pickups (2026-12-27): approved by the user, including the crate sprite, the world labels, medkit overheal to 200 and the bot `--skill` scaling (0.1 easy, 0.5 in between, 0.9 hard).
+  - the Uzi (2026-12-28): slot 2 (M4 moved to 4), $700 in the shop, `uzi` pickup, the Thug enemy, plus damage falloff (all guns but the M4) and steeper Uzi bloom so it isn't viable at long range. "Weapons seem pretty good now."
+  - melee (2026-12-28): RMB/V strike with whatever is in hand, plain melee (no stealth bonus); "feels good".
+  - the armor vest (2026-12-28): 60% absorb, $1000 in the mission shop, carries over between stages, one vest on the DM arena; "armor feels great".
+  - selling guns in the mission shop (2026-12-28): 50% of the shop price, right click or Delete/Backspace; tested and working.
+  - the BLACKSITE mission (2026-12-28): 8 linear close-quarters stages, 10→24 enemies; "spot on", no tweaks for now. Use the same linear style (`Level.exit` + `validate_linear`) for future missions in that vein.
+  - co-op missions on a dedicated server (2027-01-01): tested by the user, "all ok".
+- **Known small bugs (from the review of 2027-01-01, not fixed yet):**
+  - IPv6: `parseEndpoint` (`client/src/address.hpp`) and `td_bots --connect` split at the last `:`, so a bare IPv6 address is cut up. Accept `[addr]:port` and treat an address with several colons as host only; also check that ENet as we use it can connect over IPv6 at all.
+  - Quitting during a server lookup waits for it: `~ConnectJob` (`client/src/app.hpp`) joins the DNS thread, also for `abandonedJobs_`. The job's state would have to outlive the App (shared with a detached thread) or the lookup be cancellable.
+  - Kill credit after a player leaves: projectiles keep only `ownerSlot`, so if the slot is reused while a bullet is in the air, the newcomer gets the kill. Compare the player's `EntityId` generation too, or drop the credit in `removePlayer`.
+- **Deferred or possible next steps:**
+  - co-op follow-ups: hosting from the menu, difficulty scaling with the player count, reviving, a timeout for idle players in the shop;
+  - grittier world pass (worn tiles, decor/shadow layers, persistent bullet holes and blood) approved by the user ("spot on"). Possible follow-up: a vignette or film grain in `present.frag` (`spirv-cross` is now installed here, so shader edits can regenerate both SPIR-V and MSL);
+  - pickup follow-ups: maybe weapon drops on death (declined for now);
+  - more weapons (the `WeaponDef` table, `kPlayerByWeapon`, the sounds and casings are all indexed by `WeaponType`);
+  - real art to replace the placeholder atlas;
+  - networking follow-ups: a server browser, `--host` listen server, delta-compressed snapshots, server-side fog culling (anti-wallhack), chat.
+- **Fun ideas (brainstorm 2026-12-28, the user may pick some; none agreed yet):**
+  - Quick wins: a shop suppressor (lower `noiseRadius`, a little less damage) plus an undetected-stage bonus or "ghost" rating and enemies finding bodies, i.e. a stealth reward on the gun rather than on melee (recommended first); suppression (near misses make enemies flinch, aim worse and take cover) and low cover that blocks movement but not shots; a stage report (time, accuracy, damage taken, detected, money) with a star rating or best time per mission saved in `menu.txt`; grenades and flashbangs (G to throw, bouncing off tiles; flashbangs blind vision cones; also recommended first).
+  - Bigger: stage objectives beyond kill-all (hostage rescue/escort, intel grab and extract, hold a point, an assassination target that escapes); enemies that need new tactics (a shield you must flank, a sniper with a visible laser line, a dog that smells you through walls).
+  - Polish: doors that block sight and sound (peek or kick open); wounded enemies that limp, call for help or retreat; dark areas that shorten enemy vision, plus a flashlight that gives the player away.

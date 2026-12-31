@@ -131,7 +131,7 @@ The bots path around the map and shoot the players they spot. They perceive the 
 | `shaders/src/` | GLSL shader sources |
 | `tools/` | Python (standard library only) generators for maps, missions, the placeholder sprite atlas and the sound effects |
 | `assets/` | Maps, `missions.json`, sprites, sound effects, fonts, compiled shaders |
-| `docs/` | Longer technical notes, such as [macOS frame pacing](docs/mac-frame-pacing.md) |
+| `docs/` | Technical notes per area: architecture, networking, missions, gameplay, frame pacing, release CI, roadmap |
 
 Single player runs through the same network path as multiplayer: an in-process server thread over an in-memory loopback.
 
