@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <span>
 
 namespace td {
 
@@ -46,6 +48,7 @@ constexpr float kHomeRadius = 40.0f;    // mission: idle enemies stay this close
 constexpr float kInvestigateSpeed = 0.65f; // of full speed
 constexpr float kTurnAlert = 9.0f;  // rad/s
 constexpr float kTurnCalm = 3.0f;
+constexpr float kWaypointReached = 2.0f; // px; a heavy still fits a 1-tile gap this far off its centre
 constexpr float kAimTolerance = 0.15f; // rad: grunts only fire when roughly on target
 
 float wrapAngle(float a) noexcept {
@@ -58,6 +61,75 @@ float turnToward(float current, float target, float maxStep) noexcept {
     const float d = wrapAngle(target - current);
     if (std::fabs(d) <= maxStep) return target;
     return wrapAngle(current + (d > 0.0f ? maxStep : -maxStep));
+}
+
+struct TilePos {
+    int x = 0;
+    int y = 0;
+    bool operator==(const TilePos&) const = default;
+};
+
+Vec2 tileCenter(TilePos t) noexcept {
+    return {(static_cast<float>(t.x) + 0.5f) * kTileSize, (static_cast<float>(t.y) + 0.5f) * kTileSize};
+}
+
+// BFS over walkable tiles from the `tail` tiles already queued (and set to 0 in
+// `field`, everything else kUnreachable). Stops once tile `until` is reached.
+void spreadField(const Tilemap& map, std::span<std::uint16_t> field, std::span<std::uint32_t> queue, std::size_t tail,
+                 std::uint32_t until = 0xffffffffu) noexcept {
+    constexpr int kDx[4] = {1, -1, 0, 0};
+    constexpr int kDy[4] = {0, 0, 1, -1};
+    const int w = map.width();
+    std::size_t head = 0;
+    while (head < tail) {
+        const std::uint32_t idx = queue[head++];
+        if (idx == until) return;
+        const int x = static_cast<int>(idx) % w;
+        const int y = static_cast<int>(idx) / w;
+        const auto next = static_cast<std::uint16_t>(field[idx] + 1);
+        for (int k = 0; k < 4; ++k) {
+            const int nx = x + kDx[k];
+            const int ny = y + kDy[k];
+            if (map.solid(nx, ny)) continue;
+            const auto nidx = static_cast<std::uint32_t>(ny * w + nx);
+            if (field[nidx] != kUnreachable) continue;
+            field[nidx] = next;
+            queue[tail++] = nidx;
+        }
+    }
+}
+
+// The neighbour of `t` closest to the field's source; `t` itself at the source or
+// where the field doesn't reach.
+TilePos downhill(const Tilemap& map, std::span<const std::uint16_t> field, TilePos t) noexcept {
+    const auto at = [&](int x, int y) -> std::uint16_t {
+        return map.inBounds(x, y) ? field[static_cast<std::size_t>(y * map.width() + x)] : kUnreachable;
+    };
+    std::uint16_t best = at(t.x, t.y);
+    if (best == kUnreachable || best == 0) return t;
+    TilePos next = t;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            // No diagonal corner cutting.
+            if (dx != 0 && dy != 0 && (map.solid(t.x + dx, t.y) || map.solid(t.x, t.y + dy))) continue;
+            const std::uint16_t d = at(t.x + dx, t.y + dy);
+            if (d < best) {
+                best = d;
+                next = {t.x + dx, t.y + dy};
+            }
+        }
+    }
+    return next;
+}
+
+// Can a box (no bigger than a tile) slide from `from` to `to` without touching a
+// wall? Its corners' paths bound everything it sweeps.
+bool walkClear(const Tilemap& map, Vec2 from, Vec2 to, float half) noexcept {
+    const float h = half - 0.01f; // standing flush against a wall is fine
+    for (const Vec2 corner : {Vec2{-h, -h}, Vec2{h, -h}, Vec2{-h, h}, Vec2{h, h}})
+        if (!lineOfSight(map, from + corner, to + corner)) return false;
+    return true;
 }
 } // namespace
 
@@ -92,7 +164,7 @@ void World::rebuildFlowField() {
     std::fill(flowField_.begin(), flowField_.end(), kUnreachable);
     if (flowField_.empty()) return;
     const int w = map_.width();
-    std::size_t head = 0, tail = 0;
+    std::size_t tail = 0;
 
     for (const Player& p : players_) {
         if (!p.active || !p.alive) continue;
@@ -105,53 +177,16 @@ void World::rebuildFlowField() {
         flowQueue_[tail++] = idx;
     }
 
-    constexpr int kDx[4] = {1, -1, 0, 0};
-    constexpr int kDy[4] = {0, 0, 1, -1};
-    while (head < tail) {
-        const std::uint32_t idx = flowQueue_[head++];
-        const int x = static_cast<int>(idx) % w;
-        const int y = static_cast<int>(idx) / w;
-        const auto next = static_cast<std::uint16_t>(flowField_[idx] + 1);
-        for (int k = 0; k < 4; ++k) {
-            const int nx = x + kDx[k];
-            const int ny = y + kDy[k];
-            if (map_.solid(nx, ny)) continue;
-            const auto nidx = static_cast<std::uint32_t>(ny * w + nx);
-            if (flowField_[nidx] != kUnreachable) continue;
-            flowField_[nidx] = next;
-            flowQueue_[tail++] = nidx;
-        }
-    }
+    spreadField(map_, flowField_, flowQueue_, tail);
 }
 
 Vec2 World::flowDirection(Vec2 pos) const noexcept {
-    const int w = map_.width();
     const int tx = Tilemap::toTile(pos.x);
     const int ty = Tilemap::toTile(pos.y);
     if (!map_.inBounds(tx, ty)) return {};
-    const auto field = [&](int x, int y) -> std::uint16_t {
-        return map_.inBounds(x, y) ? flowField_[static_cast<std::size_t>(y * w + x)] : kUnreachable;
-    };
-
-    std::uint16_t best = field(tx, ty);
-    if (best == kUnreachable || best == 0) return {};
-    int bx = tx, by = ty;
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            if (dx == 0 && dy == 0) continue;
-            // No diagonal corner cutting.
-            if (dx != 0 && dy != 0 && (map_.solid(tx + dx, ty) || map_.solid(tx, ty + dy))) continue;
-            const std::uint16_t d = field(tx + dx, ty + dy);
-            if (d < best) {
-                best = d;
-                bx = tx + dx;
-                by = ty + dy;
-            }
-        }
-    }
-    if (bx == tx && by == ty) return {};
-    const Vec2 target{(static_cast<float>(bx) + 0.5f) * kTileSize, (static_cast<float>(by) + 0.5f) * kTileSize};
-    return normalizeOrZero(target - pos);
+    const TilePos next = downhill(map_, flowField_, {tx, ty});
+    if (next == TilePos{tx, ty}) return {};
+    return normalizeOrZero(tileCenter(next) - pos);
 }
 
 void World::setEnemyState(Enemy& e, AiState s) noexcept {
@@ -159,6 +194,8 @@ void World::setEnemyState(Enemy& e, AiState s) noexcept {
     e.state = s;
     e.stateTicks = 0;
     e.lookTicks = 0;
+    e.pathTicks = 0; // new goal
+    if (s == AiState::Idle) e.returning = true;
     if (s == AiState::Chase) e.aggroTicks = kLostSightTicks;
 }
 
@@ -174,6 +211,7 @@ void World::alertEnemy(Enemy& e, Vec2 pos, float minAwareness) noexcept {
     e.lookAngle = angleOf(pos - e.pos);
     setEnemyState(e, AiState::Investigate);
     e.stateTicks = 0; // re-alerting restarts the investigation timer
+    e.pathTicks = 0;
 }
 
 void World::makeNoise(Vec2 pos, float radius, float blockedRadius, const Enemy* except) {
@@ -245,6 +283,51 @@ float World::enemyFacingTarget(const Enemy& e, const Player* target) const noexc
     return e.lookAngle;
 }
 
+std::optional<Vec2> World::findWaypoint(const Enemy& e, Vec2 goal) {
+    const int w = map_.width();
+    const TilePos start{Tilemap::toTile(e.pos.x), Tilemap::toTile(e.pos.y)};
+    const TilePos end{Tilemap::toTile(goal.x), Tilemap::toTile(goal.y)};
+    if (start == end || map_.solid(start.x, start.y) || map_.solid(end.x, end.y)) return std::nullopt;
+
+    const auto startIdx = static_cast<std::uint32_t>(start.y * w + start.x);
+    const auto endIdx = static_cast<std::uint32_t>(end.y * w + end.x);
+    std::fill(pathField_.begin(), pathField_.end(), kUnreachable);
+    pathField_[endIdx] = 0;
+    flowQueue_[0] = endIdx;
+    spreadField(map_, pathField_, flowQueue_, 1, startIdx);
+    if (pathField_[startIdx] == kUnreachable) return std::nullopt;
+
+    // Furthest tile along the route it can walk straight to, so it doesn't zigzag
+    // from tile to tile. Its own tile's centre is always safe, and from there so is
+    // the next tile.
+    const float half = e.tuning().halfExtent;
+    Vec2 best = tileCenter(start);
+    for (TilePos t = start; t != end;) {
+        t = downhill(map_, pathField_, t);
+        const Vec2 c = tileCenter(t);
+        if (!walkClear(map_, e.pos, c, half)) break;
+        best = c;
+    }
+    return best;
+}
+
+Vec2 World::steerToward(Enemy& e, Vec2 goal) {
+    const bool reached = e.detour && lengthSq(e.waypoint - e.pos) <= kWaypointReached * kWaypointReached;
+    if (e.pathTicks > 0) --e.pathTicks;
+    if (e.pathTicks == 0 || reached) {
+        // Staggered like thinkEnemy, so a group alerted at once doesn't stay in step.
+        e.pathTicks = static_cast<std::uint8_t>(kThinkInterval - (tick_ + e.id.index) % kThinkInterval);
+        e.detour = false;
+        if (!walkClear(map_, e.pos, goal, e.tuning().halfExtent)) {
+            if (const std::optional<Vec2> next = findWaypoint(e, goal)) {
+                e.waypoint = *next;
+                e.detour = true;
+            }
+        }
+    }
+    return normalizeOrZero((e.detour ? e.waypoint : goal) - e.pos);
+}
+
 Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
     const EnemyTuning& t = e.tuning();
     if (e.noticing) return {}; // freeze and stare while making sure
@@ -254,8 +337,9 @@ Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
         if (mission_) {
             // Placed guards: stroll around their post, head back when they wander off
             // (or after investigating somewhere else).
-            const Vec2 toHome = e.home - e.pos;
-            if (lengthSq(toHome) > kHomeRadius * kHomeRadius) return normalizeOrZero(toHome) * t.wanderSpeed;
+            if (lengthSq(e.home - e.pos) > kHomeRadius * kHomeRadius) e.returning = true;
+            else if (e.returning && lineOfSight(map_, e.pos, e.home)) e.returning = false; // not just behind a wall
+            if (e.returning) return steerToward(e, e.home) * t.wanderSpeed;
         } else if (target && length(target->pos - e.pos) > kPatrolRadius) {
             // Far from the action: drift toward it (waves would stall otherwise),
             // facing the walking direction so they can be flanked.
@@ -278,7 +362,7 @@ Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
             setEnemyState(e, AiState::Search);
             return {};
         }
-        return normalizeOrZero(to) * (t.speed * kInvestigateSpeed);
+        return steerToward(e, e.lastSeen) * (t.speed * kInvestigateSpeed);
     }
     case AiState::Search: {
         if (e.stateTicks >= kSearchTicks) {
@@ -300,8 +384,8 @@ Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
         const Vec2 to = target->pos - e.pos;
         const float dist = length(to);
         const Vec2 dir = normalizeOrZero(to);
-        if (t.preferredRange <= 0.0f) return dir * t.speed; // rusher
-        if (dist > t.preferredRange + 20.0f) return dir * t.speed;
+        // Rushers close all the way in. A visible target can still have a corner in the way.
+        if (t.preferredRange <= 0.0f || dist > t.preferredRange + 20.0f) return steerToward(e, target->pos) * t.speed;
         if (dist < t.preferredRange - 30.0f) return -dir * t.speed;
         const Vec2 perp{-dir.y * static_cast<float>(e.strafeSign), dir.x * static_cast<float>(e.strafeSign)};
         return perp * (t.speed * 0.6f);
@@ -315,7 +399,7 @@ Vec2 World::desiredEnemyVelocity(Enemy& e, const Player* target) {
         e.lookAngle = e.aim;
         return {};
     }
-    return normalizeOrZero(to) * t.speed;
+    return steerToward(e, e.lastSeen) * t.speed;
 }
 
 void World::stepEnemies() {

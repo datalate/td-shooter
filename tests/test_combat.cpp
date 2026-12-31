@@ -1,3 +1,4 @@
+#include "core/collision.hpp"
 #include "core/world.hpp"
 
 #include <doctest/doctest.h>
@@ -312,4 +313,91 @@ TEST_CASE("Damage falloff: an Uzi round hits for full damage up close and much l
     const WeaponDef& uzi = weaponDef(WeaponType::Smg);
     CHECK(firstUziHit(50.0f) == uzi.damage);
     CHECK(firstUziHit(300.0f) == falloffDamage(uzi.damage, uzi.falloffMin));
+}
+
+// ---- pathfinding ---------------------------------------------------------------
+
+namespace {
+
+constexpr Vec2 tile(int x, int y) {
+    return {(static_cast<float>(x) + 0.5f) * kTileSize, (static_cast<float>(y) + 0.5f) * kTileSize};
+}
+
+// 30x20 room split by a wall at x = 15 with a one-tile gap at y = 14. Pillars and
+// dead ends on both sides catch anyone walking in a straight line.
+Tilemap splitMap(Vec2 playerSpawn) {
+    Tilemap m(30, 20, Tile::Floor);
+    for (int x = 0; x < 30; ++x) { m.set(x, 0, Tile::Wall); m.set(x, 19, Tile::Wall); }
+    for (int y = 0; y < 20; ++y) { m.set(0, y, Tile::Wall); m.set(29, y, Tile::Wall); }
+    for (int y = 1; y < 19; ++y) if (y != 14) m.set(15, y, Tile::Wall);
+    for (int x = 16; x < 19; ++x) m.set(x, 12, Tile::Wall); // pocket on the enemy's side
+    m.set(12, 12, Tile::Wall);
+    m.setSpawnPoint(playerSpawn);
+    m.addPlayerSpawn(playerSpawn);
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("Enemies walk around walls to a noise they heard") {
+    for (const EnemyType type : {EnemyType::Grunt, EnemyType::Rusher, EnemyType::Heavy}) {
+        CAPTURE(static_cast<int>(type));
+        World w{5};
+        w.setMap(splitMap(tile(13, 10)));
+        w.setWavesEnabled(false);
+        w.addPlayer();
+        const EntityId e = w.spawnEnemy(type, tile(17, 10), 0.0f); // looking away
+        // One shot at the outer wall, then stand still.
+        bool found = false;
+        for (int t = 0; t < 900 && !found; ++t) {
+            PlayerInput in{};
+            in.aimAngle = 3.14159265f;
+            if (t == 0) in.set(InputButton::Fire);
+            const std::array inputs{in};
+            w.step(inputs);
+            if (t == 0) REQUIRE(w.enemies()[e.index].state == AiState::Investigate);
+            found = w.enemies()[e.index].seesTarget;
+        }
+        CHECK(found);
+        CHECK(w.enemies()[e.index].pos.x < 16.0f * kTileSize); // through the gap or in it
+    }
+}
+
+TEST_CASE("Mission enemies find the way back to their post") {
+    // The post is close to the noise in a straight line, but on the other side of the wall.
+    MatchRules rules;
+    rules.mode = GameMode::Mission;
+    World w(3, rules);
+    MissionDef mission;
+    mission.id = "t";
+    mission.startHp = 5000;
+    mission.startOwned = kAllWeapons;
+    StageDef s;
+    s.name = "S";
+    s.map = splitMap(tile(13, 10));
+    s.placed = {{EnemyType::Rusher, tile(17, 10), 0.0f}};
+    mission.stages = {s};
+    w.setMission(mission);
+    REQUIRE(w.addPlayer().valid());
+    REQUIRE(w.startStage());
+
+    const auto run = [&](int ticks, PlayerInput in, auto&& until) {
+        for (int t = 0; t < ticks; ++t) {
+            const std::array inputs{in};
+            w.step(inputs);
+            in.buttons = 0;
+            if (until(w.enemies()[0])) return true;
+        }
+        return false;
+    };
+    PlayerInput shot{};
+    shot.aimAngle = 3.14159265f;
+    shot.set(InputButton::Fire);
+    const float wallX = 15.0f * kTileSize;
+    CHECK(run(900, shot, [&](const Enemy& e) { return e.pos.x < wallX; }));
+    // The player is gone: the enemy gives up and goes home.
+    w.removePlayer(0);
+    CHECK(run(2400, {}, [&](const Enemy& e) {
+        return e.state == AiState::Idle && length(e.pos - e.home) < 40.0f && lineOfSight(w.map(), e.pos, e.home);
+    }));
 }

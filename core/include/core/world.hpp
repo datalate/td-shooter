@@ -69,6 +69,10 @@ struct Enemy {
     Vec2 lastSeen; // last known player position (or noise source) while alert
     Vec2 wanderDir;
     Vec2 home; // mission: where it was placed; idle enemies stay around it
+    Vec2 waypoint;           // next point on the way around walls, while `detour`
+    bool detour = false;     // the straight line to the goal is blocked
+    bool returning = false;  // mission: walking back to `home`
+    std::uint8_t pathTicks = 0; // ticks until the route is checked again
     float aim = 0.0f;        // facing; turns at a limited rate, defines the vision cone
     float lookAngle = 0.0f;  // facing to turn toward when standing (idle glances, searching)
     float awareness = 0.0f;  // 0..1: fills while the player is visible, 1 = spotted
@@ -237,6 +241,11 @@ private:
     void makeNoise(Vec2 pos, float radius, float blockedRadius, const Enemy* except = nullptr);
     void alertEnemy(Enemy& e, Vec2 pos, float minAwareness) noexcept;
     float enemyFacingTarget(const Enemy& e, const Player* target) const noexcept;
+    // Direction to walk to reach `goal`, around walls if needed.
+    Vec2 steerToward(Enemy& e, Vec2 goal);
+    // Where to head for `goal` when the straight line is blocked; nullopt if there
+    // is no way there.
+    std::optional<Vec2> findWaypoint(const Enemy& e, Vec2 goal);
     Vec2 desiredEnemyVelocity(Enemy& e, const Player* target);
     Vec2 flowDirection(Vec2 pos) const noexcept;
     void rebuildFlowField();
@@ -293,6 +302,7 @@ private:
     std::vector<Vec2> gridPositions_;
     std::vector<std::uint32_t> gridIds_;
     std::vector<std::uint16_t> flowField_; // BFS distance (tiles) to nearest player
+    std::vector<std::uint16_t> pathField_; // same, to one enemy's goal (findWaypoint)
     std::vector<std::uint32_t> flowQueue_;
     std::vector<Event> events_;
     std::size_t stepEventsEnd_ = 0; // events_[0, this) came from the last step()

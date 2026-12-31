@@ -47,6 +47,7 @@ void World::setMap(Tilemap map) {
     enemyGrid_.configure(map_.sizePixels(), 32.0f, kMaxEnemies);
     const auto tiles = static_cast<std::size_t>(map_.width()) * static_cast<std::size_t>(map_.height());
     flowField_.assign(tiles, 0xffff);
+    pathField_.assign(tiles, 0xffff);
     flowQueue_.assign(tiles, 0);
     resetPickups();
 }
@@ -585,6 +586,10 @@ std::uint64_t World::stateHash() const noexcept {
         hashF(h, e.awareness);
         hashV(h, e.lastSeen);
         hashV(h, e.home);
+        hashV(h, e.waypoint);
+        hashI(h, e.detour);
+        hashI(h, e.returning);
+        hashI(h, e.pathTicks);
         hashI(h, e.stateTicks);
         hashI(h, e.aggroTicks);
         hashI(h, e.noticing);

@@ -165,6 +165,7 @@ cmake --build --preset asan && ctest --preset asan   # ASan + UBSan
   - Vision is a cone (`sightRange`, `fovHalf`) plus short peripheral vision. An awareness meter fills faster when the player is close or moving.
   - Enemies hear gunshots (`WeaponDef::noiseRadius`, muffled by walls) and running footsteps.
   - When they lose sight they go to the last seen position and search there.
+  - Walking to a goal (last seen position, noise, post, visible target) goes through `World::steerToward`: straight if the body fits (`walkClear`), otherwise a BFS to that goal (`findWaypoint`, rechecked every 6 ticks per enemy, no allocations) and the furthest tile on the route it can walk straight to. It only uses what the enemy knows; the player flow field is just for the idle drift in Waves.
   - Sight ranges are kept short because the view is only 270 px tall, so enemies must not see the player from off-screen.
   - Grunts shoot in bursts; rushers do melee.
   - Waves come from spawners, and enemies path along a flow field.
