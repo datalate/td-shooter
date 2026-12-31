@@ -41,8 +41,11 @@ Vec2 readPos(ByteReader& r) noexcept {
 
 void writeName(ByteWriter& w, const Name& n) { w.str(n.view(), kMaxNameLen); }
 void readName(ByteReader& r, Name& n) noexcept {
-    n.chars.fill('\0');
-    n.len = static_cast<std::uint8_t>(r.str(n.chars));
+    // Through set(): a modified client can put anything on the wire (terminal
+    // escape codes would end up in the server log).
+    std::array<char, kMaxNameLen> raw{};
+    const std::size_t len = r.str(raw);
+    n.set({raw.data(), len});
 }
 
 bool finish(MsgType expected, ByteReader& r, std::uint8_t type) noexcept {

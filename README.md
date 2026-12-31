@@ -88,13 +88,13 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 
 | Option | Default | Description |
 |---|---|---|
-| `--port N` | 25015 | UDP port |
+| `--port N` | 25015 | UDP port, 1–65535 |
 | `--map path` | `assets/maps/arena.tmj` | Tiled map |
 | `--mode dm\|waves` | `dm` | Deathmatch or wave survival |
-| `--frags N` | 25 | Frag limit |
-| `--time N` | 10 | Time limit in minutes |
-| `--max-players N` | 16 | |
-| `--snapshot-hz N` | 30 | Snapshot rate |
+| `--frags N` | 25 | Frag limit, 0 for none |
+| `--time N` | 10 | Time limit in minutes, 0 for none |
+| `--max-players N` | 16 | 1–16 |
+| `--snapshot-hz N` | 30 | Snapshots per second; must divide 60 evenly |
 | `--seed N` | time-based | Match seed |
 | `--ticks N` | | Stop after N ticks (handy for soak tests) |
 
@@ -103,7 +103,7 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 | Option | Description |
 |---|---|
 | `--connect host[:port]` | The server to join |
-| `--count N` | Number of bots |
+| `--count N` | Number of bots, 1–16 |
 | `--skill 0..1` | 0.1 is easy, 0.5 (the default) in between, 0.9 hard. It scales reaction time, turn rate, aim error and how eagerly the bots go for pickups. |
 | `--seconds N` | Quit after N seconds |
 | `--map path` | The map the server runs |

@@ -9,6 +9,7 @@
 // opening fire, a turn-rate limit on aiming, and aim error that grows when the
 // target moves. --skill scales all of these (default 0.5). Getting shot makes a
 // bot turn toward the nearest visible player, as if it heard the shooter.
+#include "cli.hpp"
 #include "core/collision.hpp"
 #include "core/rng.hpp"
 #include "mapio/tiled.hpp"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <optional>
 #include <print>
 #include <string>
 #include <string_view>
@@ -37,11 +39,16 @@ namespace {
 volatile std::sig_atomic_t gStop = 0;
 extern "C" void onSignal(int) { gStop = 1; }
 
-td::Tilemap loadMap(const std::string& explicitPath, const char* argv0) {
-    std::vector<std::filesystem::path> candidates;
-    if (!explicitPath.empty()) candidates.emplace_back(explicitPath);
-    candidates.push_back(std::filesystem::path(argv0).parent_path() / "assets/maps/arena.tmj");
-    candidates.emplace_back(TD_SOURCE_ASSET_DIR "/maps/arena.tmj");
+// An explicit --map must load; otherwise the arena the server uses by default.
+td::Tilemap loadMap(const std::optional<std::string>& explicitPath, const char* argv0) {
+    if (explicitPath) {
+        auto map = td::mapio::loadTiledMapFile(*explicitPath);
+        if (map) return std::move(map->tilemap);
+        std::println(stderr, "td_bots: --map {}: {}", *explicitPath, map.error());
+        std::exit(2);
+    }
+    const std::array<std::filesystem::path, 2> candidates{
+        std::filesystem::path(argv0).parent_path() / "assets/maps/arena.tmj", TD_SOURCE_ASSET_DIR "/maps/arena.tmj"};
     for (const auto& path : candidates) {
         if (!std::filesystem::exists(path)) continue;
         if (auto map = td::mapio::loadTiledMapFile(path)) return std::move(map->tilemap);
@@ -55,12 +62,8 @@ td::Tilemap loadMap(const std::string& explicitPath, const char* argv0) {
     std::exit(2);
 }
 
-unsigned long number(std::string_view s) {
-    char* end = nullptr;
-    const std::string str(s);
-    const unsigned long v = std::strtoul(str.c_str(), &end, 10);
-    if (str.empty() || *end != '\0') usage();
-    return v;
+std::uint64_t number(std::string_view option, std::string_view text, std::uint64_t min, std::uint64_t max) {
+    return td::cli::numberOption("td_bots", option, text, min, max);
 }
 
 constexpr float kSightRange = 220.0f;   // about what a player sees on screen
@@ -434,10 +437,10 @@ int main(int argc, char* argv[]) {
     using Clock = std::chrono::steady_clock;
     std::string host = "127.0.0.1";
     std::uint16_t port = td::net::kDefaultPort;
-    unsigned long count = 4;
-    unsigned long seconds = 0;
+    std::size_t count = 4;
+    std::uint64_t seconds = 0;
     float skillLevel = 0.5f;
-    std::string mapPath;
+    std::optional<std::string> mapPath;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         auto value = [&]() -> std::string_view {
@@ -448,9 +451,11 @@ int main(int argc, char* argv[]) {
             const std::string_view v = value();
             const auto colon = v.rfind(':');
             host = std::string(v.substr(0, colon));
-            if (colon != std::string_view::npos) port = static_cast<std::uint16_t>(number(v.substr(colon + 1)));
-        } else if (arg == "--count") count = number(value());
-        else if (arg == "--seconds") seconds = number(value());
+            if (colon != std::string_view::npos)
+                port = static_cast<std::uint16_t>(number("--connect port", v.substr(colon + 1), 1, 65535));
+            if (host.empty()) usage();
+        } else if (arg == "--count") count = static_cast<std::size_t>(number(arg, value(), 1, td::World::kMaxPlayers));
+        else if (arg == "--seconds") seconds = number(arg, value(), 0, 1'000'000'000);
         else if (arg == "--skill") {
             const std::string str(value());
             char* end = nullptr;
@@ -461,7 +466,6 @@ int main(int argc, char* argv[]) {
         else if (arg == "--map") mapPath = value();
         else usage();
     }
-    if (count == 0 || count > td::World::kMaxPlayers) usage();
 
     const td::Tilemap map = loadMap(mapPath, argv[0]);
     const Skill skill(skillLevel);

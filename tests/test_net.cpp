@@ -217,6 +217,29 @@ TEST_CASE("protocol: quantizeInput is idempotent and matches the wire") {
     CHECK(d.inputs[0].weapon == static_cast<std::uint8_t>(WeaponType::Pistol));
 }
 
+TEST_CASE("protocol: names from the wire keep only printable ASCII") {
+    // Written straight into the struct, as a modified client would send it.
+    constexpr std::string_view kRaw = "\x1b[2J\nA\x7f\xc2\x9b" "b c";
+    Name dirty;
+    std::copy(kRaw.begin(), kRaw.end(), dirty.chars.begin());
+    dirty.len = static_cast<std::uint8_t>(kRaw.size());
+
+    std::vector<std::byte> buf;
+    Hello h;
+    h.name = dirty;
+    encode(h, buf);
+    Hello h2;
+    REQUIRE(decode(asBytes(buf), h2));
+    CHECK(h2.name.view() == "[2JAb c");
+
+    PlayerJoined j;
+    j.name = dirty;
+    encode(j, buf);
+    PlayerJoined j2;
+    REQUIRE(decode(asBytes(buf), j2));
+    CHECK(j2.name.view() == "[2JAb c");
+}
+
 TEST_CASE("protocol: small messages round-trip") {
     std::vector<std::byte> buf;
     MsgType t{};

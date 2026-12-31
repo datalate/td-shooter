@@ -12,6 +12,7 @@ add_executable(td_tests
   test_world.cpp
   test_visibility.cpp
   test_address.cpp
+  test_cli.cpp
   test_mission.cpp
   test_pickups.cpp
   test_pacing.cpp

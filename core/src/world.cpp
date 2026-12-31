@@ -593,6 +593,11 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, e.stateTicks);
         hashI(h, e.aggroTicks);
         hashI(h, e.noticing);
+        hashI(h, e.seesTarget);
+        hashI(h, e.strafeSign);
+        hashV(h, e.wanderDir);
+        hashI(h, e.wanderTicks);
+        hashI(h, e.lookTicks);
     }
     for (const Projectile& pr : projectiles_) {
         hashV(h, pr.pos);
@@ -600,6 +605,7 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, pr.ticksLeft);
         hashV(h, pr.origin);
         hashI(h, pr.damage);
+        hashF(h, pr.knockback);
         hashI(h, pr.id);
         hashI(h, pr.ownerSlot);
         hashI(h, static_cast<int>(pr.team));
