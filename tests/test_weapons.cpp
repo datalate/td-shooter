@@ -162,6 +162,76 @@ TEST_CASE("Weapons: a shotgun blast is one Shot event and a spread of pellets, t
     CHECK(pumpTick == sg.pumpTicks);
 }
 
+TEST_CASE("Weapons: swapping away and back doesn't shorten the shotgun's cycle or skip its pump") {
+    World w = makeWorld();
+    const WeaponDef& sg = weaponDef(WeaponType::Shotgun);
+    for (int t = 0; t < 40; ++t) step(w, WeaponType::Shotgun, false);
+
+    // Shot, one tick of Glock, back to the shotgun with the trigger tapped until it fires.
+    int lastShot = -1, shots = 0, pumps = 0;
+    for (int t = 0; t < 200; ++t) {
+        const bool swap = lastShot >= 0 && t == lastShot + 1;
+        const int fired = step(w, swap ? WeaponType::Pistol : WeaponType::Shotgun, !swap && t % 2 == 0);
+        pumps += count(w, EventType::ActionCycled);
+        if (fired == 0) continue;
+        CHECK(pumps == shots); // every earlier shot was pumped before this one
+        if (lastShot >= 0) CHECK(t - lastShot == sg.fireInterval);
+        lastShot = t;
+        ++shots;
+    }
+    CHECK(shots == 4);
+}
+
+TEST_CASE("Weapons: a pump put off by a switch is worked once, on the next draw") {
+    World w = makeWorld();
+    const WeaponDef& sg = weaponDef(WeaponType::Shotgun);
+    for (int t = 0; t < 40; ++t) step(w, WeaponType::Shotgun, false);
+    REQUIRE(step(w, WeaponType::Shotgun, true) == 1);
+
+    // The other gun only waits for its own draw, not for the shotgun's cooldown.
+    int ticks = 0;
+    for (int shots = 0; shots == 0 && ticks < 200; ++ticks) {
+        shots = step(w, WeaponType::Pistol, ticks > 0);
+        CHECK(count(w, EventType::ActionCycled) == 0);
+    }
+    CHECK(ticks == weaponDef(WeaponType::Pistol).drawTicks + 1);
+    for (int t = 0; t < 100; ++t) step(w, WeaponType::Pistol, false);
+
+    int pumps = 0, pumpTick = -1;
+    for (int t = 1; t <= 100; ++t) {
+        step(w, WeaponType::Shotgun, false);
+        if (count(w, EventType::ActionCycled) == 0) continue;
+        ++pumps;
+        pumpTick = t;
+    }
+    CHECK(pumps == 1);
+    CHECK(pumpTick <= sg.drawTicks);
+
+    // Already pumped: another round trip is silent.
+    step(w, WeaponType::Pistol, false);
+    for (int t = 0; t < 100; ++t) {
+        step(w, WeaponType::Shotgun, false);
+        CHECK(count(w, EventType::ActionCycled) == 0);
+    }
+}
+
+TEST_CASE("Weapons: a filled-in input doesn't count as releasing the trigger") {
+    World w = makeWorld();
+    for (int t = 0; t < 40; ++t) step(w, WeaponType::Pistol, false);
+    int shots = 0;
+    for (int t = 0; t < 60; ++t) {
+        PlayerInput in = input(w, WeaponType::Pistol, true);
+        if (t % 20 == 15) in = fillMissingInput(in);
+        CHECK(in.has(InputButton::Fire) != in.filled);
+        const std::array inputs{in};
+        w.step(inputs);
+        shots += count(w, EventType::Shot);
+    }
+    CHECK(shots == 1);
+    step(w, WeaponType::Pistol, false); // a real release
+    CHECK(step(w, WeaponType::Pistol, true) == 1);
+}
+
 TEST_CASE("Weapons: the shotgun reloads shell by shell; from empty one port load readies it") {
     World w = makeWorld();
     const WeaponDef& sg = weaponDef(WeaponType::Shotgun);
@@ -300,6 +370,8 @@ TEST_CASE("Weapons: prediction matches the World through switches, semi-auto, pu
         REQUIRE(predicted.reloadEmpty == real.reloadEmpty);
         REQUIRE(predicted.triggerReleased == real.triggerReleased);
         REQUIRE(predicted.fireCooldown == real.fireCooldown);
+        REQUIRE(predicted.stowedCooldown == real.stowedCooldown);
+        REQUIRE(predicted.unpumpedMask == real.unpumpedMask);
         REQUIRE(predicted.meleeCooldown == real.meleeCooldown);
         REQUIRE(predicted.meleeReleased == real.meleeReleased);
         REQUIRE(predicted.bloom == real.bloom);

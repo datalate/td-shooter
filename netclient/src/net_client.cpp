@@ -379,7 +379,13 @@ void NetClient::stepOwnProjectiles() {
 void NetClient::sendInputs() {
     const Tick newest = prediction_.nextTick() - 1;
     std::uint8_t n = 0;
-    while (n < net::kMaxInputsPerPacket && newest >= n && prediction_.inputAt(newest - n)) ++n;
+    // Stop at a gap: ticks we filled in ourselves aren't real inputs, and the server
+    // would take their cleared trigger for a release. It fills them the same way.
+    while (n < net::kMaxInputsPerPacket && newest >= n) {
+        const PlayerInput* in = prediction_.inputAt(newest - n);
+        if (!in || in->filled) break;
+        ++n;
+    }
     if (n == 0) return;
     inputMsg_.ackSnapshotTick = latestSnapTick_;
     inputMsg_.viewTick = static_cast<std::uint32_t>(std::max(renderTime_, 0.0));

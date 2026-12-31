@@ -43,6 +43,8 @@ Snapshot sampleSnapshot() {
     s.local.reloadEmpty = true;
     s.local.triggerReleased = false;
     s.local.fireCooldown = 3;
+    s.local.stowedCooldown = {5, 0, 41, 2};
+    s.local.unpumpedMask = 0b0100;
     s.local.meleeCooldown = 9;
     s.local.meleeReleased = false;
     s.local.reloadTicks = 40;
@@ -328,6 +330,8 @@ TEST_CASE("protocol: snapshot round-trip") {
     CHECK(d.local.reloadEmpty);
     CHECK_FALSE(d.local.triggerReleased);
     CHECK(d.local.fireCooldown == 3);
+    CHECK(d.local.stowedCooldown == s.local.stowedCooldown);
+    CHECK(d.local.unpumpedMask == 0b0100);
     CHECK(d.local.meleeCooldown == 9);
     CHECK_FALSE(d.local.meleeReleased);
     CHECK(d.local.reloadTicks == 40);

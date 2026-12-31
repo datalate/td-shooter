@@ -39,7 +39,11 @@ struct Player {
     std::int32_t hp = 0;
     std::array<std::int32_t, kWeaponCount> ammo{}; // rounds loaded in each weapon
     WeaponType weapon = WeaponType::AssaultRifle;
-    std::uint16_t fireCooldown = 0;
+    std::uint16_t fireCooldown = 0;   // of the weapon in hand
+    // Guns put away keep their own cooldown (by WeaponType; 0 for the one in hand),
+    // so swapping away and back can't shorten it.
+    std::array<std::uint16_t, kWeaponCount> stowedCooldown{};
+    std::uint8_t unpumpedMask = 0;    // bit per WeaponType: put away before its pump was worked
     std::uint16_t switchTicks = 0;    // >0 while drawing the current weapon (counts down)
     std::uint16_t reloadTicks = 0;    // >0 while reloading (counts down; shell-fed: the current step)
     std::uint16_t reloadTotal = 0;    // length of the current reload step, for progress display

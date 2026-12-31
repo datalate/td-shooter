@@ -13,6 +13,9 @@ using detail::decrement;
 
 namespace {
 
+// A pump put off by a weapon switch is worked during the next draw, so it has to fit in it.
+static_assert(std::ranges::all_of(kWeapons, [](const WeaponDef& w) { return w.pumpTicks <= w.drawTicks; }));
+
 void startReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept {
     p.reloadEmpty = p.mag() == 0;
     p.reloadTicks = p.reloadTotal = p.reloadEmpty ? w.emptyReloadTicks : w.reloadTicks;
@@ -44,25 +47,40 @@ void advanceReload(Player& p, const WeaponDef& w, PlayerSimOutput& out) noexcept
     else p.reloadTotal = 0;
 }
 
+// Puts the current gun away and starts drawing `next`. Drops any reload in progress.
+void switchWeapon(Player& p, WeaponType next, PlayerSimOutput& out) noexcept {
+    const auto from = static_cast<std::size_t>(p.weapon);
+    const auto to = static_cast<std::size_t>(next);
+    // ticksSinceShot is below pumpTicks only between a shot and its pump.
+    if (p.ticksSinceShot < weaponDef(p.weapon).pumpTicks)
+        p.unpumpedMask = static_cast<std::uint8_t>(p.unpumpedMask | (1u << from));
+    p.stowedCooldown[from] = p.fireCooldown;
+    p.fireCooldown = p.stowedCooldown[to];
+    p.stowedCooldown[to] = 0;
+
+    p.weapon = next;
+    p.switchTicks = weaponDef(next).drawTicks;
+    p.reloadTicks = p.reloadTotal = 0;
+    p.reloadEmpty = false;
+    p.bloom = 0.0f;
+    // A pump still owed is worked while drawing: count up to it again from here.
+    const bool unpumped = ((static_cast<unsigned>(p.unpumpedMask) >> to) & 1u) != 0;
+    p.ticksSinceShot = unpumped ? std::uint16_t{0} : std::uint16_t{0xffff};
+    p.unpumpedMask = static_cast<std::uint8_t>(p.unpumpedMask & ~(1u << to));
+    out.push({EventType::WeaponSwitched, Team::Player, p.id, p.pos, {}, 0, p.weapon});
+}
+
 void stepWeapon(Player& p, const PlayerInput& in, Tick tick, std::uint64_t seed, const PlayerTuning& t,
                 PlayerSimOutput& out) noexcept {
     const bool trigger = in.has(InputButton::Fire);
-    if (!trigger) p.triggerReleased = true;
+    if (!trigger && !in.filled) p.triggerReleased = true;
 
-    // Weapon switch: drops any reload in progress, then the new weapon has to be drawn.
-    if (in.weapon != static_cast<std::uint8_t>(p.weapon) && p.owns(in.weapon)) {
-        p.weapon = static_cast<WeaponType>(in.weapon);
-        p.switchTicks = weaponDef(p.weapon).drawTicks;
-        p.reloadTicks = p.reloadTotal = 0;
-        p.reloadEmpty = false;
-        p.fireCooldown = 0;
-        p.bloom = 0.0f;
-        p.ticksSinceShot = 0xffff;
-        out.push({EventType::WeaponSwitched, Team::Player, p.id, p.pos, {}, 0, p.weapon});
-    }
+    if (in.weapon != static_cast<std::uint8_t>(p.weapon) && p.owns(in.weapon))
+        switchWeapon(p, static_cast<WeaponType>(in.weapon), out);
 
     const WeaponDef& w = weaponDef(p.weapon);
     decrement(p.fireCooldown);
+    for (std::uint16_t& c : p.stowedCooldown) decrement(c);
     decrement(p.meleeCooldown);
     if (p.ticksSinceShot < 0xffff) ++p.ticksSinceShot;
     if (p.ticksSinceShot > w.fireInterval + 1) p.bloom = std::max(0.0f, p.bloom - w.spreadRecovery);

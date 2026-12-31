@@ -266,6 +266,60 @@ TEST_CASE("Netloop: switching guns and firing over a lossy link predicts without
     CHECK(heard);
 }
 
+TEST_CASE("Netloop: a held semi-auto trigger fires once, however many inputs go missing") {
+    // Loss far beyond the input redundancy, then hitches long enough to skip ticks.
+    const net::LinkSim awful{.latencyMs = 60.0f, .jitterMs = 20.0f, .lossPct = 60.0f, .seed = 5};
+    for (const bool hitch : {false, true}) {
+        CAPTURE(hitch);
+        Harness h(hitch ? kBadLink : awful, duelRules());
+        auto& a = h.connect("alice", 60.0);
+        h.run(3000.0);
+        REQUIRE(a.net->hasLocalPlayer());
+        const std::uint8_t slot = a.net->localSlot();
+        const auto mag = [&] {
+            return h.server->world().players()[slot].ammo[static_cast<std::size_t>(WeaponType::Pistol)];
+        };
+        a.input = {};
+        a.input.weapon = static_cast<std::uint8_t>(WeaponType::Pistol);
+        h.run(1500.0); // drawn
+        const std::int32_t before = mag();
+
+        a.input.set(InputButton::Fire);
+        h.run(1000.0);
+        for (int i = 0; i < 8; ++i) {
+            if (hitch) a.stallUntilMs = h.clockMs + 300.0 + 70.0 * i;
+            h.run(1500.0);
+        }
+        CHECK(before - mag() == 1);
+        CHECK(a.net->localPlayer().ammo == h.server->world().players()[slot].ammo);
+    }
+}
+
+TEST_CASE("Netloop: a client doesn't send the inputs it filled in after a hitch") {
+    // With this much latency the server hasn't reached the end of the skipped gap
+    // yet, so filled-in inputs would arrive in time and release the trigger.
+    for (double hitchMs = 270.0; hitchMs <= 480.0; hitchMs += 35.0) {
+        CAPTURE(hitchMs);
+        Harness h({.latencyMs = 120.0f, .jitterMs = 10.0f, .lossPct = 5.0f, .seed = 11}, duelRules());
+        auto& a = h.connect("alice", 60.0);
+        h.run(1500.0);
+        REQUIRE(a.net->hasLocalPlayer());
+        const std::uint8_t slot = a.net->localSlot();
+        const auto mag = [&] {
+            return h.server->world().players()[slot].ammo[static_cast<std::size_t>(WeaponType::Pistol)];
+        };
+        a.input = {};
+        a.input.weapon = static_cast<std::uint8_t>(WeaponType::Pistol);
+        h.run(800.0); // drawn
+        const std::int32_t before = mag();
+        a.input.set(InputButton::Fire);
+        h.run(500.0);
+        a.stallUntilMs = h.clockMs + hitchMs;
+        h.run(hitchMs + 1000.0);
+        CHECK(before - mag() == 1);
+    }
+}
+
 TEST_CASE("Netloop: a Deathmatch pickup vanishes at once for the taker and lands in the predicted state") {
     Tilemap map = arenaBox();
     const Vec2 m4Pos = kSpawnA + Vec2{40.0f, 24.0f};

@@ -56,7 +56,8 @@ bool Prediction::matches(const Player& a, const Player& b) noexcept {
     auto near = [](Vec2 x, Vec2 y, float eps) { return std::fabs(x.x - y.x) <= eps && std::fabs(x.y - y.y) <= eps; };
     return a.id == b.id && a.active == b.active && a.alive == b.alive && near(a.pos, b.pos, kPosEps) &&
            near(a.vel, b.vel, kVelEps) && std::fabs(a.aim - b.aim) <= 1e-4f && a.hp == b.hp && a.armor == b.armor && a.ammo == b.ammo &&
-           a.weapon == b.weapon && a.fireCooldown == b.fireCooldown && a.switchTicks == b.switchTicks &&
+           a.weapon == b.weapon && a.fireCooldown == b.fireCooldown &&
+           a.stowedCooldown == b.stowedCooldown && a.unpumpedMask == b.unpumpedMask && a.switchTicks == b.switchTicks &&
            a.reloadEmpty == b.reloadEmpty && a.triggerReleased == b.triggerReleased && a.meleeReleased == b.meleeReleased &&
            a.meleeCooldown == b.meleeCooldown && a.reloadTicks == b.reloadTicks &&
            a.reloadTotal == b.reloadTotal && a.ticksSinceShot == b.ticksSinceShot &&
@@ -115,10 +116,8 @@ void Prediction::replayFrom(const Player& server, Tick inputTick, std::uint64_t 
     for (Tick t = inputTick + 1; t < nextTick_; ++t) {
         Entry& h = history_[t % kHistory];
         if (!h.valid || h.tick != t) {
-            PlayerInput in = last;
+            PlayerInput in = fillMissingInput(last);
             in.tick = t;
-            in.buttons &= static_cast<std::uint8_t>(~(static_cast<unsigned>(InputButton::Fire) |
-                                                     static_cast<unsigned>(InputButton::Reload)));
             h = Entry{t, true, false, in, {}};
         }
         last = h.input;

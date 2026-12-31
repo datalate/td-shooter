@@ -29,11 +29,26 @@ struct PlayerInput {
     // tick the client was rendering other players at when it produced this input.
     // 0 = unknown, no rewind.
     Tick viewTick = 0;
+    // Stands in for an input that never arrived (never sent): the last known input
+    // with Fire/Reload cleared. We don't know what the trigger did on that tick, so
+    // it must not count as letting go of it.
+    bool filled = false;
 
     constexpr bool has(InputButton b) const noexcept {
         return (buttons & static_cast<std::uint8_t>(b)) != 0;
     }
     constexpr void set(InputButton b) noexcept { buttons |= static_cast<std::uint8_t>(b); }
 };
+
+// The input to use for a tick whose real one is missing: keep moving and aiming,
+// but don't invent shots or reloads the client never asked for. Shared by the
+// server and client prediction, which must fill gaps identically.
+constexpr PlayerInput fillMissingInput(const PlayerInput& last) noexcept {
+    PlayerInput in = last;
+    in.buttons &= static_cast<std::uint8_t>(
+        ~(static_cast<unsigned>(InputButton::Fire) | static_cast<unsigned>(InputButton::Reload)));
+    in.filled = true;
+    return in;
+}
 
 } // namespace td

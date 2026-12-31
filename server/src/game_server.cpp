@@ -273,11 +273,7 @@ void GameServer::gatherInputs() {
             in = s.inputs[idx];
             s.last = in;
         } else {
-            // Missing (lost or late): keep moving and aiming, but don't invent
-            // shots or reloads the client never asked for.
-            in = s.last;
-            in.buttons &= static_cast<std::uint8_t>(~(static_cast<unsigned>(InputButton::Fire) |
-                                                     static_cast<unsigned>(InputButton::Reload)));
+            in = fillMissingInput(s.last); // lost or late
         }
         in.tick = t;
         in.viewTick = (s.viewLag > 0 && t > s.viewLag) ? t - s.viewLag : 0;

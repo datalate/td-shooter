@@ -544,6 +544,8 @@ std::uint64_t World::stateHash() const noexcept {
         hashI(h, p.hp);
         for (const std::int32_t a : p.ammo) hashI(h, a);
         hashI(h, p.fireCooldown);
+        for (const std::uint16_t c : p.stowedCooldown) hashI(h, c);
+        hashI(h, p.unpumpedMask);
         hashI(h, p.switchTicks);
         hashI(h, p.reloadEmpty);
         hashI(h, p.triggerReleased);

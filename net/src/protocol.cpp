@@ -64,6 +64,8 @@ void writePlayerFull(ByteWriter& w, const Player& p) {
     w.u8(static_cast<std::uint8_t>((p.reloadEmpty ? 1u : 0u) | (p.triggerReleased ? 2u : 0u) |
                                    (p.meleeReleased ? 4u : 0u)));
     w.u16(p.fireCooldown);
+    for (const std::uint16_t c : p.stowedCooldown) w.u16(c);
+    w.u8(p.unpumpedMask);
     w.u16(p.meleeCooldown);
     w.u16(p.switchTicks);
     w.u16(p.reloadTicks);
@@ -104,6 +106,8 @@ void readPlayerFull(ByteReader& r, Player& p) noexcept {
     p.triggerReleased = (weaponFlags & 2u) != 0;
     p.meleeReleased = (weaponFlags & 4u) != 0;
     p.fireCooldown = r.u16();
+    for (std::uint16_t& c : p.stowedCooldown) c = r.u16();
+    p.unpumpedMask = r.u8();
     p.meleeCooldown = r.u16();
     p.switchTicks = r.u16();
     p.reloadTicks = r.u16();
