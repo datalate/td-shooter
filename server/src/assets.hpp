@@ -11,8 +11,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -33,8 +33,9 @@ inline std::expected<std::vector<mapio::MissionInfo>, std::string> loadMissionLi
     const auto path = findAsset(argv0, "missions.json");
     if (!path) return std::unexpected("assets/missions.json not found");
     std::ifstream file(*path, std::ios::binary);
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    return mapio::parseMissionList(text);
+    std::ostringstream text; // not istreambuf_iterator: GCC 14 warns (-Wnull-dereference) inside it at -O2
+    text << file.rdbuf();
+    return mapio::parseMissionList(text.str());
 }
 
 // The mission with this id and all its stage maps. An unknown id lists the known ones.
