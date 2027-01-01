@@ -8,7 +8,8 @@ string property item = medkit, ...). Random spawns per stage are listed in missi
 them on reachable floor far from the player. Fails if an enemy is unreachable,
 inside a wall or too close to the player spawn, or a pickup is unreachable.
 Linear levels (BLACKSITE) also set Level.exit and must have no side areas off
-the spawn -> exit route (validate_linear).
+the spawn -> exit route (validate_linear). Co-op levels (STEELWORKS) set Level.coop and
+must offer a second way to every placed enemy (validate_flanks).
 """
 import json
 import sys
@@ -26,6 +27,13 @@ MIN_ENEMY_DISTANCE = 10  # tiles of walking distance from the player spawn
 # are no side wings to miss (room corners and alcoves are fine).
 MAX_PATH_SIGHT = 10
 MAX_PATH_DETOUR = 12
+# Co-op levels (Level.coop): with the shortest route to an enemy blocked FLANK_BLOCK tiles
+# to each side, there must be another way in, so a squad can split up. The route's first
+# FLANK_FREE_START and last FLANK_FREE_END tiles stay open (the shared spawn, and the
+# room the enemy stands in).
+FLANK_BLOCK = 2
+FLANK_FREE_START = 12
+FLANK_FREE_END = 8
 
 
 class Level:
@@ -40,6 +48,7 @@ class Level:
         self.pickups = []  # (item key, tx, ty); one-time in missions, so used sparingly
         self.random_pickups = []  # (item key, count): placed at stage load from the match seed
         self.exit = None   # (tx, ty) end of a linear level; validation only, not exported
+        self.coop = False  # check for flanking routes; validation only, not exported
 
     def fill(self):
         """Make the whole map solid, to carve corridors and rooms out of."""
@@ -60,6 +69,17 @@ class Level:
 
     def enemy(self, kind, tx, ty, face):
         self.enemies.append((kind, tx, ty, FACING[face]))
+
+    def squad(self, tx, ty, face, *kinds):
+        """Up to five enemies around a point: its centre, then two tiles E, W, S, N of it."""
+        for kind, (dx, dy) in zip(kinds, ((0, 0), (2, 0), (-2, 0), (0, 2), (0, -2)), strict=False):
+            self.enemy(kind, tx + dx, ty + dy, face)
+
+    def tower(self, x0, y0, x1, y1, cut):
+        """Solid block with its corners cut off diagonally (tanks, cooling towers)."""
+        for y in range(y0, y1 + 1):
+            inset = max(0, cut - min(y - y0, y1 - y))
+            self.m.rect(x0 + inset, y, x1 - inset, y)
 
     def pickup(self, item, tx, ty):
         self.pickups.append((item, tx, ty))
@@ -97,6 +117,32 @@ class Level:
             sys.exit(f"{self.file}: no enemies")
         if self.exit is not None:
             self.validate_linear(dist)
+        if self.coop:
+            self.validate_flanks(dist)
+
+    def validate_flanks(self, dist):
+        spawn = (int(self.player[0]), int(self.player[1]))
+        for kind, tx, ty, _ in self.enemies:
+            end = (int(tx), int(ty))
+            route = [end]  # enemy -> spawn, down the distance field
+            while route[-1] != spawn:
+                x, y = route[-1]
+                route.append(min(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)),
+                                 key=lambda n: dist.get(n, len(dist))))
+            middle = route[FLANK_FREE_END:len(route) - FLANK_FREE_START]
+            r = range(-FLANK_BLOCK, FLANK_BLOCK + 1)
+            blocked = {(x + dx, y + dy) for x, y in middle for dx in r for dy in r}
+            blocked -= set(route[:FLANK_FREE_END]) | set(route[len(route) - FLANK_FREE_START:])
+            seen = {spawn}
+            q = deque(seen)
+            while q and end not in seen:
+                x, y = q.popleft()
+                for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if n in dist and n not in seen and n not in blocked:
+                        seen.add(n)
+                        q.append(n)
+            if end not in seen:
+                sys.exit(f"{self.file}: only one way to {kind} at {tx},{ty}")
 
     def validate_linear(self, dist):
         ex, ey = self.exit
@@ -824,6 +870,266 @@ def command_center():
     return L
 
 
+# ---- Mission 4: STEELWORKS --------------------------------------------------
+# Made for co-op: bigger, open maps with about twice the enemies, standing in squads.
+# Every building has doors on several sides and every squad can be flanked
+# (validate_flanks checks it), so a team can split up and attack from two directions.
+
+def rail_yard():
+    L = Level("RAIL YARD", 72, 48, 401)
+    L.coop = True
+    m = L.m
+    for r, y in enumerate((7, 14, 21, 28, 35, 41)):  # freight cars on six tracks
+        for x in range(12 + (r % 2) * 5, 46, 11):
+            m.rect(x, y, x + 7, y + 1)
+    m.room(54, 16, 67, 31, [(54, 22, 1, 4), (59, 16, 3, 1), (59, 31, 3, 1)])  # signal house
+    m.rect(60, 21, 61, 22)
+    m.rect(60, 26, 61, 27)
+    L.player = (4.5, 24.5)
+    L.squad(22.5, 11.5, "W", "gunman", "gunman", "rusher")
+    L.squad(24.5, 38.5, "W", "gunman", "gunman", "rusher")
+    L.squad(38.5, 25.5, "W", "gunman", "thug")
+    L.squad(57.5, 9.5, "W", "gunman", "gunman")
+    L.squad(57.5, 38.5, "W", "gunman", "thug")
+    L.squad(63.5, 24.5, "W", "thug", "gunman")
+    L.random = [("gunman", 4), ("rusher", 2)]
+    return L
+
+
+def scrapyard():
+    L = Level("SCRAPYARD", 76, 48, 402)
+    L.coop = True
+    m = L.m
+    m.room(29, 15, 47, 27, [(36, 27, 4, 1), (36, 15, 4, 1), (29, 19, 1, 3), (47, 19, 1, 3)])  # crusher
+    m.rect(36, 20, 39, 22)
+    m.room(4, 4, 17, 14, [(17, 8, 1, 3), (9, 14, 3, 1)])   # office
+    m.room(58, 4, 71, 14, [(58, 8, 1, 3), (64, 14, 3, 1)])  # tool shed
+    m.rect(9, 7, 11, 7)
+    m.rect(64, 7, 66, 7)
+    for x0, y0, x1, y1 in ((8, 20, 13, 22), (11, 23, 15, 24), (20, 19, 22, 24), (5, 30, 9, 33), (15, 31, 21, 33),
+                           (18, 34, 20, 36), (26, 33, 31, 34), (44, 33, 49, 34), (55, 31, 61, 33), (56, 34, 58, 36),
+                           (66, 30, 70, 33), (53, 19, 55, 24), (62, 20, 67, 22), (60, 23, 64, 24), (22, 5, 27, 6),
+                           (24, 7, 26, 9), (49, 5, 53, 6), (34, 8, 41, 9)):  # scrap heaps
+        m.rect(x0, y0, x1, y1)
+    L.player = (38.5, 44.5)
+    L.squad(12.5, 27.5, "E", "gunman", "thug", "rusher")
+    L.squad(63.5, 27.5, "W", "gunman", "thug", "rusher")
+    L.squad(33.5, 24.5, "S", "gunman", "thug")
+    L.squad(43.5, 18.5, "S", "gunman", "thug")
+    L.squad(12.5, 10.5, "E", "grunt", "gunman")
+    L.squad(65.5, 10.5, "W", "grunt", "gunman")
+    L.squad(38.5, 12.5, "S", "gunman", "rusher", "rusher")
+    L.random = [("gunman", 4), ("thug", 1), ("rusher", 2)]
+    L.pickup("uzi", 6.5, 6.5)  # in the office, behind the grunt
+    return L
+
+
+def cooling_towers():
+    L = Level("COOLING TOWERS", 76, 52, 403)
+    L.coop = True
+    m = L.m
+    for x, y in ((14, 7), (34, 7), (14, 30), (34, 30)):
+        L.tower(x, y, x + 10, y + 10, 3)
+    m.rect(8, 23, 13, 24)  # pipe runs between the towers
+    m.rect(18, 23, 27, 24)
+    m.rect(33, 23, 42, 24)
+    m.rect(29, 9, 30, 15)
+    m.rect(29, 33, 30, 39)
+    m.room(54, 5, 70, 18, [(54, 10, 1, 4), (61, 18, 3, 1)])    # pump house
+    m.room(54, 31, 70, 45, [(54, 36, 1, 4), (61, 31, 3, 1)])   # filter house
+    m.rect(60, 9, 61, 13)
+    m.rect(65, 9, 66, 13)
+    m.rect(60, 36, 61, 40)
+    m.rect(65, 36, 66, 40)
+    m.rect(55, 24, 60, 25)
+    L.player = (4.5, 47.5)
+    L.squad(9.5, 19.5, "S", "gunman", "thug", "gunman")
+    L.squad(30.5, 45.5, "W", "gunman", "thug", "rusher")
+    L.squad(29.5, 27.5, "W", "grunt", "thug", "gunman")
+    L.squad(29.5, 19.5, "S", "gunman", "gunman")
+    L.squad(49.5, 24.5, "W", "grunt", "thug", "rusher", "rusher")
+    L.squad(57.5, 15.5, "W", "grunt", "gunman")
+    L.squad(57.5, 42.5, "W", "grunt", "gunman")
+    L.squad(68.5, 24.5, "W", "thug", "rusher")
+    L.random = [("gunman", 4), ("thug", 1), ("rusher", 2)]
+    L.pickup("m870", 68.5, 7.5)  # at the back of the pump house
+    return L
+
+
+def assembly_hall():
+    L = Level("ASSEMBLY HALL", 80, 48, 404)
+    L.coop = True
+    m = L.m
+    m.room(11, 5, 72, 42, [(11, 11, 1, 4), (11, 32, 1, 4), (28, 42, 4, 1), (52, 42, 4, 1), (28, 5, 4, 1),
+                           (52, 5, 4, 1), (72, 22, 1, 4)])
+    for y in (11, 17, 29, 35):  # conveyor lines, with crossings
+        for x0, x1 in ((17, 26), (31, 40), (45, 54)):
+            m.rect(x0, y, x1, y)
+    for x in (20, 34, 48):  # presses in the middle aisle
+        m.rect(x, 22, x + 2, 24)
+    m.room(59, 5, 72, 16, [(59, 9, 1, 3), (64, 16, 3, 1)])    # tool room
+    m.room(59, 31, 72, 42, [(59, 36, 1, 3), (64, 31, 3, 1)])  # paint shop
+    m.rect(66, 9, 68, 10)
+    m.rect(66, 37, 68, 38)
+    L.player = (4.5, 24.5)
+    L.squad(21.5, 14.5, "W", "gunman", "thug")
+    L.squad(21.5, 32.5, "W", "gunman", "thug")
+    L.squad(28.5, 23.5, "W", "grunt", "gunman", "rusher")
+    L.squad(42.5, 23.5, "W", "grunt", "thug", "rusher")
+    L.squad(42.5, 8.5, "W", "gunman", "shotgunner")
+    L.squad(42.5, 38.5, "W", "gunman", "shotgunner")
+    L.squad(63.5, 12.5, "W", "grunt", "thug")
+    L.squad(63.5, 34.5, "W", "grunt", "thug")
+    L.squad(62.5, 23.5, "W", "grunt", "gunman", "thug")
+    L.squad(75.5, 10.5, "S", "rusher")
+    L.squad(75.5, 37.5, "N", "rusher")
+    L.random = [("gunman", 4), ("thug", 2), ("rusher", 3)]
+    L.pickup("medkit", 70.5, 7.5)
+    L.random_pickup("medkit")
+    return L
+
+
+def power_station():
+    L = Level("POWER STATION", 80, 52, 405)
+    L.coop = True
+    m = L.m
+    m.room(22, 5, 57, 21, [(26, 21, 4, 1), (50, 21, 4, 1), (22, 11, 1, 4), (57, 11, 1, 4), (38, 5, 4, 1)])  # turbines
+    for x in (28, 37, 46):
+        L.tower(x, 10, x + 5, 15, 1)
+    m.room(4, 7, 16, 21, [(16, 12, 1, 3), (9, 21, 3, 1)])     # boiler house
+    m.rect(8, 12, 11, 14)
+    m.room(63, 7, 75, 21, [(63, 12, 1, 3), (69, 21, 3, 1)])   # control room
+    m.rect(68, 12, 71, 14)
+    for y in (28, 35):  # switchyard: rows of transformers
+        for x in range(12, 66, 9):
+            m.rect(x, y, x + 3, y + 2)
+    for x0, x1 in ((6, 20), (27, 33), (47, 53), (60, 74)):  # fence
+        m.rect(x0, 42, x1, 42)
+    L.player = (40.5, 48.5)
+    L.squad(18.5, 32.5, "S", "gunman", "thug", "rusher")
+    L.squad(40.5, 32.5, "S", "grunt", "thug", "gunman")
+    L.squad(63.5, 32.5, "S", "gunman", "thug", "rusher")
+    L.squad(28.5, 18.5, "S", "grunt", "shotgunner")
+    L.squad(51.5, 18.5, "S", "grunt", "shotgunner")
+    L.squad(41.5, 7.5, "S", "heavy", "grunt")
+    L.squad(12.5, 17.5, "S", "grunt", "gunman", "thug")
+    L.squad(69.5, 17.5, "S", "grunt", "gunman", "thug")
+    L.squad(19.5, 9.5, "S", "rusher", "gunman")
+    L.squad(60.5, 9.5, "S", "rusher", "gunman")
+    L.random = [("gunman", 5), ("thug", 2), ("rusher", 4)]
+    L.pickup("medkit", 73.5, 9.5)
+    L.random_pickup("medkit")
+    return L
+
+
+def rolling_mill():
+    L = Level("ROLLING MILL", 84, 52, 406)
+    L.coop = True
+    m = L.m
+    m.room(12, 4, 77, 47, [(12, 9, 1, 4), (12, 24, 1, 4), (12, 39, 1, 4), (77, 9, 1, 4), (77, 39, 1, 4),
+                           (42, 4, 4, 1), (42, 47, 4, 1)])
+    for y in (18, 33):  # walls between the three bays
+        m.rect(13, y, 76, y)
+        for x in (20, 42, 64):
+            m.rect(x, y, x + 3, y, False)
+    for y in (10, 40):  # rolling stands in the outer bays
+        for x in (19, 31, 49, 61):
+            m.rect(x, y, x + 6, y + 1)
+    for x in (22, 34, 50, 62):  # coils in the middle bay
+        m.rect(x, 22, x + 1, 23)
+        m.rect(x + 3, 28, x + 4, 29)
+    L.player = (4.5, 26.5)
+    L.squad(28.5, 14.5, "W", "grunt", "thug", "gunman")
+    L.squad(28.5, 37.5, "W", "grunt", "thug", "gunman")
+    L.squad(29.5, 25.5, "W", "gunman", "shotgunner", "rusher")
+    L.squad(44.5, 25.5, "W", "heavy", "grunt", "rusher")
+    L.squad(44.5, 8.5, "W", "grunt", "shotgunner", "gunman")
+    L.squad(44.5, 43.5, "W", "grunt", "shotgunner", "gunman")
+    L.squad(71.5, 14.5, "W", "grunt", "thug")
+    L.squad(71.5, 37.5, "W", "grunt", "thug")
+    L.squad(71.5, 25.5, "W", "heavy", "shotgunner", "gunman")
+    L.squad(80.5, 25.5, "N", "rusher", "gunman")
+    L.random = [("gunman", 5), ("thug", 3), ("rusher", 5)]
+    L.pickup("medkit", 75.5, 31.5)
+    L.random_pickup("medkit")
+    return L
+
+
+def proving_ground():
+    L = Level("PROVING GROUND", 88, 56, 407)
+    L.coop = True
+    m = L.m
+    for x0, y0 in ((12, 24), (36, 20), (62, 24)):  # bunkers, open to the north and south
+        m.room(x0, y0, x0 + 14, y0 + 9, [(x0 + 3, y0 + 9, 3, 1), (x0 + 9, y0, 3, 1), (x0, y0 + 4, 1, 2),
+                                         (x0 + 14, y0 + 4, 1, 2)])
+        m.rect(x0 + 7, y0 + 4, x0 + 7, y0 + 5)
+    m.room(28, 4, 59, 13, [(33, 13, 4, 1), (51, 13, 4, 1), (28, 7, 1, 3), (59, 7, 1, 3)])  # observation post
+    m.rect(40, 8, 47, 8)
+    for x0, y0, x1, y1 in ((16, 41, 23, 41), (30, 38, 37, 38), (50, 38, 57, 38), (64, 41, 71, 41), (8, 36, 8, 40),
+                           (79, 36, 79, 40), (31, 28, 31, 34), (55, 28, 55, 34), (14, 17, 21, 17),
+                           (66, 17, 73, 17), (42, 34, 45, 34), (6, 12, 6, 18), (81, 12, 81, 18)):  # blast walls
+        m.rect(x0, y0, x1, y1)
+    for x, y in ((12, 7), (20, 10), (66, 10), (74, 7), (26, 45), (60, 45), (41, 43)):  # target hulks
+        m.rect(x, y, x + 2, y + 1)
+    L.player = (43.5, 52.5)
+    L.squad(19.5, 37.5, "S", "gunman", "thug", "gunman")
+    L.squad(67.5, 37.5, "S", "gunman", "thug", "gunman")
+    L.squad(43.5, 31.5, "S", "grunt", "shotgunner", "rusher")
+    L.squad(16.5, 28.5, "S", "grunt", "thug")
+    L.squad(66.5, 28.5, "S", "grunt", "thug")
+    L.squad(40.5, 25.5, "S", "heavy", "grunt")
+    L.squad(47.5, 23.5, "S", "shotgunner")
+    L.squad(17.5, 13.5, "S", "grunt", "gunman", "rusher")
+    L.squad(70.5, 13.5, "S", "grunt", "gunman", "rusher")
+    L.squad(35.5, 10.5, "S", "grunt", "shotgunner")
+    L.squad(52.5, 10.5, "S", "grunt", "shotgunner")
+    L.squad(43.5, 10.5, "S", "heavy", "thug")
+    L.squad(43.5, 16.5, "S", "rusher", "gunman")
+    L.random = [("gunman", 5), ("thug", 4), ("rusher", 5)]
+    L.pickup("medkit", 43.5, 6.5)
+    L.random_pickup("medkit")
+    return L
+
+
+def blast_furnace():
+    L = Level("BLAST FURNACE", 88, 60, 408)
+    L.coop = True
+    m = L.m
+    m.room(14, 5, 73, 45, [(21, 45, 4, 1), (42, 45, 4, 1), (63, 45, 4, 1), (14, 12, 1, 4), (14, 32, 1, 4),
+                           (73, 12, 1, 4), (73, 32, 1, 4)])  # the foundry
+    m.room(30, 12, 57, 31, [(42, 31, 4, 1), (42, 12, 4, 1), (30, 20, 1, 4), (57, 20, 1, 4)])  # casting floor
+    L.tower(39, 17, 48, 26, 3)  # the furnace
+    for x0, x1 in ((19, 25), (62, 68)):  # moulds and ladles in the side aisles
+        for y in (10, 18, 26, 37):
+            m.rect(x0, y, x1, y + 1)
+    for x in (32, 40, 46, 54):
+        m.rect(x, 37, x + 1, 39)
+    for x in (33, 53):
+        m.rect(x, 8, x + 1, 9)
+    for x0, y0, x1, y1 in ((8, 51, 15, 52), (28, 50, 35, 51), (52, 50, 59, 51), (72, 51, 79, 52), (6, 20, 7, 27),
+                           (80, 20, 81, 27)):  # ore cars outside
+        m.rect(x0, y0, x1, y1)
+    L.player = (43.5, 56.5)
+    L.squad(22.5, 41.5, "S", "grunt", "thug", "gunman")
+    L.squad(43.5, 41.5, "S", "grunt", "shotgunner", "gunman")
+    L.squad(65.5, 41.5, "S", "grunt", "thug", "gunman")
+    L.squad(22.5, 22.5, "S", "grunt", "shotgunner", "rusher")
+    L.squad(65.5, 22.5, "S", "grunt", "shotgunner", "rusher")
+    L.squad(35.5, 27.5, "S", "heavy", "grunt")
+    L.squad(52.5, 27.5, "S", "heavy", "grunt")
+    L.squad(35.5, 15.5, "S", "grunt", "thug")
+    L.squad(52.5, 15.5, "S", "grunt", "thug")
+    L.squad(43.5, 9.5, "S", "heavy", "shotgunner", "shotgunner")
+    L.squad(22.5, 14.5, "S", "thug", "gunman")
+    L.squad(65.5, 14.5, "S", "thug", "gunman")
+    L.squad(9.5, 34.5, "S", "gunman", "rusher")
+    L.squad(78.5, 34.5, "S", "gunman", "rusher")
+    L.random = [("gunman", 5), ("thug", 5), ("rusher", 6)]
+    L.pickup("medkit", 55.5, 14.5)
+    L.random_pickup("medkit")
+    return L
+
+
 MISSIONS = [
     {"id": "docklands", "name": "DOCKLANDS",
      "description": "Clear the smugglers out of the harbour, from the pier to the freighter. Light resistance at first.",
@@ -838,6 +1144,11 @@ MISSIONS = [
      "start": {"money": 300, "hp": 100, "weapons": ["glock"], "reserve": {"9mm": 34}},
      "levels": [storm_drain, pump_station, loading_bay, security_wing, cell_block, laboratories, server_hall,
                 command_center]},
+    {"id": "steelworks", "name": "STEELWORKS",
+     "description": "Made for co-op: storm an arms factory held by a small army. Split up and flank them.",
+     "start": {"money": 500, "hp": 100, "weapons": ["glock"], "reserve": {"9mm": 68}},
+     "levels": [rail_yard, scrapyard, cooling_towers, assembly_hall, power_station, rolling_mill, proving_ground,
+                blast_furnace]},
 ]
 
 

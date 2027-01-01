@@ -6,8 +6,8 @@ The shooting is meant to feel grounded rather than arcade: bullets are thin and 
 
 ## Features
 
-- **Missions:** campaigns made of 6–8 stages each (DOCKLANDS, THE COMPOUND, BLACKSITE). Between stages there is a shop where you buy and sell guns, ammo, armor and max-HP upgrades with the money you earn from kills and cleared stages. Ammo is limited, and dying ends the run.
-- **Co-op missions:** the same missions with friends, on a dedicated server (`td_server --mission docklands`). The stage starts when everyone is ready. If you die you watch a teammate and come back at the next stage; the mission fails when everyone is down. Kills pay the player who made them, and clearing a stage pays everyone.
+- **Missions:** campaigns made of 6–8 stages each (DOCKLANDS, THE COMPOUND, BLACKSITE, STEELWORKS). Between stages there is a shop where you buy and sell guns, ammo, armor and max-HP upgrades with the money you earn from kills and cleared stages. Ammo is limited, and dying ends the run.
+- **Co-op missions:** the same missions with friends, on a dedicated server (`td_server --mission steelworks`). STEELWORKS is made for it: bigger maps and about twice the enemies. The stage starts when everyone is ready. If you die you watch a teammate and come back at the next stage; the mission fails when everyone is down. Kills pay the player who made them, and clearing a stage pays everyone.
 - **Survival:** endless waves of AI enemies.
 - **Deathmatch:** online multiplayer against a dedicated server, with client-side prediction, interpolation and lag compensation. Headless bots can fill the server.
 - **Weapons:** Glock 17, Uzi, Remington 870 (pump, shell-by-shell reloads, 8 pellets) and M4, plus melee. Magazines and spare rounds are tracked per gun and per cartridge.
@@ -93,7 +93,7 @@ On macOS the client is an app bundle: run `build/debug/client/td_client.app/Cont
 | `--port N` | 25015 | UDP port, 1–65535 |
 | `--map path` | `assets/maps/arena.tmj` | Tiled map |
 | `--mode dm\|waves` | `dm` | Deathmatch or wave survival |
-| `--mission ID` | | Host a co-op mission from `assets/missions.json` (`docklands`, `compound`, `blacksite`). Can't be combined with `--map`, `--mode`, `--frags` or `--time`. Starts over when the last player leaves. |
+| `--mission ID` | | Host a co-op mission from `assets/missions.json` (`docklands`, `compound`, `blacksite`, `steelworks`). Can't be combined with `--map`, `--mode`, `--frags` or `--time`. Starts over when the last player leaves. |
 | `--frags N` | 25 | Frag limit, 0 for none |
 | `--time N` | 10 | Time limit in minutes, 0 for none |
 | `--max-players N` | 16 | 1–16 |

@@ -336,6 +336,193 @@
           ]
         }
       ]
+    },
+    {
+      "id": "steelworks",
+      "name": "STEELWORKS",
+      "description": "Made for co-op: storm an arms factory held by a small army. Split up and flank them.",
+      "start": {
+        "money": 500,
+        "hp": 100,
+        "weapons": [
+          "glock"
+        ],
+        "reserve": {
+          "9mm": 68
+        }
+      },
+      "stages": [
+        {
+          "name": "RAIL YARD",
+          "map": "maps/m4_s1.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 4
+            },
+            {
+              "enemy": "rusher",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "SCRAPYARD",
+          "map": "maps/m4_s2.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 4
+            },
+            {
+              "enemy": "thug",
+              "count": 1
+            },
+            {
+              "enemy": "rusher",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "COOLING TOWERS",
+          "map": "maps/m4_s3.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 4
+            },
+            {
+              "enemy": "thug",
+              "count": 1
+            },
+            {
+              "enemy": "rusher",
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "ASSEMBLY HALL",
+          "map": "maps/m4_s4.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 4
+            },
+            {
+              "enemy": "thug",
+              "count": 2
+            },
+            {
+              "enemy": "rusher",
+              "count": 3
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "POWER STATION",
+          "map": "maps/m4_s5.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 5
+            },
+            {
+              "enemy": "thug",
+              "count": 2
+            },
+            {
+              "enemy": "rusher",
+              "count": 4
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "ROLLING MILL",
+          "map": "maps/m4_s6.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 5
+            },
+            {
+              "enemy": "thug",
+              "count": 3
+            },
+            {
+              "enemy": "rusher",
+              "count": 5
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "PROVING GROUND",
+          "map": "maps/m4_s7.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 5
+            },
+            {
+              "enemy": "thug",
+              "count": 4
+            },
+            {
+              "enemy": "rusher",
+              "count": 5
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "BLAST FURNACE",
+          "map": "maps/m4_s8.tmj",
+          "random": [
+            {
+              "enemy": "gunman",
+              "count": 5
+            },
+            {
+              "enemy": "thug",
+              "count": 5
+            },
+            {
+              "enemy": "rusher",
+              "count": 6
+            }
+          ],
+          "random_pickups": [
+            {
+              "item": "medkit",
+              "count": 1
+            }
+          ]
+        }
+      ]
     }
   ]
 }
