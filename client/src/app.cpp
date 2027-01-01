@@ -558,8 +558,10 @@ SDL_AppResult App::handleGameEvent(const SDL_Event& event) {
                 net_->request(net::RequestKind::Buy, static_cast<std::uint8_t>(r.item));
             else if (r.action == Shop::Action::Sell)
                 net_->request(net::RequestKind::Sell, static_cast<std::uint8_t>(r.item));
-            else if (r.action == Shop::Action::Start)
-                net_->request(net::RequestKind::Ready, inCoop() && view_.local()->ready ? 0 : 1);
+            else if (r.action == Shop::Action::Start) {
+                const Player* me = view_.local();
+                net_->request(net::RequestKind::Ready, inCoop() && me && me->ready ? 0 : 1);
+            }
             return SDL_APP_CONTINUE;
         }
     }

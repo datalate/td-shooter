@@ -291,7 +291,8 @@ struct Bot {
 
     // Follows the server's stage and does what a player does between stages.
     void stepMission(const td::MissionDef& mission) {
-        if (!net->welcomed() || !inMission() || !view.hasLocal) return;
+        const td::Player* me = view.local();
+        if (!net->welcomed() || !inMission() || !me) return;
         if (view.stage != shownStage && view.stage < mission.stages.size()) {
             const td::StageDef& stage = mission.stages[view.stage];
             map = stage.map; // in place: the NetClient refers to it
@@ -302,7 +303,7 @@ struct Bot {
             pickupGoal = -1;
         }
         const bool over = view.gameOver || view.phase == td::MatchPhase::MissionComplete;
-        const bool unready = view.phase == td::MatchPhase::Shop && !view.local()->ready;
+        const bool unready = view.phase == td::MatchPhase::Shop && !me->ready;
         if (!over && !unready) {
             requestTicks = kRestartDelay;
         } else if (unready) {
